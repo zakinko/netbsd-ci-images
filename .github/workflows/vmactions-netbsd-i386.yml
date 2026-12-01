@@ -21,6 +21,7 @@ jobs:
       - run: |
           grep -m1 'model name' /proc/cpuinfo
           grep -q amx_tile /proc/cpuinfo || { echo "RESULT noamx-host SKIP"; exit 0; }
+          sudo apt-get update -qq; sudo apt-get install -y -qq --no-install-recommends zstd xz-utils qemu-utils qemu-system-x86 >/dev/null
           sudo chmod 666 /dev/kvm
           curl -sfLO https://raw.githubusercontent.com/zakinko/anyvm/netbsd-10-amx/anyvm.py
           sed 's|brepo = "anyvm-org/{}-builder".format(config\[.os.\])|brepo = "zakinko/netbsd-ci-images"|' anyvm.py > anyvm-local.py
