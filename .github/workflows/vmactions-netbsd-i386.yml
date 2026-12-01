@@ -1,18 +1,18 @@
 name: vmactions 向け NetBSD イメージ
 
-# AMX の CPU で 10.1 以前が起動しない件。落ちた所のカーネルの出力を取る。
+# AMX の CPU で、qemu64 に固定した anyvm.py から 10.0 と 10.1 が起動するか。
 on:
   workflow_dispatch:
     inputs:
       confs:
         type: string
-        default: '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]'
+        default: '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24]'
 
 jobs:
   cpu:
     name: cpu ${{ matrix.n }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -21,30 +21,18 @@ jobs:
       - run: |
           grep -m1 'model name' /proc/cpuinfo
           grep -q amx_tile /proc/cpuinfo || { echo "RESULT noamx-host SKIP"; exit 0; }
-          sudo apt-get update -qq; sudo apt-get install -y -qq qemu-system-x86 zstd socat netpbm >/dev/null
           sudo chmod 666 /dev/kvm
-          qemu-system-x86_64 --version | head -1
-          curl -sfLO https://github.com/$GITHUB_REPOSITORY/releases/download/v9.9.9/netbsd-10.1-i386.qcow2.zst
-          zstd -dq netbsd-10.1-i386.qcow2.zst
-          curl -sfL https://github.com/anyvm-org/netbsd-builder/releases/download/v2.2.9/netbsd-10.1.qcow2.zst | zstd -dq > netbsd-10.1-amd64.qcow2
-          one() { # name image cpu
-            qemu-system-x86_64 -machine pc,accel=kvm -cpu "$3" -m 2048 -smp 2 -display none \
-              -serial file:serial-$1.txt -monitor unix:m.sock,server,nowait \
-              -snapshot -drive file=$2.qcow2,if=virtio -netdev user,id=n,hostfwd=tcp::2299-:22 -device e1000,netdev=n & p=$!
-            sleep 90
-            echo "screendump s-$1.ppm" | socat - UNIX-CONNECT:m.sock >/dev/null; sleep 1
-            pnmtopng s-$1.ppm > s-$1.png 2>/dev/null || true
-            kill $p; wait $p 2>/dev/null; rm -f m.sock
-            echo "===== $1 serial"; tr -d '\000\r' < serial-$1.txt | tail -60
+          curl -sfLO https://raw.githubusercontent.com/zakinko/anyvm/netbsd-10-amx/anyvm.py
+          sed 's|brepo = "anyvm-org/{}-builder".format(config\[.os.\])|brepo = "zakinko/netbsd-ci-images"|' anyvm.py > anyvm-local.py
+          grep -c 'zakinko/netbsd-ci-images' anyvm-local.py
+          one() { # name script args...
+            n=$1; shift
+            if timeout 900 python3 "$@" --snapshot --boot-timeout-sec 300 -- uname -mr > out-$n.txt 2>&1; then r=OK; else r=FAIL; fi
+            grep -E "qemu64 CPU model|retry|Retry|-cpu " out-$n.txt | cut -c1-200 | head -5
+            tail -3 out-$n.txt
+            echo "RESULT $n $r"
           }
-          one 10.1-i386-host netbsd-10.1-i386 host
-          one 10.1-amd64-host netbsd-10.1-amd64 host
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: shot-${{ matrix.n }}
-          path: |
-            s-*.png
-            serial-*.txt
-          if-no-files-found: ignore
-          retention-days: 7
+          one 10.0-amd64 anyvm.py --os netbsd --release 10.0
+          one 10.1-amd64 anyvm.py --os netbsd --release 10.1
+          one 10.0-i386 anyvm-local.py --os netbsd --release 10.0 --arch i386 --builder 9.9.9
+          one 10.1-i386 anyvm-local.py --os netbsd --release 10.1 --arch i386 --builder 9.9.9
