@@ -108,6 +108,13 @@ jobs:
           echo "--- 置いた conf"
           cat "builder/conf/$(basename "$c")"
 
+      - name: 診断用に alpha の待ち時間を延ばす
+        if: matrix.conf == 'netbsd-11.1-alpha'
+        run: |
+          # パスワードの後で止まるのが、遅いだけか止まっているのかを見る。
+          sed -i 's/^cryptographically strong | string x ; enter | 60$/cryptographically strong | string x ; enter | 900/' builder/conf/netbsd-11.1-alpha.opts.txt
+          grep -n 'cryptographically' builder/conf/netbsd-11.1-alpha.opts.txt
+
       - name: 焼く
         working-directory: builder
         run: python3 build.py conf/${{ matrix.conf }}.conf
