@@ -135,7 +135,13 @@ jobs:
                   printf 'info registers\ninfo cpus\n' | timeout 5 nc -q 2 127.0.0.1 $port | tr -d '\r' | grep -aE 'pc|PC|CPU|halted' | head -8
                   sleep 2
                 done
-                printf 'x/8i $pc\n' | timeout 5 nc -q 2 127.0.0.1 $port | tr -d '\r' | tail -10
+                # 11.1 alpha instkernel の netbsd.symbols より:
+                #   hardclock_ticks fffffc00014d5414, time__uptime fffffc00014aaa00
+                # superpage なので物理番地は上位を落としたもの。5 秒あけて 3 回読む。
+                for i in 1 2 3; do
+                  printf 'xp /1wx 0x14d5414\nxp /1gx 0x14aaa00\n' | timeout 5 nc -q 2 127.0.0.1 $port | tr -d '\r' | grep -aE '14d5414:|14aaa00:'
+                  sleep 5
+                done
                 done_=1
               done
             ) &
