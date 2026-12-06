@@ -75,7 +75,7 @@ jobs:
                      echo "ref=v2.2.6"  >> $GITHUB_OUTPUT
                      echo "dir=netbsd-builder"  >> $GITHUB_OUTPUT ;;
           freebsd-*) echo "repo=zakinko/freebsd-builder" >> $GITHUB_OUTPUT
-                     echo "ref=powerpc64le" >> $GITHUB_OUTPUT
+                     echo "ref=powerpc64le-review" >> $GITHUB_OUTPUT
                      echo "dir=freebsd-builder" >> $GITHUB_OUTPUT ;;
           # pfSense には builder が無い。OPNsense がここで一番近く (同じく
           # FreeBSD 由来の appliance で、serial console で全部を駆動する)
