@@ -128,7 +128,7 @@ jobs:
                 f=build/netbsd.serial.log; [ -f "$f" ] || continue
                 age=$(( $(date +%s) - $(stat -c %Y "$f") ))
                 [ $age -ge 180 ] || continue
-                pgrep -x qemu-system-alpha >/dev/null || continue
+                pgrep -f qemu-system-alpha >/dev/null || continue
                 port=$(cat build/netbsd.monport 2>/dev/null || echo 4444)
                 echo "### 診断: serial が ${age}s 動かない。monitor :$port"
                 for i in 1 2 3 4 5; do
