@@ -117,7 +117,30 @@ jobs:
 
       - name: 焼く
         working-directory: builder
-        run: python3 build.py conf/${{ matrix.conf }}.conf
+        run: |
+          # 診断: alpha のゲストが黙ったら、QEMU の monitor から CPU の様子を取る。
+          # シリアルのログが 180 秒動かなくなったら、PC を 2 秒おきに 5 回読む。
+          if [ "${{ matrix.conf }}" = netbsd-11.1-alpha ]; then
+            (
+              done_=0
+              while [ $done_ = 0 ]; do
+                sleep 30
+                f=build/netbsd.serial.log; [ -f "$f" ] || continue
+                age=$(( $(date +%s) - $(stat -c %Y "$f") ))
+                [ $age -ge 180 ] || continue
+                pgrep -x qemu-system-alpha >/dev/null || continue
+                port=$(cat build/netbsd.monport 2>/dev/null || echo 4444)
+                echo "### 診断: serial が ${age}s 動かない。monitor :$port"
+                for i in 1 2 3 4 5; do
+                  printf 'info registers\ninfo cpus\n' | timeout 5 nc -q 2 127.0.0.1 $port | tr -d '\r' | grep -aE 'pc|PC|CPU|halted' | head -8
+                  sleep 2
+                done
+                printf 'x/8i $pc\n' | timeout 5 nc -q 2 127.0.0.1 $port | tr -d '\r' | tail -10
+                done_=1
+              done
+            ) &
+          fi
+          python3 build.py conf/${{ matrix.conf }}.conf
 
       - name: 出来たもの
         if: always()
