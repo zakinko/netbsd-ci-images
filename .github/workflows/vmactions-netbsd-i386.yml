@@ -149,7 +149,7 @@ jobs:
                 # どのスレッドが何を待っているかを、monitor からメモリをたどって読む。
                 gzip -dc "$GITHUB_WORKSPACE/.github/diag/ik.symbols.gz" > "$RUNNER_TEMP/ik.symbols"
                 echo "### 診断: LWP の一覧 (止めずに読む)"
-                timeout 300 python3 "$GITHUB_WORKSPACE/.github/diag/alpha-lwps.py" $port "$RUNNER_TEMP/ik.symbols" 60 nostop 2>&1 | cut -c1-2500
+                timeout 300 python3 "$GITHUB_WORKSPACE/.github/diag/alpha-lwps.py" $port "$RUNNER_TEMP/ik.symbols" 60 nostop msgbuf 2>&1 | cut -c1-2500
                 printf 'xp /4bx 0x801fe001050\nxp /4bx 0x801fe001070\nxp /1bx 0x801fc00c020\nxp /1bx 0x801fc00c022\nxp /1bx 0x801fc00c00a\n' | timeout 8 nc -q 3 127.0.0.1 $port | tr -d '\r' | grep -aE '^ *[0-9a-f]+: 0x'
                 printf 'info pic\ninfo irq\n' | timeout 5 nc -q 2 127.0.0.1 $port | tr -d '\r' | grep -aE '^pic|^ *[0-9]+:'
                 echo "### 診断: stop と cont で生き返るか ($(date +%T))"

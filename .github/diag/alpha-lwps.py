@@ -95,4 +95,18 @@ while lw and n < 300:
                     print("    stack@%d: %s" % (o, " < ".join(out[:depth])))
                     break
     lw = W(b, o_next); n += 1
+if "msgbuf" in sys.argv:
+    mp = q(byname["msgbufp"])
+    magic, bufx, bufr, bufs = struct.unpack("<4q", mem(mp, 32))
+    print("msgbuf %x magic=%x bufx=%d bufs=%d" % (mp, magic, bufx, bufs))
+    n = min(bufs, 6000)
+    start = (bufx - n) % bufs
+    data = b""
+    for a in ([(start, bufs - start), (0, n - (bufs - start))] if start + n > bufs else [(start, n)]):
+        o = 0
+        while o < a[1]:
+            c = min(1024, a[1] - o)
+            data += mem(mp + 32 + a[0] + o, c); o += c
+    print("---- msgbuf tail ----")
+    print(repr(data.decode("latin1"))[1:-1].replace("\\n", "\\n\n"))
 if "nostop" not in sys.argv: cmd("cont")
