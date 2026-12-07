@@ -77,7 +77,7 @@ jobs:
         run: |
           case "${{ matrix.conf }}" in
           netbsd-*)  echo "repo=zakinko/netbsd-builder"  >> $GITHUB_OUTPUT
-                     echo "ref=netbsd-powerpc-alpha"  >> $GITHUB_OUTPUT
+                     echo "ref=netbsd-powerpc-alpha-scsi"  >> $GITHUB_OUTPUT
                      echo "dir=netbsd-builder"  >> $GITHUB_OUTPUT ;;
           freebsd-*) echo "repo=zakinko/freebsd-builder" >> $GITHUB_OUTPUT
                      echo "ref=powerpc64le" >> $GITHUB_OUTPUT
@@ -101,7 +101,7 @@ jobs:
       - name: build.py を fork の物にする
         if: startsWith(matrix.conf, 'netbsd-')
         run: |
-          curl -fsSL -o builder/build.py https://raw.githubusercontent.com/zakinko/base-builder/netbsd-powerpc-alpha-review/build.py
+          curl -fsSL -o builder/build.py https://raw.githubusercontent.com/zakinko/base-builder/netbsd-powerpc-alpha-scsi/build.py
           grep -c 'arch == "powerpc"' builder/build.py
 
       - name: conf を置く
@@ -116,7 +116,7 @@ jobs:
         if: matrix.conf == 'netbsd-11.1-alpha'
         run: |
           # パスワードの後で止まるのが、遅いだけか止まっているのかを見る。
-          sed -i 's/^cryptographically strong | string x ; enter | 60$/cryptographically strong | string x ; enter | 900/' builder/conf/netbsd-11.1-alpha.opts.txt
+          sed -i 's/^New password: | enter | 300$/New password: | enter | 900/' builder/conf/netbsd-11.1-alpha.opts.txt
           grep -n 'cryptographically' builder/conf/netbsd-11.1-alpha.opts.txt
 
       - name: 焼く
