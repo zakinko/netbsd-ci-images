@@ -4,7 +4,7 @@ usage: serial-tail.py TRACE MARKER   (trace: qemu -trace serial_read -trace seri
 import re, sys
 ev = []
 for l in open(sys.argv[1], errors="replace"):
-    m = re.match(r"serial_(read|write).*?(?:addr 0x00 val|\[0x00\] (?:<-|->)) 0x([0-9a-f]+)", l)
+    m = re.match(r"serial_(read|write).*?(?:addr 0x00 val|\[0x00\] (?:<-|->)) 0x([0-9a-f]+)", l)
     if m:
         ev.append((m.group(1)[0], int(m.group(2), 16)))
 out = bytes(v for k, v in ev if k == "w")
