@@ -146,6 +146,19 @@ jobs:
                   printf 'xp /1wx 0x14d5414\nxp /1gx 0x14aaa00\n' | timeout 5 nc -q 2 127.0.0.1 $port | tr -d '\r' | grep -aE '14d5414:|14aaa00:'
                   sleep 5
                 done
+                # どのスレッドが何を待っているかを、monitor からメモリをたどって読む。
+                curl -fsSL https://ftp.netbsd.org/pub/NetBSD/NetBSD-11.1/alpha/installation/instkernel/netbsd.symbols.gz | gzip -dc > "$RUNNER_TEMP/ik.symbols" || true
+                echo "### 診断: LWP の一覧 (止めずに読む)"
+                timeout 300 python3 "$GITHUB_WORKSPACE/.github/diag/alpha-lwps.py" $port "$RUNNER_TEMP/ik.symbols" 40 nostop 2>&1 | grep -v 'proc fffffc00014c0ac0 system' | cut -c1-1500
+                printf 'info pic
+info irq
+' | timeout 5 nc -q 2 127.0.0.1 $port | tr -d '' | grep -aE '^pic|^ *[0-9]+:'
+                echo "### 診断: stop と cont で生き返るか ($(date +%T))"
+                printf 'stop
+' | timeout 5 nc -q 1 127.0.0.1 $port >/dev/null; sleep 2
+                printf 'cont
+' | timeout 5 nc -q 1 127.0.0.1 $port >/dev/null; sleep 20
+                echo "### 診断: cont の 20 秒後、serial の最終更新は $(( $(date +%s) - $(stat -c %Y "$f") )) 秒前"
                 done_=1
               done
             ) &
