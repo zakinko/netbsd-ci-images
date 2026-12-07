@@ -26,6 +26,10 @@ on:
         description: 'yes なら alpha を -icount shift=auto で焼く (試験)'
         type: string
         default: 'no'
+      smp:
+        description: '数字なら、焼いた alpha をその回数だけ 4 CPU で起動して sshd を試す (試験)'
+        type: string
+        default: '0'
 
 # 版の組ごとに別の run を投げるので、後から投げたものが前のものを殺しては
 # 困る。待たせるのも困る (別の版なので競合しない) ので、run ごとに分ける。
@@ -168,6 +172,10 @@ jobs:
             cat "$VM_QEMU_BIN"
           fi
           python3 build.py conf/${{ matrix.conf }}.conf
+
+      - name: 4 CPU で起動して sshd を試す
+        if: matrix.conf == 'netbsd-11.1-alpha' && inputs.smp != '0'
+        run: sh .github/diag/alpha-smp.sh builder/build 4 ${{ inputs.smp }}
 
       - name: 出来たもの
         if: always()
