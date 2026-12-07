@@ -80,7 +80,7 @@ while lw and n < 300:
             t = cstr(v, 24)
             if t: strs.append("%d:%s" % (o, t))
     print("lwp %x proc %x %-10s %s" % (lw, pr, comm, " ".join(strs)))
-    if comm not in ("system",) and depth:
+    if depth and not (comm == "system" and " ".join(strs) in ("240:cv", "240:sched")):
         # pcb pointer: a K0SEG word whose target begins with a ksp inside the same 16K uarea
         for o in range(0, LSZ, 8):
             v = W(b, o)
