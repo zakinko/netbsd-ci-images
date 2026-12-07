@@ -162,7 +162,7 @@ jobs:
           fi
           if [ "${{ inputs.icount }}" = yes ] && [ "${{ matrix.conf }}" = netbsd-11.1-alpha ]; then
             # 試験: 速い runner でだけ止まるので、-icount でゲストの時間を命令数に結ぶ。
-            printf '#!/bin/sh\nexec /usr/bin/qemu-system-alpha "$@" -icount shift=auto\n' > "$PWD/qemu-alpha-icount"
+            printf '#!/bin/sh\nexec /usr/bin/qemu-system-alpha "$@" -icount shift=auto -trace serial_read -trace serial_write -D "$RUNNER_TEMP/serial.trace"\n' > "$PWD/qemu-alpha-icount"
             chmod +x "$PWD/qemu-alpha-icount"
             export VM_QEMU_BIN="$PWD/qemu-alpha-icount"
             cat "$VM_QEMU_BIN"
@@ -176,6 +176,10 @@ jobs:
       - name: ゲストのログ
         if: failure()
         run: |
+          if [ -s "$RUNNER_TEMP/serial.trace" ]; then
+            ls -l "$RUNNER_TEMP/serial.trace"
+            python3 .github/diag/serial-tail.py "$RUNNER_TEMP/serial.trace" "Shall we continue" | tail -n 120
+          fi
           cat builder/build/netbsd.qemu.log || true
           tail -c 30000 builder/build/netbsd.serial.log | tr -d '\000' || true
 
