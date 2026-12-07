@@ -7,6 +7,7 @@ k=$(ls $b/*kernel*run* | head -1); key=$b/netbsd-11.1-alpha-host.id_rsa
 echo "kernel $k"; qemu-system-alpha --version | head -1; grep -m1 "model name" /proc/cpuinfo
 SSH="ssh -q -i $key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=8 -p 2299 root@127.0.0.1"
 n=0
+for c in 1 $ncpu; do echo "== smoke boot with -smp $c"; done
 while [ $n -lt $boots ]; do n=$((n+1))
   qemu-system-alpha -m 1024 -smp $ncpu -rtc base=utc,clock=host -serial file:$b/smp-$n.log -monitor none -display none \
     -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2299-:22 -machine clipper,graphics=off -device e1000,netdev=net0 \
@@ -19,7 +20,9 @@ while [ $n -lt $boots ]; do n=$((n+1))
     echo "boot $n: sshd up after $((i*5))s; sshd -t failures per loop of 150: $r"
   else
     echo "boot $n: sshd NOT up after 300s"
-    tr -d '\000' < $b/smp-$n.log | grep -a -i -E "sshd|invalid|panic|login:" | tail -8
+    echo "---- serial of boot $n (last 60 lines)"
+    tr -d '\000' < $b/smp-$n.log | tail -60
+    echo "---- end"
   fi
   kill $qp 2>/dev/null; wait $qp 2>/dev/null
 done
