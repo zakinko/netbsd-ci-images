@@ -1,0 +1,37 @@
+From 7f26317d8bc8c6880a0788c586201e49cae647de Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Wed, 9 Dec 2026 21:46:58 +0900
+Subject: [PATCH 3/3] fs/ntfs3: clear the old label when caching a new one
+
+FS_IOC_GETFSLABEL copies all FSLABEL_MAX bytes of sbi->volume.label,
+but ntfs_set_label() only writes the new label and one NUL into it.
+After a shorter label is set, the tail of the previous one is still in
+the buffer after the NUL and is handed to user space.
+
+Pad the cached label with zeroes.
+
+Fixes: e4dff9700911 ("ntfs3: add FS_IOC_GETFSLABEL ioctl")
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ntfs3/fsntfs.c | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/fs/ntfs3/fsntfs.c b/fs/ntfs3/fsntfs.c
+index 6b38a57c7..2fa1b75ce 100644
+--- a/fs/ntfs3/fsntfs.c
++++ b/fs/ntfs3/fsntfs.c
+@@ -2708,8 +2708,9 @@ int ntfs_set_label(struct ntfs_sb_info *sbi, u8 *label, int len)
+ 	/* update cached value of current label. */
+ 	if (len >= ARRAY_SIZE(sbi->volume.label))
+ 		len = ARRAY_SIZE(sbi->volume.label) - 1;
+-	memcpy(sbi->volume.label, label, len);
+-	sbi->volume.label[len] = 0;
++	/* FS_IOC_GETFSLABEL copies the whole array, so clear the old tail. */
++	memcpy_and_pad(sbi->volume.label, sizeof(sbi->volume.label), label,
++		       len, 0);
+ 	mark_inode_dirty_sync(&ni->vfs_inode);
+ 
+ unlock_out:
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,41 @@
+From 1364dd05edbcd4ab5d32223567f786366a1baab3 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Wed, 9 Dec 2026 21:46:58 +0900
+Subject: [PATCH 1/3] fs/ntfs3: do not let a long volume label wrap its length
+
+The lengths in struct cpu_str are u8, but ntfs_set_label() converts up
+to (PATH_MAX - 2) / 2 units and then reads the length back from
+uni->len.  A label of 256 units or more wraps: 300 characters are
+stored as a label of 44 instead of failing with -EFBIG.
+
+Convert at most NTFS_LABEL_MAX_LENGTH + 1 units, which still lets the
+check below see that the label is too long.  With an iocharset the
+conversion itself now stops a long label with -ENAMETOOLONG, as it
+already did for labels longer than the old limit.
+
+Fixes: 7832e123490a ("fs/ntfs3: Add support /proc/fs/ntfs3/<dev>/volinfo and /proc/fs/ntfs3/<dev>/label")
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ntfs3/fsntfs.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/fs/ntfs3/fsntfs.c b/fs/ntfs3/fsntfs.c
+index b55311ccd..6b38a57c7 100644
+--- a/fs/ntfs3/fsntfs.c
++++ b/fs/ntfs3/fsntfs.c
+@@ -2670,7 +2670,11 @@ int ntfs_set_label(struct ntfs_sb_info *sbi, u8 *label, int len)
+ 	if (!uni)
+ 		return -ENOMEM;
+ 
+-	err = ntfs_nls_to_utf16(sbi, label, len, uni, (PATH_MAX - 2) / 2,
++	/*
++	 * The lengths in struct cpu_str are u8. Convert no more than one unit
++	 * past the limit, so a longer label cannot wrap them and pass below.
++	 */
++	err = ntfs_nls_to_utf16(sbi, label, len, uni, NTFS_LABEL_MAX_LENGTH + 1,
+ 				UTF16_LITTLE_ENDIAN);
+ 	if (err < 0)
+ 		goto out;
+-- 
+2.54.0 (Apple Git-157)
+
