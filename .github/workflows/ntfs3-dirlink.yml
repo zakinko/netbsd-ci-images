@@ -1,6 +1,7 @@
 name: ntfs3 の directory への symlink を測る
 
-# 核: mainline (base)、1-dirlink だけ (fix1)、1 と 2-keep-dir-bit (fix)。KASAN 付き。
+# 核: mainline (base) と、それに 1-dirlink を当てたもの (fix)。
+# 2-keep-dir-bit は run 48321648699 で効きが無く外した。KASAN 付き。
 # 作った volume を Windows Server 2025 で開き、link を辿れるかと chkdsk を見る。
 on:
   workflow_dispatch:
@@ -33,7 +34,7 @@ jobs:
           cp arch/x86/boot/bzImage $HOME/bz-base
           w() { touch fs/ntfs3/*.c; make W=1 C=1 fs/ntfs3/ 2>&1 | grep -E 'warning:|error:' | sed -E 's/:[0-9]+(:[0-9]+)?:/:/' | sort -u > $HOME/ws-$1 || true; }
           w base
-          for x in 1-dirlink:fix1 2-keep-dir-bit:fix; do
+          for x in 1-dirlink:fix; do
             P=$D/${x%%:*}.patch
             patch -p1 -F0 -f -i $P < /dev/null > $HOME/pl; cat $HOME/pl
             if grep -qiE 'offset|fuzz' $HOME/pl; then echo "apply: offset or fuzz"; exit 1; fi
@@ -47,13 +48,13 @@ jobs:
       - name: 測る
         run: |
           mkdir -p out
-          for x in base fix1 fix; do
+          for x in base fix; do
             timeout 600 vng --run $HOME/bz-$x --user root --memory 2G --cpus 2 --rwdir=$PWD/out -- sh $PWD/fs-probe/send/ntfs3-dirlink-guest.sh $PWD/out $x < /dev/null || echo "vng exit $?"
           done
-          for x in base fix1 fix; do
+          for x in base fix; do
             qemu-img convert -f raw -O vpc -o subformat=fixed out/$x-links.raw out/$x-links.vhd && rm out/$x-links.raw
           done
-          for x in base fix1 fix; do grep -q '^END' out/$x.txt; done
+          for x in base fix; do grep -q '^END' out/$x.txt; done
           if grep -h '^!!' out/*.txt; then exit 1; fi
       - uses: actions/upload-artifact@v4
         if: always()
