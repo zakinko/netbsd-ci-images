@@ -1,0 +1,123 @@
+--- sys/ufs/ffs/ffs_wapbl.c	2026-12-10 02:33:27
++++ sys/ufs/ffs/ffs_wapbl.c	2026-12-10 02:33:27
+@@ -76,6 +76,7 @@
+ #endif
+ 
+ static int ffs_superblock_layout(struct fs *);
++static int wapbl_log_find(struct fs *, daddr_t *, size_t *, size_t *);
+ static int wapbl_log_position(struct mount *, struct fs *, struct vnode *,
+     daddr_t *, size_t *, size_t *, uint64_t *);
+ static int wapbl_create_infs_log(struct mount *, struct fs *, struct vnode *,
+@@ -488,7 +489,6 @@
+ 	daddr_t off;
+ 	size_t count;
+ 	size_t blksize;
+-	uint64_t extradata;
+ 
+ 	/*
+ 	 * WAPBL needs UFS2 format super block, if we got here with a
+@@ -496,10 +496,20 @@
+ 	 */
+ 	if (ffs_superblock_layout(fs) < 2)
+ 		return EINVAL;
+-
+-	error = wapbl_log_position(mp, fs, devvp, &off, &count, &blksize,
+-	    &extradata);
+ 
++	/*
++	 * Only a log the superblock records can be replayed.
++	 * wapbl_log_position() creates a log when none is recorded,
++	 * which cannot be done from here: ffs_mountfs() has not finished
++	 * setting up the mount, so there is no root vnode to create the
++	 * log file from, and the mount may be read-only.
++	 */
++	error = wapbl_log_find(fs, &off, &count, &blksize);
++	if (error == ENOENT) {
++		printf("%s: %s: invalid journal version %d\n", __func__,
++		    fs->fs_fsmnt, fs->fs_journal_version);
++		error = EINVAL;
++	}
+ 	if (error)
+ 		return error;
+ 
+@@ -514,6 +524,44 @@
+ }
+ 
+ /*
++ * Return the position of the journal the superblock records, or ENOENT
++ * if it records none.
++ */
++static int
++wapbl_log_find(struct fs *fs, daddr_t *startp, size_t *countp,
++    size_t *blksizep)
++{
++
++	if (fs->fs_journal_version != UFS_WAPBL_VERSION)
++		return ENOENT;
++
++	switch (fs->fs_journal_location) {
++	case UFS_WAPBL_JOURNALLOC_END_PARTITION:
++		DPRINTF("found existing end-of-partition log\n");
++		*startp = fs->fs_journallocs[UFS_WAPBL_EPART_ADDR];
++		*countp = fs->fs_journallocs[UFS_WAPBL_EPART_COUNT];
++		*blksizep = fs->fs_journallocs[UFS_WAPBL_EPART_BLKSZ];
++		DPRINTF(" start = %" PRId64 ", size = %zu, "
++		    "blksize = %zu\n", *startp, *countp, *blksizep);
++		return 0;
++
++	case UFS_WAPBL_JOURNALLOC_IN_FILESYSTEM:
++		DPRINTF("found existing in-filesystem log\n");
++		*startp = fs->fs_journallocs[UFS_WAPBL_INFS_ADDR];
++		*countp = fs->fs_journallocs[UFS_WAPBL_INFS_COUNT];
++		*blksizep = fs->fs_journallocs[UFS_WAPBL_INFS_BLKSZ];
++		DPRINTF(" start = %" PRId64 ", size = %zu, "
++		    "blksize = %zu\n", *startp, *countp, *blksizep);
++		return 0;
++
++	default:
++		printf("%s: %s: unknown journal type %d\n", __func__,
++		    fs->fs_fsmnt, fs->fs_journal_location);
++		return EINVAL;
++	}
++}
++
++/*
+  * If the superblock doesn't already have a recorded journal location
+  * then we allocate the journal in one of two positions:
+  *
+@@ -546,32 +594,9 @@
+ 	unsigned secsize;
+ 	int error, location;
+ 
+-	if (fs->fs_journal_version == UFS_WAPBL_VERSION) {
+-		switch (fs->fs_journal_location) {
+-		case UFS_WAPBL_JOURNALLOC_END_PARTITION:
+-			DPRINTF("found existing end-of-partition log\n");
+-			*startp = fs->fs_journallocs[UFS_WAPBL_EPART_ADDR];
+-			*countp = fs->fs_journallocs[UFS_WAPBL_EPART_COUNT];
+-			*blksizep = fs->fs_journallocs[UFS_WAPBL_EPART_BLKSZ];
+-			DPRINTF(" start = %" PRId64 ", size = %zu, "
+-			    "blksize = %zu\n", *startp, *countp, *blksizep);
+-			return 0;
+-
+-		case UFS_WAPBL_JOURNALLOC_IN_FILESYSTEM:
+-			DPRINTF("found existing in-filesystem log\n");
+-			*startp = fs->fs_journallocs[UFS_WAPBL_INFS_ADDR];
+-			*countp = fs->fs_journallocs[UFS_WAPBL_INFS_COUNT];
+-			*blksizep = fs->fs_journallocs[UFS_WAPBL_INFS_BLKSZ];
+-			DPRINTF(" start = %" PRId64 ", size = %zu, "
+-			    "blksize = %zu\n", *startp, *countp, *blksizep);
+-			return 0;
+-
+-		default:
+-			printf("%s: %s: unknown journal type %d\n", __func__,
+-			    fs->fs_fsmnt, fs->fs_journal_location);
+-			return EINVAL;
+-		}
+-	}
++	error = wapbl_log_find(fs, startp, countp, blksizep);
++	if (error != ENOENT)
++		return error;
+ 
+ 	desired_logsize =
+ 	    ffs_lfragtosize(fs, fs->fs_size) / UFS_WAPBL_JOURNAL_SCALE;
