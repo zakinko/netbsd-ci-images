@@ -1,0 +1,34 @@
+name: FreeBSD 15.0 で FFS check hash 試験用の image を作る
+
+# 手で回すだけ。作った image は小さいので artifact から落として ffs-ckhash/ に
+# 置く。plain.img.xz と同じく 64 MB で、/hello が在る。
+on:
+  workflow_dispatch:
+
+jobs:
+  mk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: FreeBSD 15.0
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15.0"
+          run: |
+            set -x
+            uname -a
+            mkdir -p out
+            # UFS1。FreeBSD は superblock と cylinder group にだけ hash を付ける。
+            truncate -s 64m out/ufs1.img
+            md=$(mdconfig -a -t vnode -f out/ufs1.img)
+            newfs -O 1 -U /dev/$md
+            mount /dev/$md /mnt
+            echo hello > /mnt/hello; mkdir /mnt/d; echo f > /mnt/d/f; echo g > /mnt/g
+            umount /mnt
+            dumpfs /dev/$md | sed -n 1,40p
+            fsck_ffs -f -n /dev/$md
+            mdconfig -d -u $md
+            xz -9 out/ufs1.img
+            ls -l out
+      - uses: actions/upload-artifact@v4
+        with: { name: ffs-ckhash-img, path: out, retention-days: 14, if-no-files-found: error }
