@@ -18,6 +18,7 @@ on:
     inputs:
       build_run: { description: '建てた run (空なら建てる)', type: string, default: '' }
       atf: { description: 'ATF も回す', type: boolean, default: true }
+      ports: { description: '試す port (空白区切り)', type: string, default: 'i386 hppa' }
 
 concurrency:
   group: ffs-ckhash-ports
@@ -134,6 +135,7 @@ jobs:
           run-id: '${{ inputs.build_run || github.run_id }}'
           github-token: '${{ github.token }}'
       - name: VM
+        if: ${{ contains(inputs.ports, matrix.m) }}
         run: |
           sudo apt-get update -qq; sudo apt-get install -y -qq qemu-system-x86 qemu-system-misc qemu-utils netcat-openbsd
           sudo chmod 666 /dev/kvm
@@ -148,6 +150,7 @@ jobs:
           sed -i "s|^EXTRAARGS=\"\(.*\)\"|EXTRAARGS=\"\1 $W\"|" $IMG.qemu; grep EXTRAARGS $IMG.qemu
           KEEP=1 DIR=. sh runvm.sh $IMG 2222
       - name: 試す
+        if: ${{ contains(inputs.ports, matrix.m) }}
         timeout-minutes: 200
         run: |
           set -x
@@ -163,7 +166,7 @@ jobs:
           (cd ffs-ckhash && tar cf - .) | $SSH 'mkdir -p /root/p/ck && cd /root/p/ck && tar xf -'
           # sets はホストで取ってから入れる。TCG のゲストに https を任せない。
           mkdir -p sets
-          for s in kern-GENERIC modules base comp tests; do curl -fsSL -o sets/$s.tgz https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/$SNAP/$M/binary/sets/$s.tgz; done
+          for s in kern-GENERIC modules base comp tests; do curl -fsSL --retry 8 --retry-all-errors --retry-delay 15 -o sets/$s.tgz https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/$SNAP/$M/binary/sets/$s.tgz; done
           (cd sets && tar cf - kern-GENERIC.tgz modules.tgz) | $SSH 'mkdir -p /root/p/sets && cd /root/p/sets && tar xf - && rm -rf /root/sets && ln -s /root/p/sets /root/sets'
           reboot_in "sh /root/p/ck/upgrade.sh $SNAP kernel"; $SSH uname -v | grep 11.99
           (cd sets && tar cf - base.tgz comp.tgz tests.tgz) | $SSH 'cd /root/p/sets && tar xf -'
@@ -211,7 +214,7 @@ jobs:
           fi
           echo done > tests-done
       - name: ATF
-        if: ${{ inputs.atf && !cancelled() }}
+        if: ${{ inputs.atf && !cancelled() && contains(inputs.ports, matrix.m) && hashFiles('tests-done') != '' }}
         timeout-minutes: 130
         run: |
           V=${{ matrix.v }}; case $V in both) VS="ctl v6" ;; *) VS=$V ;; esac
