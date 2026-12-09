@@ -117,7 +117,9 @@ jobs:
           curl -fsSL -O $B/$IMG.qcow2; curl -fsSL -O $B/$IMG.qemu
           qemu-img create -q -f qcow2 work.qcow2 8G
           W="-drive file=$PWD/work.qcow2,format=qcow2,media=disk"
+          # amd64 の .qemu には EXTRAARGS と PORT の行が無く、runvm.sh の set -u が PORT で止まる。
           grep -q '^EXTRAARGS=' $IMG.qemu || echo 'EXTRAARGS=""' >> $IMG.qemu
+          grep -q '^PORT=' $IMG.qemu || echo "PORT=${{ matrix.m }}" >> $IMG.qemu
           sed -i "s|^EXTRAARGS=\"\(.*\)\"|EXTRAARGS=\"\1 $W\"|" $IMG.qemu; grep EXTRAARGS $IMG.qemu
           KEEP=1 DIR=. sh runvm.sh $IMG 2222
       - name: 試す
