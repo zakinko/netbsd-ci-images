@@ -259,10 +259,13 @@ for o in nolog log; do
 	xz -dc $PLAIN > nfs-$o.img
 	if [ $o = log ]; then mnt nfs-$o.img -o log; else mnt nfs-$o.img; fi || { un; continue; }
 	echo "$M -maproot=root 127.0.0.1" > /etc/exports
-	for s in rpcbind mountd nfsd; do /etc/rc.d/$s onestatus >/dev/null 2>&1 || /etc/rc.d/$s onestart; done
-	kill -HUP $(cat /var/run/mountd.pid); sleep 2
+	# Started by hand: rc.d/nfsd refuses unless mountd=YES in rc.conf.
+	pgrep -x rpcbind >/dev/null || rpcbind
+	if pgrep -x mountd >/dev/null; then kill -HUP $(cat /var/run/mountd.pid); else mountd; fi
+	pgrep -x nfsd >/dev/null || nfsd -tun 4
+	sleep 2; rpcinfo -p 127.0.0.1 | grep -E 'nfs|mountd' | sort -u -k5 | head -3
 	showmount -e 127.0.0.1
-	mount -t nfs 127.0.0.1:$M /mnt/n; echo "$o: mount_nfs rc=$?"
+	mount_nfs -R 3 127.0.0.1:$M /mnt/n; echo "$o: mount_nfs rc=$?"
 	if mount | grep -q ' /mnt/n '; then
 		cat /mnt/n/hello; echo "$o: cat rc=$?"
 		i=0; while [ $i -lt 300 ]; do echo $i > /mnt/n/f$i || break; i=$((i+1)); done; echo "$o: created $i"
@@ -279,7 +282,7 @@ for o in nolog log; do
 	fk -f -n nfs-$o.img
 	../poke nfs-$o.img flags
 done
-for s in nfsd mountd; do /etc/rc.d/$s onestop >/dev/null 2>&1; done
+pkill -x nfsd; pkill -x mountd
 [ -f /etc/exports.ck ] && mv /etc/exports.ck /etc/exports
 
 }
