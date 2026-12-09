@@ -7,18 +7,22 @@
 # old kernel stop answering, which is how the first try hung.
 PATH=/sbin:/usr/sbin:/bin:/usr/bin; export PATH
 SNAP=$1
-B=https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/$SNAP/amd64/binary/sets
+B=https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/$SNAP/$(uname -m)/binary/sets
+# amd64 has its sets as .tar.xz, i386 and hppa as .tgz.  Sets the host
+# has put in /root/sets already are not fetched again.
 mkdir -p /root/sets && cd /root/sets || exit 1
-get() { for s in "$@"; do n=0; until [ -f $s.tar.xz ] || ftp -4 -V -o $s.tar.xz $B/$s.tar.xz; do rm -f $s.tar.xz; n=$((n+1)); [ $n -ge 5 ] && { echo "cannot fetch $s"; exit 1; }; sleep 20; done; done; }
+have() { [ -f $1.tar.xz ] && echo $1.tar.xz && return; [ -f $1.tgz ] && echo $1.tgz; }
+get() { for s in "$@"; do n=0; until [ -n "$(have $s)" ] || ftp -4 -V -o $s.tar.xz $B/$s.tar.xz || { rm -f $s.tar.xz; ftp -4 -V -o $s.tgz $B/$s.tgz; }; do rm -f $s.tar.xz $s.tgz; n=$((n+1)); [ $n -ge 5 ] && { echo "cannot fetch $s"; exit 1; }; sleep 20; done; done; }
+x() { f=$(have $1); case $f in *.tgz) tar -C $2 -xzpf $f ;; *) tar -C $2 -xJpf $f ;; esac; }
 case $2 in
 kernel)
 	get kern-GENERIC modules
-	tar -C / -xJpf modules.tar.xz || exit 1
-	tar -C /root/sets -xJpf kern-GENERIC.tar.xz && cp /netbsd /netbsd.old && cp /root/sets/netbsd /netbsd || exit 1
+	x modules / || exit 1
+	x kern-GENERIC /root/sets && cp /netbsd /netbsd.old && cp /root/sets/netbsd /netbsd || exit 1
 	;;
 userland)
 	get base comp tests
-	for s in base comp tests; do tar -C / -xJpf $s.tar.xz || exit 1; done
+	for s in base comp tests; do x $s / || exit 1; rm -f $(have $s); done
 	# New connections after this run the new sshd with the old
 	# /etc/ssh/sshd_config; show whether it accepts it while this
 	# session is still open.

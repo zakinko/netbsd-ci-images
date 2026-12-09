@@ -18,7 +18,8 @@ jobs:
             set -x
             uname -a
             mkdir -p out
-            # UFS1。FreeBSD は superblock と cylinder group にだけ hash を付ける。
+            # UFS1。FreeBSD の newfs は UFS1 に check hash を付けない (mkfs.c の
+            # "if (Oflag > 1)")。fsck_ffs も UFS1 には足さない。それを確かめる。
             truncate -s 64m out/ufs1.img
             md=$(mdconfig -a -t vnode -f out/ufs1.img)
             newfs -O 1 -U /dev/$md
