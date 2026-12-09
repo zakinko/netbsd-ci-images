@@ -20,6 +20,7 @@ on:
       atf: { description: 'ATF も回す', type: boolean, default: true }
       ports: { description: '試す port (空白区切り)', type: string, default: 'i386 hppa' }
       variant: { description: 'hppa で試すもの (ctl v6)', type: string, default: 'ctl v6' }
+      focus: { description: '空でなければ T17 と失敗する remount だけを両方の byte order で', type: string, default: '' }
 
 concurrency:
   group: ffs-ckhash-ports
@@ -180,6 +181,26 @@ jobs:
           # big-endian の image は v6 の fsck_ffs で作る (対照の job でも)。
           case $M in hppa) $SSH "FSCK=/root/p/ck/v6/fsck_ffs sh /root/p/ck/mkbe.sh" | tee mkbe.txt; [ ${PIPESTATUS[0]} = 0 ] || exit 1 ;; esac
           [ -f ffs-ckhash/v6/fsck_ffs ] || echo "no v6 fsck_ffs in this build"
+          if [ -n "${{ inputs.focus }}" ]; then
+            for v in $VS; do
+              reboot_in "sh /root/p/ck/install.sh $v"; is $v
+              timeout 1800 $SSH "sh /root/p/ck/ck.sh $v T17" | tee $M-$v-t17.txt
+              timeout 1800 $SSH "BO=be sh /root/p/ck/ck.sh ${v}be T17" | tee $M-${v}be-t17.txt
+              for bo in le be; do
+                lab=$v$bo; B=; [ $bo = be ] && B=be
+                $SSH 'sysctl -w ddb.onpanic=0 2>/dev/null; sysctl -n kern.boottime' > bt0
+                timeout 900 $SSH "BO=$B sh /root/p/ck/t7.sh $lab fail" | tee $M-$lab-t7f.txt || true
+                sleep 30; alive
+                $SSH sysctl -n kern.boottime > bt1
+                if cmp -s bt0 bt1; then echo "$lab: no reboot"
+                else
+                  echo "$lab: the guest rebooted ($(cat bt0) -> $(cat bt1))"
+                  $SSH 'dmesg | grep -n -iE -A14 "panic|fatal|trap type|uvm_fault" | head -60' || true
+                fi
+              done
+            done
+            exit 0
+          fi
           for v in $VS; do
             reboot_in "sh /root/p/ck/install.sh $v"; is $v
             case $M.$v in

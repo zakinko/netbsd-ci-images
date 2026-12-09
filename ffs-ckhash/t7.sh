@@ -1,12 +1,14 @@
 #!/bin/sh
-# ゲストの中で root として走る: t7.sh <label>
+# ゲストの中で root として走る: t7.sh <label> [fail]
+# BO=be なら mkbe.sh が作った big-endian の plain を使う。
 # check hash 付きの FreeBSD UFS2 を ro で mount し、rw へ remount する。
 PATH=/sbin:/usr/sbin:/bin:/usr/bin; export PATH
 P=/root/p/ck; cd $P || exit 1
 cc -o poke poke.c || exit 1
 mkdir -p t7 /mnt/p
 echo "=== $1: $(uname -v)"
-i=t7/$1.img; xz -dc plain.img.xz > $i; cksum -a sha256 $i
+PL=plain${BO:+-$BO}.img.xz
+i=t7/$1.img; xz -dc $PL > $i; cksum -a sha256 $i
 ./poke $i flags
 vndconfig vnd1 $i || exit 1
 mount -t ffs -o ro /dev/vnd1a /mnt/p; echo "mount ro rc=$?"
@@ -23,7 +25,7 @@ fsck_ffs -f -n $i 2>&1 | grep -vE '^\*\* Phase|^$|DIOCGDINFO|character device|^C
 # unknown type; the remount gives EFTYPE).  What does the unmount write?
 [ "$2" = fail ] || exit 0
 echo "=== $1: a remount to rw that fails late"
-i=t7/$1-f.img; xz -dc plain.img.xz > $i
+i=t7/$1-f.img; xz -dc $PL > $i
 ./poke $i wapbl; ./poke $i flags
 echo "check-hash lines of fsck_ffs before: $(fsck_ffs -f -n $i 2>&1 | grep -c 'CHECK HASH')"
 vndconfig vnd1 $i || exit 1

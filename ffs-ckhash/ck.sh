@@ -286,4 +286,14 @@ pkill -x nfsd; pkill -x mountd
 [ -f /etc/exports.ck ] && mv /etc/exports.ck /etc/exports
 
 }
+want T17 && {
+echo "===== T17 FreeBSD eaonly with the check-hash flag cleared: write, then fsck (a kernel without check-hashes can write it too)"
+xz -dc $EAONLY > x.img
+../poke x.img nohash; ../poke x.img flags
+fk -f -n x.img
+mnt x.img && { cp -R /usr/share/misc $M/misc; rm $M/f3; mkdir $M/d; echo y > $M/d/y; ls $M | tr '\n' ' '; echo; }; un
+../poke x.img flags
+fk -f -n x.img
+
+}
 echo "=== $L done"
