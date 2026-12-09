@@ -135,6 +135,8 @@ jobs:
           path: ffs-ckhash
           run-id: '${{ inputs.build_run || github.run_id }}'
           github-token: '${{ github.token }}'
+      - name: 実行権限を戻す
+        run: chmod 755 ffs-ckhash/ctl/[a-z]* ffs-ckhash/v6/[a-z]* || true; ls -l ffs-ckhash/v6 | head
       - name: VM
         if: ${{ contains(inputs.ports, matrix.m) && (matrix.m != 'hppa' || contains(inputs.variant, matrix.v)) }}
         run: |
@@ -176,7 +178,7 @@ jobs:
           $SSH ls /usr/tests/fs/ffs/Atffile /usr/tests/sbin/fsck_ffs/Atffile
           $SSH 'sysctl hw.model hw.byteorder hw.ncpu hw.physmem64; df -h / /root/p'
           # big-endian の image は v6 の fsck_ffs で作る (対照の job でも)。
-          case $M in hppa) $SSH "FSCK=/root/p/ck/v6/fsck_ffs sh /root/p/ck/mkbe.sh 2>&1 || true" | tee mkbe.txt ;; esac
+          case $M in hppa) $SSH "FSCK=/root/p/ck/v6/fsck_ffs sh /root/p/ck/mkbe.sh" | tee mkbe.txt; [ ${PIPESTATUS[0]} = 0 ] || exit 1 ;; esac
           [ -f ffs-ckhash/v6/fsck_ffs ] || echo "no v6 fsck_ffs in this build"
           for v in $VS; do
             reboot_in "sh /root/p/ck/install.sh $v"; is $v
