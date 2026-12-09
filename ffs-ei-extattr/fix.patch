@@ -1,0 +1,66 @@
+From a8d2cf8b53d1d2a5fdd61fdc30390c415ab2f365 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Wed, 9 Dec 2026 17:36:45 +0000
+Subject: [PATCH] ffs: byte-swap the extended attribute block pointers
+
+di_extb[] is kept in the on-disk byte order in core, like di_db[] and
+di_ib[], but the IO_EXT allocation in ffs_balloc_ufs2() and the IO_EXT
+truncation in ffs_truncate() used it as it is.  On a file system of the
+other byte order (options FFS_EI) the new extended attribute blocks were
+recorded swapped, and the old ones were freed under a swapped address,
+so the block itself stayed allocated with nothing pointing to it.
+---
+ sys/ufs/ffs/ffs_balloc.c | 8 +++++---
+ sys/ufs/ffs/ffs_inode.c  | 3 ++-
+ 2 files changed, 7 insertions(+), 4 deletions(-)
+
+diff --git a/sys/ufs/ffs/ffs_balloc.c b/sys/ufs/ffs/ffs_balloc.c
+index 954d7f1de4a..40c77c59bd5 100644
+--- a/sys/ufs/ffs/ffs_balloc.c
++++ b/sys/ufs/ffs/ffs_balloc.c
+@@ -585,7 +585,8 @@ ffs_balloc_ufs2(struct vnode *vp, off_t off, int size, kauth_cred_t cred,
+ 				if (error)
+ 					return (error);
+ 				dp->di_extsize = ffs_lblktosize(fs, nb + 1);
+-				dp->di_extb[nb] = FFS_DBTOFSB(fs, bp->b_blkno);
++				dp->di_extb[nb] = ufs_rw64(
++				    FFS_DBTOFSB(fs, bp->b_blkno), needswap);
+ 				ip->i_flag |= IN_CHANGE | IN_UPDATE;
+ 				if (flags & IO_SYNC)
+ 					bwrite(bp);
+@@ -596,7 +597,7 @@ ffs_balloc_ufs2(struct vnode *vp, off_t off, int size, kauth_cred_t cred,
+ 		/*
+ 		 * All blocks are direct blocks
+ 		 */
+-		nb = dp->di_extb[lbn];
++		nb = ffs_extb(fs, dp, lbn);
+ 		if (nb != 0 && dp->di_extsize >= ffs_lblktosize(fs, lbn + 1)) {
+ 			error = bread(vp, -1 - lbn, fs->fs_bsize,
+ 			    0, &bp);
+@@ -651,7 +652,8 @@ ffs_balloc_ufs2(struct vnode *vp, off_t off, int size, kauth_cred_t cred,
+ 			if (error)
+ 				return error;
+ 		}
+-		dp->di_extb[lbn] = FFS_DBTOFSB(fs, bp->b_blkno);
++		dp->di_extb[lbn] = ufs_rw64(FFS_DBTOFSB(fs, bp->b_blkno),
++		    needswap);
+ 		ip->i_flag |= IN_CHANGE | IN_UPDATE;
+ 		*bpp = bp;
+ 		return (0);
+diff --git a/sys/ufs/ffs/ffs_inode.c b/sys/ufs/ffs/ffs_inode.c
+index 678a9b0647c..b5b96e6a56f 100644
+--- a/sys/ufs/ffs/ffs_inode.c
++++ b/sys/ufs/ffs/ffs_inode.c
+@@ -263,7 +263,8 @@ ffs_truncate(struct vnode *ovp, off_t length, int ioflag, kauth_cred_t cred)
+ 			oip->i_din2->di_extsize = 0;
+ 			for (i = 0; i < UFS_NXADDR; i++) {
+ 				binvalbuf(ovp, -1 - i);
+-				oldblks[i] = oip->i_din2->di_extb[i];
++				oldblks[i] = ufs_rw64(oip->i_din2->di_extb[i],
++				    UFS_FSNEEDSWAP(fs));
+ 				oip->i_din2->di_extb[i] = 0;
+ 			}
+ 			oip->i_flag |= IN_CHANGE;
+-- 
+2.55.0
+
