@@ -81,7 +81,7 @@ jobs:
         run: |
           case "${{ matrix.conf }}" in
           netbsd-*)  echo "repo=zakinko/netbsd-builder"  >> $GITHUB_OUTPUT
-                     echo "ref=netbsd-powerpc-alpha-scsi"  >> $GITHUB_OUTPUT
+                     echo "ref=alpha-scsi"  >> $GITHUB_OUTPUT
                      echo "dir=netbsd-builder"  >> $GITHUB_OUTPUT ;;
           freebsd-*) echo "repo=zakinko/freebsd-builder" >> $GITHUB_OUTPUT
                      echo "ref=powerpc64le" >> $GITHUB_OUTPUT
@@ -105,7 +105,7 @@ jobs:
       - name: build.py を fork の物にする
         if: startsWith(matrix.conf, 'netbsd-')
         run: |
-          curl -fsSL -o builder/build.py https://raw.githubusercontent.com/zakinko/base-builder/netbsd-powerpc-alpha-scsi/build.py
+          curl -fsSL -o builder/build.py https://raw.githubusercontent.com/zakinko/base-builder/alpha-scsi/build.py
           grep -c 'arch == "powerpc"' builder/build.py
 
       - name: conf を置く
