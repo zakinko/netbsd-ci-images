@@ -1,4 +1,4 @@
-From 0c5caf2fce8e7dd5523a9b1e2cfbb5f1e1b310fc Mon Sep 17 00:00:00 2001
+From ecbc4bdae4747bc53eae74233e522b821e500730 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
 Date: Wed, 9 Dec 2026 22:01:49 +0900
 Subject: [PATCH] fs/ntfs3: create a symlink to a directory as a directory
@@ -17,14 +17,14 @@ before.
 
 Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
 ---
- fs/ntfs3/inode.c | 116 ++++++++++++++++++++++++++++++++++++-----------
- 1 file changed, 90 insertions(+), 26 deletions(-)
+ fs/ntfs3/inode.c | 117 ++++++++++++++++++++++++++++++++++++-----------
+ 1 file changed, 91 insertions(+), 26 deletions(-)
 
 diff --git a/fs/ntfs3/inode.c b/fs/ntfs3/inode.c
-index 45f894d18..268512584 100644
+index 45f894d18..f23ecc6f4 100644
 --- a/fs/ntfs3/inode.c
 +++ b/fs/ntfs3/inode.c
-@@ -1387,6 +1387,85 @@ out:
+@@ -1387,6 +1387,86 @@ out:
  	return ERR_PTR(err);
  }
  
@@ -36,8 +36,8 @@ index 45f894d18..268512584 100644
 + * Resolve a relative target inside this volume with the index alone:
 + * @dir is locked by the VFS, so a path lookup through it would hang.
 + * Leading ".." go up the dentries above @dentry.  Anything else - an
-+ * absolute target, a target that is missing, or one that passes
-+ * through another symlink - is taken to be a file, as before.
++ * absolute target, a target that is missing, a stream, or one that
++ * passes through another symlink - is taken to be a file, as before.
 + */
 +static bool ntfs_symlink_to_dir(struct inode *dir, struct dentry *dentry,
 +				const char *symname)
@@ -80,11 +80,12 @@ index 45f894d18..268512584 100644
 +			continue;
 +		}
 +
-+		if (!S_ISDIR(cur->i_mode))
++		/* "name:stream" names a stream, never a directory. */
++		if (!S_ISDIR(cur->i_mode) || memchr(p, ':', end - p))
 +			goto out;
 +
 +		err = ntfs_nls_to_utf16(sbi, p, end - p, uni, NTFS_NAME_LEN,
-+					UTF16_HOST_ENDIAN, false);
++					UTF16_HOST_ENDIAN);
 +		if (err < 0)
 +			goto out;
 +
@@ -110,7 +111,7 @@ index 45f894d18..268512584 100644
  /*
   * ntfs_create_inode
   *
-@@ -1426,12 +1505,16 @@ int ntfs_create_inode(const struct mnt_idmap *idmap, struct inode *dir,
+@@ -1426,12 +1506,16 @@ int ntfs_create_inode(const struct mnt_idmap *idmap, struct inode *dir,
  	struct NTFS_DE *e, *new_de = NULL;
  	struct REPARSE_DATA_BUFFER *rp = NULL;
  	bool rp_inserted = false;
@@ -127,7 +128,7 @@ index 45f894d18..268512584 100644
  	if (!fnd)
  		ni_lock_dir(dir_ni);
  
-@@ -1462,33 +1545,13 @@ int ntfs_create_inode(const struct mnt_idmap *idmap, struct inode *dir,
+@@ -1462,33 +1546,13 @@ int ntfs_create_inode(const struct mnt_idmap *idmap, struct inode *dir,
  		if (dir->i_ino == MFT_REC_ROOT)
  			fa &= ~(FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
  	} else if (S_ISLNK(mode)) {
@@ -166,7 +167,7 @@ index 45f894d18..268512584 100644
  	} else if (S_ISREG(mode)) {
  		if (sbi->options->sparse) {
  			/* Sparsed regular file, cause option 'sparse'. */
-@@ -1537,7 +1600,8 @@ int ntfs_create_inode(const struct mnt_idmap *idmap, struct inode *dir,
+@@ -1537,7 +1601,8 @@ int ntfs_create_inode(const struct mnt_idmap *idmap, struct inode *dir,
  	if (err)
  		goto out2;
  
