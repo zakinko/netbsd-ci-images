@@ -125,7 +125,7 @@ jobs:
           case $IMG in
           i386-*) W="-drive file=$PWD/work.qcow2,format=qcow2,media=disk,if=virtio"
                   sed -i "s|^EXTRAARGS=\"\(.*\)\"|EXTRAARGS=\"\1 $W\"|" $IMG.qemu; grep EXTRAARGS $IMG.qemu ;;
-          *)      export EXTRAARGS="-drive file=$PWD/work.qcow2,format=qcow2,media=disk" ;;
+          *)      export EXTRAARGS="-drive file=$PWD/work.qcow2,format=qcow2,media=disk" PORT=amd64 ;;
           esac
           KEEP=1 DIR=. sh runvm.sh $IMG 2222
       - name: 試す
