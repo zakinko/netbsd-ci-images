@@ -50,6 +50,15 @@ look created
 umount $m; nm ${l}p1
 look remount
 
+# mount し直した後に inode を更新する (std_fa が disk と親の名前へ書き戻される)
+for p in $m/links/* $m/links/in/d-up2; do [ -L "$p" ] && touch -h "$p" && chown -h 1:1 "$p"; done
+umount $m; nm ${l}p1
+look touched
+ls -l --full-time $m/links > /dev/null
+python3 -c 'import os,sys
+for e in sorted(os.scandir(sys.argv[1]), key=lambda e: e.name):
+    print("dtype", e.name, "symlink" if e.is_symlink() else "dir" if e.is_dir(follow_symlinks=False) else "file")' $m/links | sed 's/^/touched /' | tee -a $sum
+
 # 消す: unlink は通り、rmdir は ENOTDIR、remount 後に残らない
 rmdir $m/links/d-same 2> $w/e; note "rmdir d-same: rc $? $(sed 's/.*: //' $w/e)"
 rm $m/links/d-same; note "rm d-same: rc $?"
