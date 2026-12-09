@@ -19,6 +19,7 @@ on:
       build_run: { description: '建てた run (空なら建てる)', type: string, default: '' }
       atf: { description: 'ATF も回す', type: boolean, default: true }
       ports: { description: '試す port (空白区切り)', type: string, default: 'i386 hppa' }
+      variant: { description: 'hppa で試すもの (ctl v6)', type: string, default: 'ctl v6' }
 
 concurrency:
   group: ffs-ckhash-ports
@@ -135,7 +136,7 @@ jobs:
           run-id: '${{ inputs.build_run || github.run_id }}'
           github-token: '${{ github.token }}'
       - name: VM
-        if: ${{ contains(inputs.ports, matrix.m) }}
+        if: ${{ contains(inputs.ports, matrix.m) && (matrix.m != 'hppa' || contains(inputs.variant, matrix.v)) }}
         run: |
           sudo apt-get update -qq; sudo apt-get install -y -qq qemu-system-x86 qemu-system-misc qemu-utils netcat-openbsd
           sudo chmod 666 /dev/kvm
@@ -150,7 +151,7 @@ jobs:
           sed -i "s|^EXTRAARGS=\"\(.*\)\"|EXTRAARGS=\"\1 $W\"|" $IMG.qemu; grep EXTRAARGS $IMG.qemu
           KEEP=1 DIR=. sh runvm.sh $IMG 2222
       - name: 試す
-        if: ${{ contains(inputs.ports, matrix.m) }}
+        if: ${{ contains(inputs.ports, matrix.m) && (matrix.m != 'hppa' || contains(inputs.variant, matrix.v)) }}
         timeout-minutes: 200
         run: |
           set -x
@@ -231,7 +232,7 @@ jobs:
         if: always()
         run: |
           DIR=. sh stopvm.sh $IMG || true; tail -60 $IMG.console.log || true
-          mkdir -p after; mv *.txt *.tgz $IMG.console.log after/ 2>/dev/null || true
+          mkdir -p after; for f in *.txt *.tgz $IMG.console.log; do [ -f "$f" ] && mv "$f" after/; done; ls -l after
           rm -f $IMG.qcow2* work.qcow2
       - uses: actions/upload-artifact@v4
         if: always()
