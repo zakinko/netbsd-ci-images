@@ -181,6 +181,22 @@ jobs:
           # big-endian の image は v6 の fsck_ffs で作る (対照の job でも)。
           case $M in hppa) $SSH "FSCK=/root/p/ck/v6/fsck_ffs sh /root/p/ck/mkbe.sh" | tee mkbe.txt; [ ${PIPESTATUS[0]} = 0 ] || exit 1 ;; esac
           [ -f ffs-ckhash/v6/fsck_ffs ] || echo "no v6 fsck_ffs in this build"
+          if [ "${{ inputs.focus }}" = wapbl0 ]; then
+            for v in $VS; do
+              reboot_in "sh /root/p/ck/install.sh $v"; is $v
+              $SSH /sbin/sysctl -w ddb.onpanic=0 || true
+              $SSH /sbin/sysctl -n kern.boottime > bt0
+              timeout 900 $SSH "sh /root/p/ck/t7z.sh $v" | tee $M-$v-t7z.txt || true
+              sleep 30; alive
+              $SSH /sbin/sysctl -n kern.boottime > bt1
+              if cmp -s bt0 bt1; then echo "$v: no reboot"
+              else
+                echo "$v: the guest rebooted"
+                $SSH '/sbin/dmesg | grep -n -iE -A16 "panic" | head -40' || true
+              fi
+            done
+            exit 0
+          fi
           if [ -n "${{ inputs.focus }}" ]; then
             for v in $VS; do
               reboot_in "sh /root/p/ck/install.sh $v"; is $v

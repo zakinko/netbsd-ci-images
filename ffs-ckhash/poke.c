@@ -5,6 +5,8 @@
  *                         hashes left behind are then never read)
  * poke img wapbl          say it has a log, of a type nobody knows, so
  *                         that a remount to read-write fails late
+ * poke img wapbl0         say it has a log, with journal version and
+ *                         location 0
  *
  * The fields picked are ones nothing else reads, so the only thing
  * wrong afterwards is the check-hash: fs_avgfpdir in the superblock,
@@ -110,10 +112,17 @@ main(int argc, char **argv)
 		printf("cleared the check-hash flag and fs_metackhash\n");
 	} else if (strcmp(argv[2], "wapbl") == 0) {
 		P(fs_flags, G(fs_flags) | FS_DOWAPBL);
-		P(fs_journal_version, 1);	/* UFS_WAPBL_VERSION */
-		P(fs_journal_location, 0x7f);
+		/* Single bytes: nothing to swap. */
+		u.fs.fs_journal_version = 1;	/* UFS_WAPBL_VERSION */
+		u.fs.fs_journal_location = 0x7f;
 		writesb(fd);
 		printf("set FS_DOWAPBL and journal type 0x7f\n");
+	} else if (strcmp(argv[2], "wapbl0") == 0) {
+		P(fs_flags, G(fs_flags) | FS_DOWAPBL);
+		u.fs.fs_journal_version = 0;
+		u.fs.fs_journal_location = 0;
+		writesb(fd);
+		printf("set FS_DOWAPBL, journal version and location 0\n");
 	} else if (strcmp(argv[2], "sb") == 0) {
 		flip(fd, sbloc + offsetof(struct fs, fs_avgfpdir));
 	} else if (strcmp(argv[2], "cg") == 0) {
