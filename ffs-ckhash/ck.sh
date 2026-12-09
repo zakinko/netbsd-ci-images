@@ -294,6 +294,9 @@ fk -f -n x.img
 mnt x.img && { cp -R /usr/share/misc $M/misc; rm $M/f3; mkdir $M/d; echo y > $M/d/y; ls $M | tr '\n' ' '; echo; }; un
 ../poke x.img flags
 fk -f -n x.img
+# The control's fsck_ffs does not count the blocks of extended
+# attributes (bin/60824); look with the v6 one too.
+[ -x $P/v6/fsck_ffs ] && { echo "--- v6 fsck_ffs -f -n"; $P/v6/fsck_ffs -f -n x.img 2>&1 | q; }
 
 }
 echo "=== $L done"

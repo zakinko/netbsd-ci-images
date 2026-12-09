@@ -188,14 +188,14 @@ jobs:
               timeout 1800 $SSH "BO=be sh /root/p/ck/ck.sh ${v}be T17" | tee $M-${v}be-t17.txt
               for bo in le be; do
                 lab=$v$bo; B=; [ $bo = be ] && B=be
-                $SSH 'sysctl -w ddb.onpanic=0 2>/dev/null; sysctl -n kern.boottime' > bt0
+                $SSH '/sbin/sysctl -w ddb.onpanic=0 2>/dev/null; /sbin/sysctl -n kern.boottime' > bt0
                 timeout 900 $SSH "BO=$B sh /root/p/ck/t7.sh $lab fail" | tee $M-$lab-t7f.txt || true
                 sleep 30; alive
-                $SSH sysctl -n kern.boottime > bt1
+                $SSH /sbin/sysctl -n kern.boottime > bt1
                 if cmp -s bt0 bt1; then echo "$lab: no reboot"
                 else
                   echo "$lab: the guest rebooted ($(cat bt0) -> $(cat bt1))"
-                  $SSH 'dmesg | grep -n -iE -A14 "panic|fatal|trap type|uvm_fault" | head -60' || true
+                  $SSH '/sbin/dmesg | grep -n -iE -A14 "panic|fatal|trap type|uvm_fault" | head -60' || true
                 fi
               done
             done
