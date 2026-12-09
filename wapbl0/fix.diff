@@ -1,5 +1,5 @@
 --- sys/ufs/ffs/ffs_wapbl.c	2026-12-10 02:33:27
-+++ sys/ufs/ffs/ffs_wapbl.c	2026-12-10 02:33:27
++++ sys/ufs/ffs/ffs_wapbl.c	2026-12-10 03:25:58
 @@ -76,6 +76,7 @@
  #endif
  
@@ -16,14 +16,13 @@
  
  	/*
  	 * WAPBL needs UFS2 format super block, if we got here with a
-@@ -496,10 +496,20 @@
- 	 */
+@@ -497,9 +497,19 @@
  	if (ffs_superblock_layout(fs) < 2)
  		return EINVAL;
--
+ 
 -	error = wapbl_log_position(mp, fs, devvp, &off, &count, &blksize,
 -	    &extradata);
- 
+-
 +	/*
 +	 * Only a log the superblock records can be replayed.
 +	 * wapbl_log_position() creates a log when none is recorded,
@@ -40,10 +39,13 @@
  	if (error)
  		return error;
  
-@@ -514,6 +524,44 @@
- }
+@@ -511,6 +521,44 @@
+ 	mp->mnt_wapbl_op = &wapbl_ops;
  
- /*
+ 	return 0;
++}
++
++/*
 + * Return the position of the journal the superblock records, or ENOENT
 + * if it records none.
 + */
@@ -79,12 +81,9 @@
 +		    fs->fs_fsmnt, fs->fs_journal_location);
 +		return EINVAL;
 +	}
-+}
-+
-+/*
-  * If the superblock doesn't already have a recorded journal location
-  * then we allocate the journal in one of two positions:
-  *
+ }
+ 
+ /*
 @@ -546,32 +594,9 @@
  	unsigned secsize;
  	int error, location;
@@ -121,3 +120,13 @@
  
  	desired_logsize =
  	    ffs_lfragtosize(fs, fs->fs_size) / UFS_WAPBL_JOURNAL_SCALE;
+@@ -617,6 +642,9 @@
+ 		error = wapbl_create_infs_log(mp, fs, devvp,
+ 		                  startp, countp, extradatap);
+ 		ffs_sync(mp, MNT_WAIT, FSCRED);
++		/* On failure nothing was returned to record. */
++		if (error)
++			return error;
+ 
+ 		/* convert to physical block numbers */
+ 		*startp = dbtob(*startp) / secsize;
