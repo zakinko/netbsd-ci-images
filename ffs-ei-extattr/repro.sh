@@ -25,6 +25,9 @@ new() {
 	rm -f x.img
 	dd if=/dev/zero of=x.img bs=1m count=64 2>/dev/null
 	newfs -O 2ea -b 16384 -f 2048 -F x.img > /dev/null || exit 1
+	if [ "$1" = ea ]; then
+		mnt || exit 1; touch $M/f; setextattr user a $small $M/f; un
+	fi
 	if [ $BO != $HBO ]; then
 		fsck_ffs -B $BO -y x.img 2>&1 | grep -q "CONVERT TO" || { echo "  conversion failed"; exit 1; }
 	fi
@@ -55,7 +58,7 @@ look() {	# ino
 	fsck_ffs -f -n x.img 2>&1 | grep -vE '^\*\* |^$' | sed 's/^/    /'
 	dmesg | sed -n "$((n0 + 1)),\$p" | sed 's/^/  dmesg: /'
 }
-start() { echo "--- $1"; new; n0=$(dmesg | wc -l); mnt || exit 1; }
+start() { echo "--- $1"; new $2; n0=$(dmesg | wc -l); mnt || exit 1; }
 
 echo "--- N: what newfs -B makes (-O 2 and -O 2ea, host order $HBO)"
 for o in 2 2ea; do for b in le be; do
@@ -73,13 +76,11 @@ jot -b y 2500 > $M/g; rm $M/g; un; look
 start "A: set a 10-byte attribute"
 touch $M/f; i=$(ls -i $M/f | awk '{print $1}')
 setextattr user a $small $M/f; un; look $i
-mnt && { echo "  read back: $(getextattr -q user a $M/f)"; un; }
 
 start "B: set a 10-byte attribute, then grow it to 5000 bytes"
 touch $M/f; i=$(ls -i $M/f | awk '{print $1}')
 setextattr user a $small $M/f; un; raw $i; mnt
 setextattr user a $big $M/f; un; look $i
-mnt && { echo "  read back: $(getextattr -q user a $M/f | wc -c) bytes"; un; }
 
 start "C: set a 10-byte attribute, then remove the attribute"
 touch $M/f; i=$(ls -i $M/f | awk '{print $1}')
@@ -94,5 +95,27 @@ rm $M/f; un; look $i
 start "E: set a 10-byte attribute and remove the file in the same mount"
 touch $M/f; i=$(ls -i $M/f | awk '{print $1}')
 setextattr user a $small $M/f; rm $M/f; un; look $i
+
+# The attribute here was put there in the host's order, as on a disk
+# brought from a machine of the other byte order, and the kernel then
+# works on it through FFS_EI (when the orders differ).
+start "G: an attribute made before the conversion; remove the file" ea
+i=$(ls -i $M/f | awk '{print $1}'); raw $i; rm $M/f; un; look $i
+
+start "H: an attribute made before the conversion; grow it to 5000 bytes" ea
+i=$(ls -i $M/f | awk '{print $1}'); raw $i; setextattr user a $big $M/f; un; look $i
+
+start "I: an attribute made before the conversion; remove the attribute" ea
+i=$(ls -i $M/f | awk '{print $1}'); raw $i; rmextattr user a $M/f; un; look $i
+
+start "J: an attribute made before the conversion; read it back" ea
+echo "  read back: $(getextattr -q user a $M/f)"; un; look
+
+# Last, since on the control with the orders differing it is where the
+# guest stopped answering (run 48458034076).
+start "R: set a 10-byte attribute, remount, read it back"
+touch $M/f; setextattr user a $small $M/f; un
+mnt && { echo "  read back: $(getextattr -q user a $M/f)"; un; }
+look
 
 echo "=== $L $BO done"
