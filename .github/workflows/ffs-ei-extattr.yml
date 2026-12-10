@@ -14,6 +14,7 @@ on:
       atf: { description: 'ATF も回す', type: boolean, default: true }
       repro: { description: 'repro.sh と T17 も回す (直す前の kernel は swap する経路の途中で止まる)', type: boolean, default: true }
       ports: { description: '試す port (空白区切り)', type: string, default: 'amd64 hppa' }
+      amd64_kernels: { description: 'amd64 で入れる kernel (空白区切り)', type: string, default: 'ctl fix' }
 
 concurrency:
   group: ffs-ei-extattr
@@ -128,7 +129,7 @@ jobs:
         timeout-minutes: 220
         run: |
           set -x
-          V=${{ matrix.v }}; case $V in both) VS="ctl fix" ;; *) VS=$V ;; esac
+          V=${{ matrix.v }}; case $V in both) VS="${{ inputs.amd64_kernels }}" ;; *) VS=$V ;; esac
           M=${{ matrix.m }}
           SSH=$(cat ./$IMG.ssh)
           alive() { n=0; until $SSH true 2>/dev/null; do n=$((n+1)); [ $n -gt 120 ] && return 1; sleep 5; done; }
