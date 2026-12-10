@@ -22,7 +22,14 @@ new() {
 	dd if=/dev/zero of=x.img bs=1m count=64 2>/dev/null
 	newfs -O 2ea -B $BO -b 16384 -f 2048 -F -s 131072 x.img > /dev/null || exit 1
 }
-mnt() { vndconfig $V x.img && mount -t ffs /dev/${V}a $M; }
+mnt() {
+	vndconfig $V x.img || return 1
+	mount -t ffs /dev/${V}a $M && return 0
+	echo "  mount failed; $(file x.img); disklabel:"; disklabel $V 2>&1 | grep -E '^ +[a-d]:' | sed 's/^/    /'
+	dmesg | tail -3 | sed 's/^/  dmesg: /'
+	vndconfig -u $V; return 1
+}
+vndconfig -u $V 2>/dev/null
 un() { umount $M; vndconfig -u $V; }
 # The value after the first word $1 in dumpfs's superblock part.
 field() { dumpfs -s x.img | awk -v k=$1 '{ for (j = 1; j < NF; j++) if ($j == k) { print $(j + 1); exit } }'; }
