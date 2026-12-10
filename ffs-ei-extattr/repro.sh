@@ -74,6 +74,27 @@ un; look
 start "P: no extended attribute; write 5000 bytes to a file and remove it"
 jot -b y 2500 > $M/g; rm $M/g; un; look
 
+# The attribute here was put there in the host's order, as on a disk
+# brought from a machine of the other byte order, and the kernel then
+# works on it through FFS_EI (when the orders differ).
+start "G: an attribute made before the conversion; remove the file" ea
+rm $M/f; un; look 3
+
+# Run 48469422566 left inode 3 unreferenced when the image was read
+# (dumpfs, dd) while mounted before rm; this is that order, to see
+# whether the reading is what does it.
+start "K: as G, but read the image while it is mounted, before rm" ea
+raw 3; rm $M/f; un; look 3
+
+start "I: an attribute made before the conversion; remove the attribute" ea
+rmextattr user a $M/f; un; look 3
+
+start "H: an attribute made before the conversion; grow it to 5000 bytes" ea
+setextattr user a $big $M/f; un; look 3
+
+start "J: an attribute made before the conversion; read it back" ea
+echo "  read back: $(getextattr -q user a $M/f)"; un; look
+
 start "A: set a 10-byte attribute"
 touch $M/f; i=$(ls -i $M/f | awk '{print $1}')
 setextattr user a $small $M/f; un; look $i
@@ -82,11 +103,6 @@ start "B: set a 10-byte attribute, then grow it to 5000 bytes"
 touch $M/f; i=$(ls -i $M/f | awk '{print $1}')
 setextattr user a $small $M/f; un; raw $i; mnt
 setextattr user a $big $M/f; un; look $i
-
-start "C: set a 10-byte attribute, then remove the attribute"
-touch $M/f; i=$(ls -i $M/f | awk '{print $1}')
-setextattr user a $small $M/f; un; raw $i; mnt
-rmextattr user a $M/f; un; look $i
 
 start "D: set a 10-byte attribute, then remove the file"
 touch $M/f; i=$(ls -i $M/f | awk '{print $1}')
@@ -97,26 +113,10 @@ start "E: set a 10-byte attribute and remove the file in the same mount"
 touch $M/f; i=$(ls -i $M/f | awk '{print $1}')
 setextattr user a $small $M/f; rm $M/f; un; look $i
 
-# The attribute here was put there in the host's order, as on a disk
-# brought from a machine of the other byte order, and the kernel then
-# works on it through FFS_EI (when the orders differ).
-start "G: an attribute made before the conversion; remove the file" ea
-rm $M/f; un; look 3
-
-start "H: an attribute made before the conversion; grow it to 5000 bytes" ea
-setextattr user a $big $M/f; un; look 3
-
-start "I: an attribute made before the conversion; remove the attribute" ea
-rmextattr user a $M/f; un; look 3
-
-# Run 48469422566 left inode 3 unreferenced when the image was read
-# (dumpfs, dd) while mounted before rm; this is that order, to see
-# whether the reading is what does it.
-start "K: as G, but read the image while it is mounted, before rm" ea
-raw 3; rm $M/f; un; look 3
-
-start "J: an attribute made before the conversion; read it back" ea
-echo "  read back: $(getextattr -q user a $M/f)"; un; look
+start "C: set a 10-byte attribute, then remove the attribute"
+touch $M/f; i=$(ls -i $M/f | awk '{print $1}')
+setextattr user a $small $M/f; un; raw $i; mnt
+rmextattr user a $M/f; un; look $i
 
 # Last, since on the control with the orders differing C and this are where the
 # guest stopped answering (run 48458034076).
@@ -124,5 +124,4 @@ start "R: set a 10-byte attribute, remount, read it back"
 touch $M/f; setextattr user a $small $M/f; un
 mnt && { echo "  read back: $(getextattr -q user a $M/f)"; un; }
 look
-
 echo "=== $L $BO done"
