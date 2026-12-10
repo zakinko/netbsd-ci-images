@@ -1,0 +1,81 @@
+name: NetBSD の WAPBL replay 後の SUMMARY INFORMATION BAD を写し方で切り分ける
+
+# 手で回すだけ。kernel と userland は NetBSD-daily HEAD の snapshot (trunk)。
+# replaysum/copies.sh が、-o log で mount したままの image を写し方を変えて
+# 写し、fsck の replay と kernel の replay の後で fsck_ffs -n -f にかける。
+on:
+  workflow_dispatch:
+    inputs:
+      ports: { description: '試す port', type: string, default: 'amd64 i386' }
+      mem: { description: 'ゲストのメモリ MB (空なら .qemu どおり)', type: string, default: '' }
+      smp: { description: 'ゲストの CPU 数 (空なら runner に合わせる)', type: string, default: '' }
+
+concurrency:
+  group: replaysum
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { m: amd64, img: amd64-11.0 }
+          - { m: i386, img: i386-11.1 }
+    name: test (${{ matrix.m }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      IMG: ${{ matrix.img }}
+    steps:
+      - uses: actions/checkout@v4
+        if: ${{ contains(inputs.ports, matrix.m) }}
+      - name: VM
+        if: ${{ contains(inputs.ports, matrix.m) }}
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq qemu-system-x86 qemu-utils netcat-openbsd
+          sudo chmod 666 /dev/kvm
+          B=https://github.com/${{ github.repository }}/releases/download/images
+          curl -fsSL -O $B/$IMG.qcow2; curl -fsSL -O $B/$IMG.qemu
+          qemu-img create -q -f qcow2 work.qcow2 8G
+          case $IMG in
+          i386-*) W="-drive file=$PWD/work.qcow2,format=qcow2,media=disk,if=virtio"
+                  sed -i "s|^EXTRAARGS=\"\(.*\)\"|EXTRAARGS=\"\1 $W\"|" $IMG.qemu ;;
+          *)      export EXTRAARGS="-drive file=$PWD/work.qcow2,format=qcow2,media=disk" PORT=amd64 ;;
+          esac
+          [ -n "${{ inputs.mem }}" ] && { sed -i '/^MEM=/d' $IMG.qemu; echo "MEM=${{ inputs.mem }}" >> $IMG.qemu; }
+          [ -n "${{ inputs.smp }}" ] && export SMP=${{ inputs.smp }}
+          KEEP=1 DIR=. sh runvm.sh $IMG 2222
+      - name: 試す
+        if: ${{ contains(inputs.ports, matrix.m) }}
+        timeout-minutes: 90
+        run: |
+          M=${{ matrix.m }}
+          SSH=$(cat ./$IMG.ssh)
+          alive() { n=0; until $SSH true 2>/dev/null; do n=$((n+1)); [ $n -gt 120 ] && return 1; sleep 5; done; }
+          reboot_in() { $SSH "$1; (sleep 5; sync; sync; /sbin/reboot -q) >/dev/null 2>&1 &" || true; sleep 60; alive; }
+          for SNAP in $(curl -fsSL https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/ | grep -oE '20[0-9]{12}Z' | sort -u | sort -r); do
+            curl -fsI https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/$SNAP/$M/binary/sets/kern-GENERIC.$( [ $M = amd64 ] && echo tar.xz || echo tgz) >/dev/null 2>&1 && break
+          done
+          echo "snapshot $SNAP"
+          $SSH sh -s < ffs-ckhash/workdisk.sh
+          mkdir -p up && cp wapbl0/mark.c replaysum/copies.sh ffs-ckhash/upgrade.sh up/
+          tar cf - -C up . | $SSH 'mkdir -p /root/p/w0 && cd /root/p/w0 && tar xf -'
+          case $M in amd64) X=tar.xz ;; *) X=tgz ;; esac
+          mkdir -p sets
+          for s in kern-GENERIC modules base comp; do curl -fsSL --retry 8 --retry-all-errors --retry-delay 15 -o sets/$s.$X https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/$SNAP/$M/binary/sets/$s.$X; done
+          (cd sets && tar cf - kern-GENERIC.$X modules.$X) | $SSH 'mkdir -p /root/p/sets && cd /root/p/sets && tar xf - && rm -rf /root/sets && ln -s /root/p/sets /root/sets'
+          reboot_in "sh /root/p/w0/upgrade.sh $SNAP kernel"; $SSH uname -v | grep 11.99
+          (cd sets && tar cf - base.$X comp.$X) | $SSH 'cd /root/p/sets && tar xf -'
+          rm -rf sets
+          reboot_in "sh /root/p/w0/upgrade.sh $SNAP userland >/dev/null"; $SSH uname -v | grep 11.99
+          timeout 3600 $SSH sh /root/p/w0/copies.sh | tee $M-copies.txt
+      - name: VM を止める
+        if: always()
+        run: |
+          DIR=. sh stopvm.sh $IMG || true
+          mkdir -p after; for f in *.txt; do [ -f "$f" ] && mv "$f" after/; done
+          rm -f $IMG.qcow2* work.qcow2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'replaysum-${{ matrix.m }}', retention-days: 14, path: after, if-no-files-found: ignore }
