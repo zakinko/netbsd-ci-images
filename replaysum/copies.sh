@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs inside the guest as root: copies.sh
 # An image of an FFS mounted with -o log, copied in different ways while
-# it is mounted, then checked twice: fsck_ffs -n -f first (fsck replays
+# it is mounted, then checked twice: fsck_ffs -f -y on a scratch copy (fsck replays
 # the log in memory, no kernel replay), then after a rw mount and umount
 # (the kernel replays the log to disk).  The question is whether the
 # SUMMARY INFORMATION BAD seen after the kernel replay comes from the way
@@ -30,8 +30,12 @@ fsck_say() {
 
 check() {	# check <label> <copy>
 	./mark $2 show >/dev/null || { echo "$1: not of this byte order"; return; }
+	# fsck_ffs -n does not replay; let it replay with -y on a copy.
+	cp $2 y.img; vndconfig vnd1 y.img || exit 1
+	o=$(fsck_ffs -f -y /dev/rvnd1a 2>&1 | grep -vE '^\*\*|files,|^$|SALVAGE\?|FIX\?|CLEAR\?|RECONNECT\?|ADJUST\?|REMOVE\?|MARKED CLEAN|MODIFIED' | tr '\n' '|')
+	echo "$1 fsck-replay: ${o:-clean}"
+	vndconfig -u vnd1; rm -f y.img
 	vndconfig vnd1 $2 || exit 1
-	echo "$1 fsck-replay: $(fsck_say)"
 	mount /dev/vnd1a /mnt/c; m=$?
 	n=$(cd /mnt/c && find . | wc -l | tr -d ' ')
 	umount /mnt/c
@@ -43,7 +47,7 @@ blocks() {	# differing 64k blocks between two files
 	cmp -l $1 $2 2>/dev/null | awk '{ b = int(($1 - 1) / 65536); if (!(b in s)) { s[b] = 1; n++; l = l " " b } } END { print n + 0 " blocks:" l }'
 }
 
-setup() {	# setup <in|end>
+setup() {	# setup <in|end> [mark]
 	i=l.img
 	dd if=/dev/zero of=$i bs=1m count=64 2>/dev/null
 	vndconfig vnd0 $i || exit 1
@@ -52,6 +56,9 @@ setup() {	# setup <in|end>
 	end) newfs -O 2 -s 32m /dev/rvnd0a > /dev/null ;;
 	esac
 	mount -o log /dev/vnd0a /mnt/l || exit 1
+	# log.sh read the superblock of the backing file here, through
+	# the page cache, before writing anything.
+	[ "$2" = mark ] && ./mark $i show > /dev/null
 	(cd /mnt/l && mkdir d && n=0 && while [ $n -lt 200 ]; do echo $n > d/f$n; n=$((n+1)); done &&
 	    cp -R /usr/share/misc m && rm d/f1*)
 	sync; sync
@@ -62,11 +69,21 @@ setup() {	# setup <in|end>
 teardown() {
 	umount /mnt/l 2>/dev/null
 	vndconfig -u vnd0
-	rm -f l.img c*.img
+	rm -f l.img c*.img y.img
 }
 
 for sz in in end; do
 	echo "== $sz"
+	for k in 1 2 3; do
+		# As log.sh did: mark read the backing file after mount -o log.
+		setup $sz mark
+		cp l.img c1.img
+		dd if=/dev/rvnd0$R of=c2.img bs=64k 2>/dev/null
+		echo "mark-cp$k: cp vs rvnd0: $(blocks c1.img c2.img)"
+		check mark-cp$k c1.img
+		check mark-rvnd$k c2.img
+		teardown
+	done
 	for k in 1 2 3; do
 		# As log.sh did it: cp of the backing file, then a read of the
 		# vnd device and a second cp, all while mounted.
