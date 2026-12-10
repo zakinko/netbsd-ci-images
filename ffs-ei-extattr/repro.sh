@@ -58,7 +58,8 @@ look() {	# ino
 	fsck_ffs -f -n x.img 2>&1 | grep -vE '^\*\* |^$' | sed 's/^/    /'
 	dmesg | sed -n "$((n0 + 1)),\$p" | sed 's/^/  dmesg: /'
 }
-start() { echo "--- $1"; new $2; n0=$(dmesg | wc -l); mnt || exit 1; }
+# With "ea", /f (inode 3) already has the attribute; show it before mounting.
+start() { echo "--- $1"; new $2; [ "$2" = ea ] && raw 3; n0=$(dmesg | wc -l); mnt || exit 1; }
 
 echo "--- N: what newfs -B makes (-O 2 and -O 2ea, host order $HBO)"
 for o in 2 2ea; do for b in le be; do
@@ -100,18 +101,24 @@ setextattr user a $small $M/f; rm $M/f; un; look $i
 # brought from a machine of the other byte order, and the kernel then
 # works on it through FFS_EI (when the orders differ).
 start "G: an attribute made before the conversion; remove the file" ea
-i=$(ls -i $M/f | awk '{print $1}'); raw $i; rm $M/f; un; look $i
+rm $M/f; un; look 3
 
 start "H: an attribute made before the conversion; grow it to 5000 bytes" ea
-i=$(ls -i $M/f | awk '{print $1}'); raw $i; setextattr user a $big $M/f; un; look $i
+setextattr user a $big $M/f; un; look 3
 
 start "I: an attribute made before the conversion; remove the attribute" ea
-i=$(ls -i $M/f | awk '{print $1}'); raw $i; rmextattr user a $M/f; un; look $i
+rmextattr user a $M/f; un; look 3
+
+# Run 48469422566 left inode 3 unreferenced when the image was read
+# (dumpfs, dd) while mounted before rm; this is that order, to see
+# whether the reading is what does it.
+start "K: as G, but read the image while it is mounted, before rm" ea
+raw 3; rm $M/f; un; look 3
 
 start "J: an attribute made before the conversion; read it back" ea
 echo "  read back: $(getextattr -q user a $M/f)"; un; look
 
-# Last, since on the control with the orders differing it is where the
+# Last, since on the control with the orders differing C and this are where the
 # guest stopped answering (run 48458034076).
 start "R: set a 10-byte attribute, remount, read it back"
 touch $M/f; setextattr user a $small $M/f; un
