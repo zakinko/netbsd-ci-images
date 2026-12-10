@@ -12,6 +12,7 @@ on:
     inputs:
       build_run: { description: '建てた run (空なら建てる)', type: string, default: '' }
       atf: { description: 'ATF も回す', type: boolean, default: true }
+      repro: { description: 'repro.sh と T17 も回す (直す前の kernel は swap する経路の途中で止まる)', type: boolean, default: true }
       ports: { description: '試す port (空白区切り)', type: string, default: 'amd64 hppa' }
 
 concurrency:
@@ -152,9 +153,10 @@ jobs:
           for v in $VS; do
             reboot_in "cp /root/p/ck/k/$v/netbsd /netbsd"; is $v
             for bo in le be; do
+              [ "${{ inputs.repro }}" = true ] || break
               timeout 2400 $SSH "sh /root/p/ck/repro.sh $v $bo" | tee $M-$v-$bo.txt
             done
-            if [ $M = hppa ]; then
+            if [ $M = hppa ] && [ "${{ inputs.repro }}" = true ]; then
               timeout 2400 $SSH "sh /root/p/ck/ck.sh $v T17" | tee $M-$v-t17.txt
               $SSH '/sbin/dmesg | tail -20' | tee -a $M-$v-t17.txt
             fi
