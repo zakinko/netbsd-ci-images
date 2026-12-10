@@ -9,6 +9,7 @@ cd /root/p/w0 || exit 1
 [ -x mark ] || cc -o mark mark.c || exit 1
 mkdir -p /mnt/l /mnt/c
 echo "=== $(uname -v)"
+R=$(sysctl -n kern.rawpartition | tr 0123 abcd)
 for sz in in end; do
 	i=l-$sz.img; c=c-$sz.img
 	dd if=/dev/zero of=$i bs=1m count=64 2>/dev/null
@@ -26,7 +27,10 @@ for sz in in end; do
 	sync; sync
 	mv /mnt/l/d /mnt/l/e; touch /mnt/l/e/new; rm -rf /mnt/l/m/terminfo*
 	sync
-	cp $i $c
+	# Read the vnd device, not the backing file: vnd writes the file
+	# below the page cache, so cp could return the superblock and cg 0
+	# as mark read them right after the mount.
+	dd if=/dev/rvnd0$R of=$c bs=64k 2>/dev/null
 	(cd /mnt/l && find . | sort | cksum)
 	umount /mnt/l; echo "umount rc=$?"
 	fsck_ffs -n -f /dev/rvnd0a 2>&1 | grep -vE '^\*\*|files,'; echo "fsck done"
