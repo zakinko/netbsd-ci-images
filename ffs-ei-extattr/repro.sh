@@ -17,10 +17,17 @@ echo "=== $L $BO: $(uname -v); host $(sysctl -n hw.byteorder)"
 small=0123456789
 big=$(jot -b x 5000 | tr -d '\n')
 
+# newfs -B with the other byte order makes a superblock nobody can read
+# (seen on amd64 and hppa, run 48451141554), so the image is made in the
+# host's order and converted with fsck_ffs -B, which swaps di_extb too.
+HBO=le; [ $(sysctl -n hw.byteorder) = 4321 ] && HBO=be
 new() {
 	rm -f x.img
 	dd if=/dev/zero of=x.img bs=1m count=64 2>/dev/null
-	newfs -O 2ea -B $BO -b 16384 -f 2048 -F -s 131072 x.img > /dev/null || exit 1
+	newfs -O 2ea -b 16384 -f 2048 -F x.img > /dev/null || exit 1
+	if [ $BO != $HBO ]; then
+		fsck_ffs -B $BO -y x.img 2>&1 | grep -q "CONVERT TO" || { echo "  conversion failed"; exit 1; }
+	fi
 }
 mnt() {
 	vndconfig $V x.img || return 1
@@ -49,6 +56,16 @@ look() {	# ino
 	dmesg | sed -n "$((n0 + 1)),\$p" | sed 's/^/  dmesg: /'
 }
 start() { echo "--- $1"; new; n0=$(dmesg | wc -l); mnt || exit 1; }
+
+echo "--- N: what newfs -B makes (-O 2 and -O 2ea, host order $HBO)"
+for o in 2 2ea; do for b in le be; do
+	rm -f n.img; dd if=/dev/zero of=n.img bs=1m count=64 2>/dev/null
+	newfs -O $o -B $b -F n.img > /dev/null 2>&1; echo "  newfs -O $o -B $b rc=$?: $(file n.img | cut -c1-90)"
+	echo "    fsck: $(fsck_ffs -f -n n.img 2>&1 | grep -vE '^\*\* |^$|DIOCGDINFO|character device|CONTINUE' | tr '\n' ' ' | cut -c1-200)"
+done; done; rm -f n.img
+
+start "F: the fresh image"
+un; look
 
 start "P: no extended attribute; write 5000 bytes to a file and remove it"
 jot -b y 2500 > $M/g; rm $M/g; un; look
