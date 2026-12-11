@@ -1,15 +1,17 @@
 --- sys/ufs/ffs/ffs_snapshot.c
 +++ sys/ufs/ffs/ffs_snapshot.c
-@@ -848,6 +848,16 @@
+@@ -848,6 +848,18 @@
  	blkno = ffs_fragstoblks(fs, fs->fs_csaddr);
  	len = howmany(fs->fs_cssize, fs->fs_bsize);
  	space = copyfs->fs_csp;
 +	/*
-+	 * The in-core superblock carries FS_UFS2_MAGIC for a UFS2ea file
-+	 * system, as ffs_mountfs() leaves it; put the on-disk magic back
-+	 * the way ffs_sbupdate() does, or the snapshot's superblock reads
-+	 * as plain UFS2 and disagrees with the alternates.
++	 * The superblock was copied from the in-core one, which carries
++	 * FS_INTERNAL flags and, for a UFS2ea file system, FS_UFS2_MAGIC
++	 * as ffs_mountfs() leaves it.  Put them back as ffs_sbupdate()
++	 * does, or fsck_ffs -X finds unknown flags and a magic that
++	 * disagrees with the alternates.
 +	 */
++	copyfs->fs_flags &= ~FS_INTERNAL;
 +	if (VFSTOUFS(mp)->um_flags & UFS_EA) {
 +		KASSERT(copyfs->fs_magic == FS_UFS2_MAGIC);
 +		copyfs->fs_magic = FS_UFS2EA_MAGIC;
