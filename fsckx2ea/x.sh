@@ -1,25 +1,26 @@
 #!/bin/sh
-# Runs inside the guest as root: x.sh <label> <bindir>
+# Runs inside the guest as root: x.sh <label> <bindir> [newfs options]
 # <bindir> holds the newfs and fsck_ffs to use.  A UFS2ea image on vnd0,
 # fresh from newfs and then after fsck_ffs -y -f; each time the magics
 # on the vnd and on an internal snapshot (fss0) are printed, and
 # fsck_ffs -n -X is run on the mounted file system.
 PATH=/sbin:/usr/sbin:/bin:/usr/bin; export PATH
 cd /root/p/w0 || exit 1
-B=$2
+L=$1 B=$2
+shift 2
 R=$(sysctl -n kern.rawpartition | tr 0123 abcd)
-echo "=== $1: $(uname -v | cut -c1-60) newfs=$B/newfs"
+echo "=== $L: $(uname -v | cut -c1-60) newfs=$B/newfs $*"
 mkdir -p /mnt/x
 dd if=/dev/zero of=x.img bs=1m count=64 2>/dev/null
 vndconfig vnd0 x.img || exit 1
-$B/newfs -O 2ea /dev/rvnd0a > /dev/null || exit 1
+$B/newfs -O 2ea "$@" /dev/rvnd0a > /dev/null || exit 1
 round() {
 	echo "--- $1"
 	echo "disk:     $(./sbm /dev/rvnd0$R)"
 	o=$($B/fsck_ffs -n -f /dev/rvnd0a 2>&1 | grep -vE '^\*\*|files,|^$' | tr '\n' '|')
 	echo "fsck -n -f (unmounted): ${o:-clean}"
-	mount /dev/vnd0a /mnt/x || exit 1
-	fssconfig -c fss0 /mnt/x /mnt/x/snapf || exit 1
+	mount /dev/vnd0a /mnt/x || { echo "mount failed"; return; }
+	fssconfig -c fss0 /mnt/x /mnt/x/snapf || { umount /mnt/x; return; }
 	echo "snapshot: $(./sbm /dev/rfss0)"
 	fssconfig -u fss0; rm -f /mnt/x/snapf
 	for t in /mnt/x /dev/rvnd0a; do

@@ -11,6 +11,7 @@ on:
     inputs:
       src: { description: 'NetBSD/src の commit (空なら trunk の先頭)', type: string, default: '' }
       build_run: { description: '建てた run (空なら建てる)', type: string, default: '' }
+      newfs_opts: { description: 'newfs -O 2ea に足す (例 -B be)', type: string, default: '' }
 
 concurrency:
   group: fsckx2ea
@@ -120,7 +121,7 @@ jobs:
             [ $k = fix ] && is "$FIXV" || $SSH uname -v
             for u in stock p1029; do
               case $u in stock) b=/sbin ;; p1029) b=/root/p/w0/p1029 ;; esac
-              timeout 600 $SSH sh /root/p/w0/x.sh $k-$u $b | tee -a result.txt
+              timeout 600 $SSH sh /root/p/w0/x.sh $k-$u $b ${{ inputs.newfs_opts }} | tee -a result.txt
             done
           done
       - name: VM を止める
