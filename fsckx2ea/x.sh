@@ -8,12 +8,14 @@ PATH=/sbin:/usr/sbin:/bin:/usr/bin; export PATH
 cd /root/p/w0 || exit 1
 L=$1 B=$2
 shift 2
+# -O 2ea unless the options name a format: newfs keeps eaflag once set.
+case " $* " in *" -O "*) ;; *) set -- -O 2ea "$@" ;; esac
 R=$(sysctl -n kern.rawpartition | tr 0123 abcd)
 echo "=== $L: $(uname -v | cut -c1-60) newfs=$B/newfs $*"
 mkdir -p /mnt/x
 dd if=/dev/zero of=x.img bs=1m count=64 2>/dev/null
 vndconfig vnd0 x.img || exit 1
-$B/newfs -O 2ea "$@" /dev/rvnd0a > /dev/null || exit 1
+$B/newfs "$@" /dev/rvnd0a > /dev/null || exit 1
 round() {
 	echo "--- $1"
 	echo "disk:     $(./sbm /dev/rvnd0$R)"
