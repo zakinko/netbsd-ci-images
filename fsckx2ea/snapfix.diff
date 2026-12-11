@@ -1,0 +1,19 @@
+--- sys/ufs/ffs/ffs_snapshot.c
++++ sys/ufs/ffs/ffs_snapshot.c
+@@ -848,6 +848,16 @@
+ 	blkno = ffs_fragstoblks(fs, fs->fs_csaddr);
+ 	len = howmany(fs->fs_cssize, fs->fs_bsize);
+ 	space = copyfs->fs_csp;
++	/*
++	 * The in-core superblock carries FS_UFS2_MAGIC for a UFS2ea file
++	 * system, as ffs_mountfs() leaves it; put the on-disk magic back
++	 * the way ffs_sbupdate() does, or the snapshot's superblock reads
++	 * as plain UFS2 and disagrees with the alternates.
++	 */
++	if (VFSTOUFS(mp)->um_flags & UFS_EA) {
++		KASSERT(copyfs->fs_magic == FS_UFS2_MAGIC);
++		copyfs->fs_magic = FS_UFS2EA_MAGIC;
++	}
+ #ifdef FFS_EI
+ 	if (UFS_FSNEEDSWAP(fs)) {
+ 		ffs_sb_swap(copyfs, copyfs);

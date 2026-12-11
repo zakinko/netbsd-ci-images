@@ -1,0 +1,34 @@
+Index: sbin/newfs/mkfs.c
+--- sbin/newfs/mkfs.c
++++ sbin/newfs/mkfs.c
+@@ -662,6 +662,9 @@
+ 	memcpy(iobuf, &sblock, sizeof sblock);
+ 	if (needswap)
+ 		ffs_sb_swap(&sblock, (struct fs *)iobuf);
++	if (eaflag)
++		((struct fs *)iobuf)->fs_magic = needswap ?
++		    FS_UFS2EA_MAGIC_SWAPPED : FS_UFS2EA_MAGIC;
+ 	if ((sblock.fs_old_flags & FS_FLAGS_UPDATED) == 0)
+ 		memset(iobuf + offsetof(struct fs, fs_old_postbl_start),
+ 		    0xff, 256);
+@@ -748,7 +751,8 @@
+ 	if (needswap)
+ 		ffs_sb_swap(&sblock, (struct fs *)iobuf);
+ 	if (eaflag)
+-		((struct fs *)iobuf)->fs_magic = FS_UFS2EA_MAGIC;
++		((struct fs *)iobuf)->fs_magic = needswap ?
++		    FS_UFS2EA_MAGIC_SWAPPED : FS_UFS2EA_MAGIC;
+ 	if ((sblock.fs_old_flags & FS_FLAGS_UPDATED) == 0)
+ 		memset(iobuf + offsetof(struct fs, fs_old_postbl_start),
+ 		    0xff, 256);
+Index: sbin/fsck_ffs/setup.c
+--- sbin/fsck_ffs/setup.c
++++ sbin/fsck_ffs/setup.c
+@@ -453,6 +453,7 @@
+ 		sb_oldfscompat_write(sblk.b_un.b_fs, sblocksave);
+ 		if (needswap)
+ 			ffs_sb_swap(sblk.b_un.b_fs, sblk.b_un.b_fs);
++		cvt_magic(sblk.b_un.b_fs);
+ 		memmove(asblk.b_un.b_fs, sblk.b_un.b_fs, (size_t)sblock->fs_sbsize);
+ 		flush(fswritefd, &asblk);
+ 	}

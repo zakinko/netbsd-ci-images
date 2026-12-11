@@ -1,0 +1,134 @@
+name: NetBSD の UFS2ea を fsck_ffs -n -X で見ると予備の superblock の判定が逆になる (kern/60855)
+
+# 手で回すだけ。amd64。
+#   ctl  NetBSD-daily HEAD の snapshot の kernel
+#   fix  同じ trunk に fsckx2ea/snapfix.diff を当てて建てた kernel
+# userland は snapshot。newfs と fsck_ffs は snapshot のもの (stock) と、
+# 2026-10-29 に kern/60855 へ送った当て物 (fsckx2ea/p1029.diff) を当てて
+# 建てたもの (p1029) の両方で、fsckx2ea/x.sh を回す。
+on:
+  workflow_dispatch:
+    inputs:
+      src: { description: 'NetBSD/src の commit (空なら trunk の先頭)', type: string, default: '' }
+      build_run: { description: '建てた run (空なら建てる)', type: string, default: '' }
+
+concurrency:
+  group: fsckx2ea
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: inputs.build_run == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: ci }
+      - name: 用意
+        run: |
+          sudo apt-get -q update; sudo apt-get -qy install zlib1g-dev
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          git init -q $HOME/src; cd $HOME/src
+          git fetch -q --depth 1 https://github.com/NetBSD/src.git ${{ inputs.src || 'trunk' }} && git checkout -q FETCH_HEAD
+          mkdir -p $HOME/dest $GITHUB_WORKSPACE/out
+          git log -1 --format='%H %cd %s' | tee $GITHUB_WORKSPACE/out/src
+          echo "SRC=$(git rev-parse HEAD)" >> $GITHUB_ENV
+          for SNAP in $(curl -fsSL https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/ | grep -oE '20[0-9]{12}Z' | sort -u | sort -r); do
+            curl -fsI https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/$SNAP/amd64/binary/sets/kern-GENERIC.tar.xz >/dev/null 2>&1 && break
+          done
+          echo $SNAP | tee $GITHUB_WORKSPACE/out/snap
+          for s in base comp; do
+            curl -sSfL --retry 5 https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/$SNAP/amd64/binary/sets/$s.tar.xz | tar -xJf - -C $HOME/dest
+          done
+          chmod -R u+w $HOME/dest/usr/include
+      - uses: actions/cache@v4
+        id: tools
+        with: { path: ~/tools, key: 'netbsd-tools-amd64-${{ env.SRC }}' }
+      - name: ツール
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          cd $HOME/src
+          ./build.sh -U -u -m amd64 -j4 -O $HOME/obj -T $HOME/tools tools > $HOME/tools.log 2>&1 || { tail -60 $HOME/tools.log; exit 1; }
+      - name: 建てる
+        run: |
+          cd $HOME/src
+          for d in p1029 snapfix; do patch -f -p0 -i $GITHUB_WORKSPACE/ci/fsckx2ea/$d.diff < /dev/null || exit 1; done
+          git diff --stat
+          O=$HOME/obj; D=$GITHUB_WORKSPACE/out
+          mkdir -p $D/fix $D/p1029
+          ./build.sh -U -u -V BUILDID= -m amd64 -j4 -O $O -T $HOME/tools -D $HOME/dest kernel=GENERIC > $HOME/k.log 2>&1 || { grep -E 'error' $HOME/k.log | head; tail -40 $HOME/k.log; exit 1; }
+          grep -E 'warning:' $HOME/k.log | grep ffs_snapshot || true
+          cp $(find $O -path '*/GENERIC/netbsd' | head -1) $D/fix/netbsd
+          for p in newfs fsck_ffs; do
+            (cd sbin/$p && export MAKEOBJDIRPREFIX=$O &&
+              $HOME/tools/bin/nbmake-amd64 MKMAN=no obj && $HOME/tools/bin/nbmake-amd64 MKMAN=no dependall) > $HOME/l 2>&1 || { tail -40 $HOME/l; exit 1; }
+            grep -E 'warning:|error:' $HOME/l || true
+            cp $(find $O -path "*/sbin/$p/$p" -type f | head -1) $D/p1029/$p
+          done
+          strings -a $D/fix/netbsd | grep -m1 -E '^NetBSD .*GENERIC'
+          sha256sum $D/fix/netbsd $D/p1029/*
+      - uses: actions/upload-artifact@v4
+        with: { name: 'fsckx2ea-build', path: out, retention-days: 14, if-no-files-found: error }
+
+  test:
+    needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.build_run != '') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      IMG: amd64-11.0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: 'fsckx2ea-build'
+          path: w
+          run-id: '${{ inputs.build_run || github.run_id }}'
+          github-token: '${{ github.token }}'
+      - name: VM
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq qemu-system-x86 qemu-utils netcat-openbsd
+          sudo chmod 666 /dev/kvm
+          B=https://github.com/${{ github.repository }}/releases/download/images
+          curl -fsSL -O $B/$IMG.qcow2; curl -fsSL -O $B/$IMG.qemu
+          qemu-img create -q -f qcow2 work.qcow2 8G
+          export EXTRAARGS="-drive file=$PWD/work.qcow2,format=qcow2,media=disk" PORT=amd64
+          KEEP=1 DIR=. sh runvm.sh $IMG 2222
+      - name: 試す
+        timeout-minutes: 60
+        run: |
+          SNAP=$(cat w/snap); cat w/src
+          SSH=$(cat ./$IMG.ssh)
+          alive() { n=0; until $SSH true 2>/dev/null; do n=$((n+1)); [ $n -gt 120 ] && return 1; sleep 5; done; }
+          reboot_in() { $SSH "$1; (sleep 5; sync; sync; /sbin/reboot -q) >/dev/null 2>&1 &" || true; sleep 60; alive; }
+          is() { u=$($SSH uname -v); echo "running: $u"; case "$u" in *"$1"*) ;; *) echo "expected $1"; exit 1;; esac; }
+          $SSH sh -s < ffs-ckhash/workdisk.sh
+          cp fsckx2ea/sbm.c fsckx2ea/x.sh fsckx2ea/install.sh ffs-ckhash/upgrade.sh w/
+          chmod +x w/p1029/*
+          tar cf - -C w . | $SSH 'mkdir -p /root/p/w0 && cd /root/p/w0 && tar xf -'
+          mkdir -p sets
+          for s in kern-GENERIC modules base comp; do curl -fsSL --retry 8 --retry-all-errors --retry-delay 15 -o sets/$s.tar.xz https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/$SNAP/amd64/binary/sets/$s.tar.xz; done
+          (cd sets && tar cf - kern-GENERIC.tar.xz modules.tar.xz) | $SSH 'mkdir -p /root/p/sets && cd /root/p/sets && tar xf - && rm -rf /root/sets && ln -s /root/p/sets /root/sets'
+          reboot_in "sh /root/p/w0/upgrade.sh $SNAP kernel"; $SSH uname -v | grep 11.99
+          (cd sets && tar cf - base.tar.xz comp.tar.xz) | $SSH 'cd /root/p/sets && tar xf -'
+          rm -rf sets
+          reboot_in "sh /root/p/w0/upgrade.sh $SNAP userland >/dev/null"; $SSH uname -v | grep 11.99
+          $SSH 'cd /root/p/w0 && cc -Wall -O2 -o sbm sbm.c'
+          FIXV=$(strings -a w/fix/netbsd | grep -m1 -E '^NetBSD .*GENERIC' | grep -oE '#[0-9]+: .* UTC 20[0-9]+')
+          for k in ctl fix; do
+            reboot_in "sh /root/p/w0/install.sh $k"
+            [ $k = fix ] && is "$FIXV" || $SSH uname -v
+            for u in stock p1029; do
+              case $u in stock) b=/sbin ;; p1029) b=/root/p/w0/p1029 ;; esac
+              timeout 600 $SSH sh /root/p/w0/x.sh $k-$u $b | tee -a result.txt
+            done
+          done
+      - name: VM を止める
+        if: always()
+        run: |
+          DIR=. sh stopvm.sh $IMG || true
+          mkdir -p after; for f in result.txt $IMG.console.log; do [ -f "$f" ] && mv "$f" after/; done
+          rm -f $IMG.qcow2* work.qcow2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'fsckx2ea-after', retention-days: 14, path: after }
