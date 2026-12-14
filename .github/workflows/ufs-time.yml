@@ -60,8 +60,10 @@ jobs:
           git -C $HOME/linux log -1 --format='%H %ad %s' | tee -a $GITHUB_STEP_SUMMARY
       - name: checkpatch --strict
         run: |
-          $HOME/linux/scripts/checkpatch.pl --strict fs-probe/send/ufs-time.patch | tee cp.txt
-          grep -q 'total: 0 errors, 0 warnings, 0 checks' cp.txt
+          # 外から file 名で渡すと、git の木の中では patch でなく file として
+          # 読まれた (93 行を検査、送る patch は 45 行)。標準入力で渡す。
+          cd $HOME/linux && scripts/checkpatch.pl --strict - < $GITHUB_WORKSPACE/fs-probe/send/ufs-time.patch | tee $HOME/cp.txt
+          grep -q 'total: 0 errors, 0 warnings, 0 checks, 45 lines' $HOME/cp.txt
       - name: KASAN 付きで当てる前と後を建てる、W=1 C=1
         run: |
           set -e
