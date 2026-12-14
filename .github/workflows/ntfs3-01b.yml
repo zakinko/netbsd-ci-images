@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       images_run: { description: 'src-windows の artifact を持つ fs-probe の run', type: string, default: '45574974831' }
+      trees: { description: '測る木 (JSON の配列)', type: string, default: '["mainline","paragon"]' }
 
 concurrency: { group: ntfs3-01b, cancel-in-progress: true }
 
@@ -12,10 +13,7 @@ jobs:
   linux:
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { tree: mainline, url: 'https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git' }
-          - { tree: paragon, url: 'https://github.com/Paragon-Software-Group/linux-ntfs3.git' }
+      matrix: { tree: '${{ fromJSON(inputs.trees) }}' }
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -26,12 +24,18 @@ jobs:
           sudo apt-get -q update
           sudo apt-get -qy install virtme-ng qemu-system-x86 qemu-utils flex bison bc libelf-dev libssl-dev dwarves sparse ntfs-3g
           sudo chmod 666 /dev/kvm
-          for i in 1 2 3 4; do git clone -q --depth 1 -b master ${{ matrix.url }} $HOME/linux && break; sleep 30; done
+          case ${{ matrix.tree }} in
+          mainline) url=https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git ;;
+          paragon) url=https://github.com/Paragon-Software-Group/linux-ntfs3.git ;;
+          esac
+          for i in 1 2 3 4; do git clone -q --depth 1 -b master $url $HOME/linux && break; sleep 30; done
           git -C $HOME/linux log -1 --format='tree %H %ad %s'
       - name: 建てる
         run: |
           set -e
           P=$GITHUB_WORKSPACE/fs-probe/send/ntfs3-rest
+          # 送る series は木ごとに行番号だけが違う (inode.c の別の変更で 7 行ずれる)
+          case ${{ matrix.tree }} in mainline) d=01b ;; paragon) d=01b-paragon ;; esac
           L=$GITHUB_WORKSPACE/fs-probe/send/ntfs3-colon-lin
           cd $HOME/linux
           make -s x86_64_defconfig kvm_guest.config
@@ -42,10 +46,11 @@ jobs:
           make -s -j$(nproc) bzImage
           cp arch/x86/boot/bzImage $HOME/bz-base
           w() { touch fs/ntfs3/*.c; make W=1 C=1 fs/ntfs3/ 2>&1 | grep -E 'warning:|error:' | sed -E 's/:[0-9]+(:[0-9]+)?:/:/' | sort -u > $HOME/ws-$1 || true; }
-          stage() {	# patchfile name
+          stage() {	# patchfile name [sent]  sent: 送付済みで直せないので offset は数えるだけ
             patch -p1 -F0 -f -i $1 < /dev/null > $HOME/pl; cat $HOME/pl
             echo "stage $2 apply: $(grep -ciE 'offset|fuzz' $HOME/pl) offset/fuzz lines"
-            if grep -qiE 'offset|fuzz' $HOME/pl; then echo "stage $2: offset or fuzz"; exit 1; fi
+            if grep -qi fuzz $HOME/pl; then echo "stage $2: fuzz"; exit 1; fi
+            if [ "$3" != sent ] && grep -qi offset $HOME/pl; then echo "stage $2: offset"; exit 1; fi
             perl scripts/checkpatch.pl --strict $1 > $HOME/ck-$2 || true
             echo "stage $2 checkpatch: $(grep '^total:' $HOME/ck-$2)"; grep -E '^(WARNING|ERROR|CHECK)' -A3 $HOME/ck-$2 || true
             w $2; k=$(comm -13 $HOME/ws-prev $HOME/ws-$2 | wc -l); comm -13 $HOME/ws-prev $HOME/ws-$2
@@ -56,7 +61,9 @@ jobs:
           # Lin の二本 (2026-10-29、list で未 merge) は基が古く offset が出る。それは数えるだけ
           for f in 1-symlink 2-label; do patch -p1 -f -i $L/$f.patch < /dev/null | sed "s/^/lin $f: /"; done
           w prev; echo "warnings with lin: $(wc -l < $HOME/ws-prev)"
-          for p in 2-01a 3-create 4-read-opt; do stage $P/01b/$p.patch 01b-$p; done
+          # 01a は 2026-11-25 に送付済み (mainline 基)。ntfs3 master では inode.c が 7 行ずれる
+          stage $P/$d/2-01a.patch 01b-2-01a sent
+          for p in 3-create 4-read-opt; do stage $P/$d/$p.patch 01b-$p; done
           cp arch/x86/boot/bzImage $HOME/bz-01b
       - name: 測る
         run: |
@@ -74,7 +81,7 @@ jobs:
   windows:
     needs: linux
     if: always()
-    strategy: { fail-fast: false, matrix: { tree: [mainline, paragon] } }
+    strategy: { fail-fast: false, matrix: { tree: '${{ fromJSON(inputs.trees) }}' } }
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
