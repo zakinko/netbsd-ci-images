@@ -142,15 +142,15 @@ jobs:
               md=$(mdconfig -a -t vnode -f $i)
               echo "F == $b"
               dumpfs /dev/$md | grep -E '^flags|clean' | sed "s/^/F $b dumpfs /" | cut -c1-120
-              fsck_ffs -n -f /dev/$md > n.txt 2>&1; echo "F $b before -p: fsck -fn exit $?, $(grep -cE 'INCORRECT|BAD|MISSING|UNREF|UNALLOC|WRONG|DUP|ZERO|PARTIALLY' n.txt) complaints"
+              r=0; fsck_ffs -n -f /dev/$md > n.txt 2>&1 || r=$?; echo "F $b before -p: fsck -fn exit $r, $(grep -cE 'INCORRECT|BAD|MISSING|UNREF|UNALLOC|WRONG|DUP|ZERO|PARTIALLY' n.txt) complaints"
               cp $i c.img; m2=$(mdconfig -a -t vnode -f c.img)
               r=0; fsck_ffs -F /dev/$m2 > b.txt 2>&1 || r=$?; echo "F $b -F (background check) exit $r $(head -2 b.txt | tr '\n' ';')"
-              fsck_ffs -p /dev/$m2 > p.txt 2>&1; echo "F $b -p exit $? : $(grep -E 'SU\+J|Journal|journal|CLEAN|clean|UNEXPECTED|MANUALLY|DEPTH|HASH|MODIFIED' p.txt | head -6 | tr '\n' ';')"
-              fsck_ffs -n -f /dev/$m2 > a.txt 2>&1; echo "F $b after -p: fsck -fn exit $?, $(grep -cE 'INCORRECT|BAD|MISSING|UNREF|UNALLOC|WRONG|DUP|ZERO|PARTIALLY' a.txt) complaints: $(grep -E 'INCORRECT|BAD|MISSING|UNREF|UNALLOC|WRONG|DUP|ZERO' a.txt | head -3 | tr '\n' ';')"
+              r=0; fsck_ffs -p /dev/$m2 > p.txt 2>&1 || r=$?; echo "F $b -p exit $r : $(grep -E 'SU\+J|Journal|journal|CLEAN|clean|UNEXPECTED|MANUALLY|DEPTH|HASH|MODIFIED' p.txt | head -6 | tr '\n' ';')"
+              r=0; fsck_ffs -n -f /dev/$m2 > a.txt 2>&1 || r=$?; echo "F $b after -p: fsck -fn exit $r, $(grep -cE 'INCORRECT|BAD|MISSING|UNREF|UNALLOC|WRONG|DUP|ZERO|PARTIALLY' a.txt) complaints: $(grep -E 'INCORRECT|BAD|MISSING|UNREF|UNALLOC|WRONG|DUP|ZERO' a.txt | head -3 | tr '\n' ';')"
               dumpfs /dev/$m2 | grep -E '^flags|^clean|fs_clean' | head -2 | sed "s/^/F $b after -p dumpfs /" | cut -c1-120
               mount -o ro /dev/$m2 /mnt > m.txt 2>&1 && { echo "F $b seed $(cksum < /mnt/seed/f1) files $(find /mnt -type f | wc -l)"; umount /mnt; }
               # 書いて使う: 深さ 0 の directory の下へ FreeBSD が mkdir する
-              fsck_ffs -y -f /dev/$m2 > y.txt 2>&1
-              mount /dev/$m2 /mnt > m.txt 2>&1 && { mkdir -p /mnt/nb/b/c/new/x/y/z && j=0; while [ $j -lt 50 ]; do mkdir -p /mnt/nb/reuse/m$j/q; j=$((j+1)); done; echo "F $b freebsd mkdir below ok, mount rw ok"; umount /mnt; fsck_ffs -n -f /dev/$m2 > z.txt 2>&1; echo "F $b after freebsd use: exit $? $(grep -cE 'INCORRECT|BAD|MISSING|UNREF' z.txt) complaints"; }
+              fsck_ffs -y -f /dev/$m2 > y.txt 2>&1 || true
+              mount /dev/$m2 /mnt > m.txt 2>&1 && { mkdir -p /mnt/nb/b/c/new/x/y/z && j=0; while [ $j -lt 50 ]; do mkdir -p /mnt/nb/reuse/m$j/q; j=$((j+1)); done; echo "F $b freebsd mkdir below ok, mount rw ok"; umount /mnt; r=0; fsck_ffs -n -f /dev/$m2 > z.txt 2>&1 || r=$?; echo "F $b after freebsd use: exit $r $(grep -cE 'INCORRECT|BAD|MISSING|UNREF' z.txt) complaints"; }
               mdconfig -d -u $m2; mdconfig -d -u $md; rm -f c.img $i
             done
