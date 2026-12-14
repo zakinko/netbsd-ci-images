@@ -1,0 +1,91 @@
+name: ntfs3 01b を送る前に測り直す (Lin の二本 + 01a + create + read-opt)
+
+# 核: base と 01b。KASAN 付き。送付前の確認 (2026-12-14)。
+on:
+  workflow_dispatch:
+    inputs:
+      images_run: { description: 'src-windows の artifact を持つ fs-probe の run', type: string, default: '45574974831' }
+
+concurrency: { group: ntfs3-01b, cancel-in-progress: true }
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { tree: mainline, url: 'https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git' }
+          - { tree: paragon, url: 'https://github.com/Paragon-Software-Group/linux-ntfs3.git' }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: src-windows, path: in, run-id: '${{ inputs.images_run }}', github-token: '${{ github.token }}' }
+      - run: |
+          sudo apt-get -q update
+          sudo apt-get -qy install virtme-ng qemu-system-x86 qemu-utils flex bison bc libelf-dev libssl-dev dwarves sparse ntfs-3g
+          sudo chmod 666 /dev/kvm
+          for i in 1 2 3 4; do git clone -q --depth 1 -b master ${{ matrix.url }} $HOME/linux && break; sleep 30; done
+          git -C $HOME/linux log -1 --format='tree %H %ad %s'
+      - name: 建てる
+        run: |
+          set -e
+          P=$GITHUB_WORKSPACE/fs-probe/send/ntfs3-rest
+          L=$GITHUB_WORKSPACE/fs-probe/send/ntfs3-colon-lin
+          cd $HOME/linux
+          make -s x86_64_defconfig kvm_guest.config
+          scripts/config -e BLK_DEV_LOOP -e NLS_UTF8 -e NLS_ISO8859_1 -e VIRTIO_FS -e FUSE_FS -e OVERLAY_FS -e NET_9P -e NET_9P_VIRTIO -e 9P_FS -e TMPFS \
+            -d NTFS_FS -e NTFS3_FS -e NTFS3_LZX_XPRESS -e KASAN -e KASAN_GENERIC -d KASAN_INLINE -e KASAN_OUTLINE
+          make -s olddefconfig
+          grep -q '^CONFIG_NTFS3_FS=y' .config; grep -q '^CONFIG_KASAN=y' .config
+          make -s -j$(nproc) bzImage
+          cp arch/x86/boot/bzImage $HOME/bz-base
+          w() { touch fs/ntfs3/*.c; make W=1 C=1 fs/ntfs3/ 2>&1 | grep -E 'warning:|error:' | sed -E 's/:[0-9]+(:[0-9]+)?:/:/' | sort -u > $HOME/ws-$1 || true; }
+          stage() {	# patchfile name
+            patch -p1 -F0 -f -i $1 < /dev/null > $HOME/pl; cat $HOME/pl
+            echo "stage $2 apply: $(grep -ciE 'offset|fuzz' $HOME/pl) offset/fuzz lines"
+            if grep -qiE 'offset|fuzz' $HOME/pl; then echo "stage $2: offset or fuzz"; exit 1; fi
+            perl scripts/checkpatch.pl --strict $1 > $HOME/ck-$2 || true
+            echo "stage $2 checkpatch: $(grep '^total:' $HOME/ck-$2)"; grep -E '^(WARNING|ERROR|CHECK)' -A3 $HOME/ck-$2 || true
+            w $2; k=$(comm -13 $HOME/ws-prev $HOME/ws-$2 | wc -l); comm -13 $HOME/ws-prev $HOME/ws-$2
+            cp $HOME/ws-$2 $HOME/ws-prev
+            make -s -j$(nproc) bzImage
+            echo "stage $2: builds, new warnings $k"; [ $k = 0 ]
+          }
+          # Lin の二本 (2026-10-29、list で未 merge) は基が古く offset が出る。それは数えるだけ
+          for f in 1-symlink 2-label; do patch -p1 -f -i $L/$f.patch < /dev/null | sed "s/^/lin $f: /"; done
+          w prev; echo "warnings with lin: $(wc -l < $HOME/ws-prev)"
+          for p in 2-01a 3-create 4-read-opt; do stage $P/01b/$p.patch 01b-$p; done
+          cp arch/x86/boot/bzImage $HOME/bz-01b
+      - name: 測る
+        run: |
+          mkdir -p out
+          for x in base 01b; do
+            timeout 1500 vng --run $HOME/bz-$x --user root --memory 6G --cpus 4 --rwdir=$PWD/out -- sh $PWD/fs-probe/send/ntfs3-colon-guest.sh $PWD/in $PWD/out colon-$x < /dev/null || echo "vng exit $?"
+          done
+          for f in out/*.txt; do echo "=== $f"; sed "s|^|$(basename $f .txt): |" $f; done
+          for x in colon-base colon-01b; do grep -q '^END' out/$x.txt; done
+          ! grep -h '^!!' out/*.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: '01b-out-${{ matrix.tree }}', path: out, retention-days: 14 }
+
+  windows:
+    needs: linux
+    if: always()
+    strategy: { fail-fast: false, matrix: { tree: [mainline, paragon] } }
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: '01b-out-${{ matrix.tree }}', path: out }
+      - shell: bash
+        run: |
+          cd out
+          for g in *.vhd.gz; do gunzip -f $g; done
+      - shell: pwsh
+        run: ./fs-probe/win-links.ps1 out chk
+      - shell: bash
+        run: cat chk/*.links | tr -d '\r'
