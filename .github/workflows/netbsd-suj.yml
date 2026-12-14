@@ -42,6 +42,10 @@ jobs:
 
   build:
     if: inputs.build_run == ''
+    strategy:
+      fail-fast: false
+      matrix:
+        v: [v1, v2]
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     steps:
@@ -55,8 +59,11 @@ jobs:
           for s in base comp; do curl -sSfL https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/latest/amd64/binary/sets/$s.tar.xz | tar -xJf - -C $HOME/dest; done
           chmod -R u+w $HOME/dest/usr/include/ufs
           cd $HOME/src
-          patch -p1 -F0 -f -i $GITHUB_WORKSPACE/fs-probe/send/netbsd-ffs-suj.diff < /dev/null | tee $HOME/patch.log
-          [ "$(grep -c '^patching file' $HOME/patch.log)" = "$(grep -c '^+++ ' $GITHUB_WORKSPACE/fs-probe/send/netbsd-ffs-suj.diff)" ]
+          case ${{ matrix.v }} in v1) P=netbsd-ffs-suj.diff ;; *) P=netbsd-ffs-suj-${{ matrix.v }}.diff ;; esac
+          P=$GITHUB_WORKSPACE/fs-probe/send/$P
+          patch -p1 -F0 -f -i $P < /dev/null | tee $HOME/patch.log
+          ! grep -iE 'offset|fuzz|fail|reject' $HOME/patch.log
+          [ "$(grep -c '^patching file' $HOME/patch.log)" = "$(grep -c '^+++ ' $P)" ]
           cp -f sys/ufs/ufs/dinode.h sys/ufs/ufs/inode.h $HOME/dest/usr/include/ufs/ufs/; cp -f sys/ufs/ffs/fs.h $HOME/dest/usr/include/ufs/ffs/
           ./build.sh -U -u -m amd64 -j4 -O $HOME/obj -T $HOME/tools -D $HOME/dest tools > $HOME/tools.log 2>&1 || { tail -60 $HOME/tools.log; exit 1; }
       - run: |
@@ -70,7 +77,7 @@ jobs:
           gzip -c $(find $HOME/obj -path '*GENERIC/netbsd' | head -1) > out/netbsd.gz
           cp $(find $HOME/obj -path '*sbin/fsck_ffs/fsck_ffs' -type f | head -1) out/
       - uses: actions/upload-artifact@v4
-        with: { name: suj-build, path: out, if-no-files-found: error, retention-days: 14 }
+        with: { name: 'suj-build-${{ matrix.v }}', path: out, if-no-files-found: error, retention-days: 14 }
 
   test:
     needs: [mkimg, build]
@@ -82,13 +89,15 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: suj-img, path: img }
       - uses: actions/download-artifact@v4
-        with: { name: suj-build, path: in, run-id: "${{ inputs.build_run || github.run_id }}", github-token: "${{ github.token }}" }
+        with: { name: suj-build-v1, path: in1, run-id: "${{ inputs.build_run || github.run_id }}", github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@v4
+        with: { name: suj-build-v2, path: in2, run-id: "${{ inputs.build_run || github.run_id }}", github-token: "${{ github.token }}" }
       - run: |
           sudo apt-get -q update; sudo apt-get -qy install qemu-system-x86 e2fsprogs; sudo chmod 666 /dev/kvm
           mkdir root k res; B=https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/latest/amd64/binary
           for s in base rescue etc; do curl -sSfL $B/sets/$s.tar.xz | sudo tar -xJpf - -C root; done
-          curl -sSfL $B/sets/kern-GENERIC.tar.xz | tar -xJf - -C k; mv k/netbsd netbsd-old; gunzip -c in/netbsd.gz > netbsd-new
-          sudo mkdir -p root/new root/mnt root/w; sudo cp in/fsck_ffs root/new/; sudo chmod 755 root/new/*
+          curl -sSfL $B/sets/kern-GENERIC.tar.xz | tar -xJf - -C k; mv k/netbsd netbsd-old; gunzip -c in1/netbsd.gz > netbsd-v1; gunzip -c in2/netbsd.gz > netbsd-v2
+          sudo mkdir -p root/new root/mnt root/w; sudo cp in2/fsck_ffs root/new/; sudo chmod 755 root/new/*
           sudo cp fs-probe/send/netbsd-suj-rc root/etc/rc
           run() { # kernel mode tag images...
             k=$1; m=$2; t=$3; shift 3
@@ -103,13 +112,13 @@ jobs:
             wait $q || true
             echo "##### $k $m"; tr -d '\r' < c.log | grep -E '^T' || tail -40 c.log; cp c.log res/$t-$k-$1.log
           }
-          for k in old new; do
+          for k in old v1 v2; do
             run $k clean clean ufs1-suj ufs1-su ufs2-suj-nohash ufs2-suj-hash
             for i in ufs1-suj ufs2-suj-nohash; do run $k kill kill $i; done
           done
           # 新しいカーネルで殺した image を、次の起動で NetBSD の fsck で直す
-          for i in ufs1-suj ufs2-suj-nohash; do gzip -1 -c res/kill-new-$i.img > img/k-$i.img.gz; done
-          run new fsckit fsckit k-ufs1-suj k-ufs2-suj-nohash
+          for i in ufs1-suj ufs2-suj-nohash; do gzip -1 -c res/kill-v2-$i.img > img/k-$i.img.gz; done
+          run v2 fsckit fsckit k-ufs1-suj k-ufs2-suj-nohash
           grep -E "ckhash|hash" res/*.log | head -3 || true
           gzip -1 res/*.img; ls -l res
       - uses: actions/upload-artifact@v4
@@ -135,8 +144,10 @@ jobs:
               dumpfs /dev/$md | grep -E '^flags|clean' | sed "s/^/F $b dumpfs /" | cut -c1-120
               fsck_ffs -n -f /dev/$md > n.txt 2>&1; echo "F $b before -p: fsck -fn exit $?, $(grep -cE 'INCORRECT|BAD|MISSING|UNREF|UNALLOC|WRONG|DUP|ZERO|PARTIALLY' n.txt) complaints"
               cp $i c.img; m2=$(mdconfig -a -t vnode -f c.img)
+              fsck_ffs -F /dev/$m2 > b.txt 2>&1; echo "F $b -F (background check) exit $? $(head -2 b.txt | tr '\n' ';')"
               fsck_ffs -p /dev/$m2 > p.txt 2>&1; echo "F $b -p exit $? : $(grep -E 'SU\+J|Journal|journal|CLEAN|clean|UNEXPECTED|MANUALLY|DEPTH|HASH|MODIFIED' p.txt | head -6 | tr '\n' ';')"
               fsck_ffs -n -f /dev/$m2 > a.txt 2>&1; echo "F $b after -p: fsck -fn exit $?, $(grep -cE 'INCORRECT|BAD|MISSING|UNREF|UNALLOC|WRONG|DUP|ZERO|PARTIALLY' a.txt) complaints: $(grep -E 'INCORRECT|BAD|MISSING|UNREF|UNALLOC|WRONG|DUP|ZERO' a.txt | head -3 | tr '\n' ';')"
+              dumpfs /dev/$m2 | grep -E '^flags|^clean|fs_clean' | head -2 | sed "s/^/F $b after -p dumpfs /" | cut -c1-120
               mount -o ro /dev/$m2 /mnt > m.txt 2>&1 && { echo "F $b seed $(cksum < /mnt/seed/f1) files $(find /mnt -type f | wc -l)"; umount /mnt; }
               # 書いて使う: 深さ 0 の directory の下へ FreeBSD が mkdir する
               fsck_ffs -y -f /dev/$m2 > y.txt 2>&1
