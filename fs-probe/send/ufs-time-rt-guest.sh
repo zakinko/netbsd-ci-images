@@ -32,4 +32,4 @@ for n in fb-ufs1 fb-ufs2 netbsd-ffs1; do
 	umount $w/m; losetup -d $l
 	case $n in fb-ufs1) gzip -1 -c $w/i.img > $out/linux-$label.img.gz ;; esac
 done
-dmesg | grep -E 'KASAN|WARNING|BUG|ufs' | head -20 | tee -a $sum
+dmesg | grep -E 'KASAN|WARNING: CPU|BUG:|Call Trace|ufs' | head -20 | tee -a $sum

@@ -91,7 +91,8 @@ jobs:
           done
           cat out/base.txt out/new.txt | tee -a $GITHUB_STEP_SUMMARY
           test -s out/base.txt && test -s out/new.txt
-          ! grep -E 'KASAN|WARNING|BUG' out/base.txt out/new.txt
+          # 起動時の 'Speculative Return Stack Overflow: WARNING' は拾わない
+          ! grep -E 'KASAN|WARNING: CPU|BUG:|Call Trace' out/base.txt out/new.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: 'linux-${{ matrix.tree }}', path: out, retention-days: 14 }
