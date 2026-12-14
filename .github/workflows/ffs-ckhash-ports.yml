@@ -16,6 +16,7 @@ name: NetBSD の FFS check hash (v6) を i386 と hppa で試す
 on:
   workflow_dispatch:
     inputs:
+      branch: { description: '試す branch (根元の 5 本前が対照)', type: string, default: 'ffs-metackhash-v6' }
       build_run: { description: '建てた run (空なら建てる)', type: string, default: '' }
       atf: { description: 'ATF も回す', type: boolean, default: true }
       ports: { description: '試す port (空白区切り)', type: string, default: 'i386 hppa' }
@@ -40,8 +41,8 @@ jobs:
         run: |
           sudo apt-get -q update; sudo apt-get -qy install zlib1g-dev
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
-          git clone -q --depth 6 -b ffs-metackhash-v6 https://github.com/zakinko/NetBSD-src.git $HOME/src
-          git -C $HOME/src log --format='%H %cd %s' ffs-metackhash-v6
+          git clone -q --depth 6 -b ${{ inputs.branch }} https://github.com/zakinko/NetBSD-src.git $HOME/src
+          git -C $HOME/src log --format='%H %cd %s' ${{ inputs.branch }}
           # sets の揃った最後の snapshot。途中の snapshot には一部の arch しか無い。
           for SNAP in $(curl -fsSL https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/ | grep -oE '20[0-9]{12}Z' | sort -u | sort -r); do
             curl -fsI https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/$SNAP/i386/binary/sets/tests.tgz >/dev/null 2>&1 &&
@@ -60,7 +61,7 @@ jobs:
           fi
       - uses: actions/cache@v4
         id: tools
-        with: { path: ~/tools, key: 'netbsd-tools-${{ matrix.m }}-dd6bb1157' }
+        with: { path: ~/tools, key: 'netbsd-tools-${{ matrix.m }}-${{ inputs.branch }}' }
       - name: ツール
         if: steps.tools.outputs.cache-hit != 'true'
         run: |
@@ -78,8 +79,8 @@ jobs:
           cd $HOME/src
           for v in ctl v6; do
             case $v in
-            ctl) git checkout -q ffs-metackhash-v6~5 ;;
-            v6)  git checkout -q ffs-metackhash-v6 ;;
+            ctl) git checkout -q ${{ inputs.branch }}~5 ;;
+            v6)  git checkout -q ${{ inputs.branch }} ;;
             esac
             git log -1 --format='%H %s'
             O=$HOME/obj.$v; D=$GITHUB_WORKSPACE/out/$v; mkdir -p $D $O
