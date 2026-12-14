@@ -144,7 +144,7 @@ jobs:
               dumpfs /dev/$md | grep -E '^flags|clean' | sed "s/^/F $b dumpfs /" | cut -c1-120
               fsck_ffs -n -f /dev/$md > n.txt 2>&1; echo "F $b before -p: fsck -fn exit $?, $(grep -cE 'INCORRECT|BAD|MISSING|UNREF|UNALLOC|WRONG|DUP|ZERO|PARTIALLY' n.txt) complaints"
               cp $i c.img; m2=$(mdconfig -a -t vnode -f c.img)
-              fsck_ffs -F /dev/$m2 > b.txt 2>&1; echo "F $b -F (background check) exit $? $(head -2 b.txt | tr '\n' ';')"
+              r=0; fsck_ffs -F /dev/$m2 > b.txt 2>&1 || r=$?; echo "F $b -F (background check) exit $r $(head -2 b.txt | tr '\n' ';')"
               fsck_ffs -p /dev/$m2 > p.txt 2>&1; echo "F $b -p exit $? : $(grep -E 'SU\+J|Journal|journal|CLEAN|clean|UNEXPECTED|MANUALLY|DEPTH|HASH|MODIFIED' p.txt | head -6 | tr '\n' ';')"
               fsck_ffs -n -f /dev/$m2 > a.txt 2>&1; echo "F $b after -p: fsck -fn exit $?, $(grep -cE 'INCORRECT|BAD|MISSING|UNREF|UNALLOC|WRONG|DUP|ZERO|PARTIALLY' a.txt) complaints: $(grep -E 'INCORRECT|BAD|MISSING|UNREF|UNALLOC|WRONG|DUP|ZERO' a.txt | head -3 | tr '\n' ';')"
               dumpfs /dev/$m2 | grep -E '^flags|^clean|fs_clean' | head -2 | sed "s/^/F $b after -p dumpfs /" | cut -c1-120

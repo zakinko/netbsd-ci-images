@@ -142,7 +142,7 @@ jobs:
           (cd sets && tar cf - base.tgz comp.tgz tests.tgz) | $SSH 'cd /root/p/sets && tar xf -'
           rm -rf sets
           reboot_in "sh /root/p/ck/upgrade.sh $SNAP userland"; $SSH uname -v | grep 11.99
-          $SSH 'sysctl hw.model hw.byteorder'
+          $SSH '/sbin/sysctl hw.model hw.byteorder'
           for v in ctl v2; do
             reboot_in "sh /root/p/ck/install.sh $v"; is $v
             timeout 1800 $SSH sh /root/p/ck/suj-guest.sh $M-$v | tee $M-$v-suj.txt
@@ -181,10 +181,10 @@ jobs:
                 n=${t%-suj.tgz}/$(basename $i .img)
                 md=$(mdconfig -a -t vnode -f $i)
                 echo "F == $n $(dumpfs /dev/$md | grep -E '^flags' | head -1)"
-                fsck_ffs -F /dev/$md > b.txt 2>&1; echo "F $n -F exit $?"
-                fsck_ffs -p /dev/$md > p.txt 2>&1; echo "F $n -p exit $? : $(grep -E 'Journal|journal|CLEAN|clean|UNEXPECTED|MANUALLY|DEPTH|HASH' p.txt | head -4 | tr '\n' ';')"
+                r=0; fsck_ffs -F /dev/$md > b.txt 2>&1 || r=$?; echo "F $n -F exit $r"
+                r=0; fsck_ffs -p /dev/$md > p.txt 2>&1 || r=$?; echo "F $n -p exit $r : $(grep -E 'Journal|journal|CLEAN|clean|UNEXPECTED|MANUALLY|DEPTH|HASH' p.txt | head -4 | tr '\n' ';')"
                 echo "F $n after -p $(dumpfs /dev/$md | grep -E '^flags' | head -1)"
-                fsck_ffs -n -f /dev/$md > a.txt 2>&1; echo "F $n after -p: fsck -fn exit $?, $(grep -cE 'INCORRECT|BAD|MISSING|UNREF|UNALLOC|WRONG|DUP|ZERO|PARTIALLY' a.txt) complaints"
+                r=0; fsck_ffs -n -f /dev/$md > a.txt 2>&1 || r=$?; echo "F $n after -p: fsck -fn exit $r, $(grep -cE 'INCORRECT|BAD|MISSING|UNREF|UNALLOC|WRONG|DUP|ZERO|PARTIALLY' a.txt) complaints"
                 mdconfig -d -u $md
               done
               rm -rf x
