@@ -75,7 +75,7 @@ case $EXTRAARGS in
 *"-M mac99"*) SMP=1 ;;
 esac
 # sparc の SS-5 も同じ ("The max CPUs supported by machine 'SS-5' is 1")。
-case $PORT in
+case ${PORT-} in
 sparc) SMP=1 ;;
 esac
 SEED_PORT=${SEED_PORT:-8123}
