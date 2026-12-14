@@ -1,0 +1,111 @@
+name: UFS1 の 32bit の日付を FreeBSD と Linux の間で往復させる
+
+# 手で回すだけ。FreeBSD 15.0 で 2038 年より後と 1970 年より前の日付を持つ
+# UFS1 を作り、mainline と linux-next に ufs-time.diff を当てた前後の
+# KASAN 付きカーネルで読み書きし、Linux が書いたものを FreeBSD で読む。
+on:
+  workflow_dispatch:
+    inputs:
+      images_run:
+        description: 'src-netbsd の artifact を持つ fs-probe の run'
+        type: string
+        default: '45574986907'
+
+concurrency:
+  group: ufs-time
+  cancel-in-progress: true
+
+jobs:
+  fbsd-make:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15.0"
+          run: sh fs-probe/send/ufs-time-fbsd-make.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: fbsd-made, path: fbout, retention-days: 14 }
+
+  linux:
+    needs: fbsd-make
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        tree: [mainline, next]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: fbsd-made, path: fsp/in }
+      - uses: actions/download-artifact@v4
+        with:
+          name: src-netbsd
+          path: fsp/nb
+          run-id: ${{ inputs.images_run }}
+          github-token: ${{ github.token }}
+      - run: |
+          set -e
+          mv fsp/nb/netbsd-ffs1.img fsp/in/; rm -rf fsp/nb
+          sudo apt-get -q update
+          sudo apt-get -qy install virtme-ng qemu-system-x86 flex bison bc libelf-dev libssl-dev dwarves sparse
+          sudo chmod 666 /dev/kvm
+          case ${{ matrix.tree }} in
+          mainline) u=https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git ;;
+          next) u=https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git ;;
+          esac
+          for i in 1 2 3; do git clone -q --depth 1 $u $HOME/linux && break; sleep 60; done
+          git -C $HOME/linux log -1 --format='%H %ad %s' | tee -a $GITHUB_STEP_SUMMARY
+      - name: checkpatch --strict
+        run: |
+          $HOME/linux/scripts/checkpatch.pl --strict fs-probe/send/ufs-time.patch | tee cp.txt
+          grep -q 'total: 0 errors, 0 warnings, 0 checks' cp.txt
+      - name: KASAN 付きで当てる前と後を建てる、W=1 C=1
+        run: |
+          set -e
+          cd $HOME/linux
+          make -s x86_64_defconfig kvm_guest.config
+          scripts/config -e BLK_DEV_LOOP -e MISC_FILESYSTEMS -e UFS_FS -e UFS_FS_WRITE -e VIRTIO_FS -e FUSE_FS -e OVERLAY_FS -e NET_9P -e NET_9P_VIRTIO -e 9P_FS -e TMPFS -e KASAN -e KASAN_GENERIC -e KASAN_INLINE
+          make -s olddefconfig
+          grep -E 'CONFIG_UFS_FS|CONFIG_KASAN=' .config
+          make -s -j$(nproc) bzImage
+          cp arch/x86/boot/bzImage $HOME/bz-base
+          touch fs/ufs/*.c; make W=1 C=1 fs/ufs/ > $HOME/w-base 2>&1
+          patch -p1 -F0 -f -i $GITHUB_WORKSPACE/fs-probe/send/ufs-time.diff < /dev/null
+          touch fs/ufs/*.c; make W=1 C=1 fs/ufs/ > $HOME/w-new 2>&1
+          for x in base new; do grep -E 'warning:|error:' $HOME/w-$x | sed -E 's/:[0-9]+(:[0-9]+)?:/:/' | sort -u > $HOME/ws-$x || true; done
+          echo "W=1 C=1 warnings base $(wc -l < $HOME/ws-base) new $(wc -l < $HOME/ws-new), added $(comm -13 $HOME/ws-base $HOME/ws-new | wc -l)" | tee -a $GITHUB_STEP_SUMMARY
+          comm -13 $HOME/ws-base $HOME/ws-new
+          test $(comm -13 $HOME/ws-base $HOME/ws-new | wc -l) = 0
+          make -s -j$(nproc) bzImage
+          cp arch/x86/boot/bzImage $HOME/bz-new
+      - name: 測る
+        run: |
+          mkdir -p out
+          for x in base new; do
+            timeout 1800 vng --run $HOME/bz-$x --user root --memory 8G --cpus 4 --rwdir=$PWD/out -- sh $PWD/fs-probe/send/ufs-time-rt-guest.sh $PWD/fsp/in $PWD/out $x < /dev/null || echo "vng exit $?"
+          done
+          cat out/base.txt out/new.txt | tee -a $GITHUB_STEP_SUMMARY
+          test -s out/base.txt && test -s out/new.txt
+          ! grep -E 'KASAN|WARNING|BUG' out/base.txt out/new.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: linux-${{ matrix.tree }}, path: out, retention-days: 14 }
+
+  fbsd-read:
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: linux-*, path: lin }
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15.0"
+          run: sh fs-probe/send/ufs-time-fbsd-read.sh
+      - run: cat fbread.txt | tee -a $GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with: { name: fbsd-read, path: fbread.txt, retention-days: 14 }

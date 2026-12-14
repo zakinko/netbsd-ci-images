@@ -1,0 +1,93 @@
+From 763260c7d6f5d67dc458cd287758d13df6c3b8c8 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Wed, 25 Nov 2026 18:19:09 +0900
+Subject: [PATCH] ufs: take the times of UFS1 on 44bsd as unsigned
+
+FreeBSD changed the 32-bit times of a UFS1 inode from signed to unsigned
+in 2025, to get from January 19, 2038 to February 7, 2106 [1].  Linux
+still reads them as signed, so a file FreeBSD dated 2040-01-01 is shown
+with the time -2085978496, in 1903, and a time after 2038 set on Linux
+is clamped to 2038-01-19.
+
+Read them as unsigned for ufstype=44bsd, and set the range accordingly.
+Times before 1970 cannot be kept there any more; utimensat() with one
+now gives 1970-01-01.  The other UFS1 flavours and UFS2 do not change.
+
+FreeBSD also replaces a time that is in the future with the current
+time when it loads an inode.  I left that out.  NetBSD and OpenBSD still
+have the field signed.  The bits on disk are the same either way; they
+show a time after 2038 as one before 1970.
+
+With UFS1 images made on FreeBSD 15.0 and on NetBSD, a file dated
+2040-01-01 and times of 2040 and 2100 set with touch read back as they
+were set, also after a remount.  A UFS2 image gives the same results
+with and without the patch.
+
+Link: https://cgit.freebsd.org/src/commit/?id=1111a44301da39d7b7459c784230e1405e8980f8 [1]
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ufs/inode.c | 25 ++++++++++++++++---------
+ fs/ufs/super.c |  2 ++
+ 2 files changed, 18 insertions(+), 9 deletions(-)
+
+diff --git a/fs/ufs/inode.c b/fs/ufs/inode.c
+index c9ff8673f..1af0bcedb 100644
+--- a/fs/ufs/inode.c
++++ b/fs/ufs/inode.c
+@@ -541,6 +541,19 @@ static void ufs_set_inode_ops(struct inode *inode)
+ 				   ufs_get_inode_dev(inode->i_sb, UFS_I(inode)));
+ }
+ 
++/*
++ * FreeBSD takes the 32-bit seconds of a UFS1 inode as unsigned, so that they
++ * last until 2106.  The other flavours have them signed.
++ */
++static time64_t ufs1_time(struct super_block *sb, __fs32 sec)
++{
++	u32 t = fs32_to_cpu(sb, sec);
++
++	if (UFS_SB(sb)->s_flavour == UFS_MOUNT_UFSTYPE_44BSD)
++		return t;
++	return (s32)t;
++}
++
+ static int ufs1_read_inode(struct inode *inode, struct ufs_inode *ufs_inode)
+ {
+ 	struct ufs_inode_info *ufsi = UFS_I(inode);
+@@ -562,15 +575,9 @@ static int ufs1_read_inode(struct inode *inode, struct ufs_inode *ufs_inode)
+ 	i_gid_write(inode, ufs_get_inode_gid(sb, ufs_inode));
+ 
+ 	inode->i_size = fs64_to_cpu(sb, ufs_inode->ui_size);
+-	inode_set_atime(inode,
+-			(signed)fs32_to_cpu(sb, ufs_inode->ui_atime.tv_sec),
+-			0);
+-	inode_set_ctime(inode,
+-			(signed)fs32_to_cpu(sb, ufs_inode->ui_ctime.tv_sec),
+-			0);
+-	inode_set_mtime(inode,
+-			(signed)fs32_to_cpu(sb, ufs_inode->ui_mtime.tv_sec),
+-			0);
++	inode_set_atime(inode, ufs1_time(sb, ufs_inode->ui_atime.tv_sec), 0);
++	inode_set_ctime(inode, ufs1_time(sb, ufs_inode->ui_ctime.tv_sec), 0);
++	inode_set_mtime(inode, ufs1_time(sb, ufs_inode->ui_mtime.tv_sec), 0);
+ 	inode->i_blocks = fs32_to_cpu(sb, ufs_inode->ui_blocks);
+ 	inode->i_generation = fs32_to_cpu(sb, ufs_inode->ui_gen);
+ 	ufsi->i_flags = fs32_to_cpu(sb, ufs_inode->ui_flags);
+diff --git a/fs/ufs/super.c b/fs/ufs/super.c
+index 3569ac92b..52499d7da 100644
+--- a/fs/ufs/super.c
++++ b/fs/ufs/super.c
+@@ -784,6 +784,8 @@ static int ufs_fill_super(struct super_block *sb, struct fs_context *fc)
+ 	switch (sbi->s_flavour) {
+ 	case UFS_MOUNT_UFSTYPE_44BSD:
+ 		UFSD("ufstype=44bsd\n");
++		sb->s_time_min = 0;
++		sb->s_time_max = U32_MAX;
+ 		uspi->s_fsize = block_size = 512;
+ 		uspi->s_fmask = ~(512 - 1);
+ 		uspi->s_fshift = 9;
+
+base-commit: 4dce97c6c265544342e716e62fd24bbb232590c5
+-- 
+2.54.0 (Apple Git-157)
+
