@@ -1,0 +1,95 @@
+name: ntfs3 の volume label (かな 128 文字) を disk と kernel で突き合わせる
+
+# 核: base、v1 (12-10 に送った 1-label-len、2-nocase-ads、3-getfslabel)、
+# v2 (1、2 と ntfs3-kana の 3-utf8-last-byte、4-label-from-disk)、
+# v2-no3 (v2 から 3-utf8-last-byte を抜いたもの)。KASAN 付き。
+on:
+  workflow_dispatch:
+
+concurrency: { group: ntfs3-kana, cancel-in-progress: true }
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { tree: mainline, url: 'https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git' }
+          - { tree: paragon, url: 'https://github.com/Paragon-Software-Group/linux-ntfs3.git' }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get -q update
+          sudo apt-get -qy install virtme-ng qemu-system-x86 qemu-utils flex bison bc libelf-dev libssl-dev dwarves sparse ntfs-3g
+          sudo chmod 666 /dev/kvm
+          for i in 1 2 3 4; do git clone -q --depth 1 -b master ${{ matrix.url }} $HOME/linux && break; sleep 30; done
+          git -C $HOME/linux log -1 --format='tree %H %ad %s'
+      - name: 建てる
+        run: |
+          set -e
+          R=$GITHUB_WORKSPACE/fs-probe/send/ntfs3-rest
+          K=$GITHUB_WORKSPACE/fs-probe/send/ntfs3-kana
+          cd $HOME/linux
+          make -s x86_64_defconfig kvm_guest.config
+          scripts/config -e BLK_DEV_LOOP -e NLS_UTF8 -e NLS_ISO8859_1 -e VIRTIO_FS -e FUSE_FS -e OVERLAY_FS -e NET_9P -e NET_9P_VIRTIO -e 9P_FS -e TMPFS \
+            -d NTFS_FS -e NTFS3_FS -e NTFS3_LZX_XPRESS -e KASAN -e KASAN_GENERIC -d KASAN_INLINE -e KASAN_OUTLINE
+          make -s olddefconfig
+          grep -q '^CONFIG_NTFS3_FS=y' .config; grep -q '^CONFIG_KASAN=y' .config
+          make -s -j$(nproc) bzImage
+          cp arch/x86/boot/bzImage $HOME/bz-base
+          w() { touch fs/ntfs3/*.c; make W=1 C=1 fs/ntfs3/ 2>&1 | grep -E 'warning:|error:' | sed -E 's/:[0-9]+(:[0-9]+)?:/:/' | sort -u > $HOME/ws-$1 || true; }
+          ap() { patch -p1 -F0 -f -i $1 < /dev/null > $HOME/pl; cat $HOME/pl; echo "$(basename $1): $(grep -ci offset $HOME/pl) offset lines"; if grep -qiE 'fuzz|FAILED|reject' $HOME/pl; then echo "$1: not clean"; exit 1; fi; }
+          # v1
+          for p in 1-label-len 2-nocase-ads 3-getfslabel; do ap $R/$p.patch; done
+          make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-v1
+          git checkout -q fs
+          # v2: 1、2 の上で 3、4 を一本ずつ。ずれ無く当たり、checkpatch --strict、W=1 と sparse の警告が増えず、建つこと
+          for p in 1-label-len 2-nocase-ads; do ap $R/$p.patch; done
+          w base
+          echo "base warnings $(wc -l < $HOME/ws-base)"; cat $HOME/ws-base
+          for p in 3-utf8-last-byte 4-label-from-disk; do
+            ap $K/$p.patch
+            perl scripts/checkpatch.pl --strict $K/$p.patch > $HOME/ck-$p || true
+            echo "stage $p checkpatch: $(grep '^total:' $HOME/ck-$p)"; grep -E '^(WARNING|ERROR|CHECK)' -A3 $HOME/ck-$p || true
+            w $p; n=$(comm -13 $HOME/ws-base $HOME/ws-$p | wc -l); comm -13 $HOME/ws-base $HOME/ws-$p
+            make -s -j$(nproc) bzImage
+            echo "stage $p: builds, new warnings $n"; [ $n = 0 ]
+          done
+          cp arch/x86/boot/bzImage $HOME/bz-v2
+          git checkout -q fs
+          for p in 1-label-len 2-nocase-ads; do ap $R/$p.patch; done
+          ap $K/4-label-from-disk.patch
+          make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-v2-no3
+          git checkout -q fs
+      - name: 測る
+        run: |
+          mkdir -p out
+          for x in base v1 v2-no3 v2; do
+            timeout 600 vng --run $HOME/bz-$x --user root --memory 4G --cpus 4 --rwdir=$PWD/out -- sh $PWD/fs-probe/send/ntfs3-kana-guest.sh $PWD/out $x < /dev/null || echo "vng exit $?"
+          done
+          for f in out/*.txt; do echo "=== $f"; cat $f; done
+          for x in base v1 v2-no3 v2; do grep -q '^END' out/$x.txt; done
+          ! grep -h '^!!' out/*.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'kana-out-${{ matrix.tree }}', path: out, retention-days: 14 }
+
+  windows:
+    needs: linux
+    if: always()
+    strategy: { fail-fast: false, matrix: { tree: [mainline, paragon] } }
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: 'kana-out-${{ matrix.tree }}', path: out }
+      - shell: bash
+        run: |
+          cd out
+          for g in base-kana.vhd.gz v2-kana.vhd.gz; do gunzip -f $g; done
+          rm -f *.vhd.gz
+      - shell: pwsh
+        run: ./fs-probe/win-label.ps1 out
