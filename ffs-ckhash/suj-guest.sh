@@ -10,6 +10,7 @@ for g in /root/p/suj/in/*.img.gz; do
 	b=$(basename $g .img.gz); i=$O/$b.img
 	gunzip -c $g > $i
 	vnconfig vnd0 $i || exit 1
+	fsck_ffs -n -f -d /dev/rvnd0$P > $T 2>&1; echo "S $L $b pristine netbsd fsck -fn exit $? $(grep -vE '^\*\*|files,|^$|^clean' $T | head -6 | tr '\n' ';')"
 	mount -o ro /dev/vnd0$P /mnt > $T 2>&1; echo "S $L $b ro mount exit $? $(tail -1 $T)"
 	[ -f /mnt/seed/f1 ] && echo "S $L $b seed $(cksum < /mnt/seed/f1)"
 	umount /mnt 2>/dev/null
@@ -22,7 +23,7 @@ for g in /root/p/suj/in/*.img.gz; do
 		dumpfs $O/$b-crash.img 2>/dev/null | grep -iE 'clean|^flags' | head -2 | sed "s/^/S $L $b while mounted /"
 		umount /mnt; echo "S $L $b umount exit $?"
 		dumpfs /dev/rvnd0$P 2>/dev/null | grep -iE 'clean|^flags' | head -2 | sed "s/^/S $L $b after umount /"
-		fsck_ffs -n -f /dev/rvnd0$P > $T 2>&1; echo "S $L $b netbsd fsck -fn exit $? $(grep -vE '^\*\*|files,|^$' $T | head -3 | tr '\n' ';')"
+		fsck_ffs -n -f -d /dev/rvnd0$P > $T 2>&1; echo "S $L $b netbsd fsck -fn exit $? $(grep -vE '^\*\*|files,|^$|^clean' $T | head -6 | tr '\n' ';')"
 	fi
 	vnconfig -u vnd0
 done
