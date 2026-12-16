@@ -1,0 +1,35 @@
+name: SUJ の image を FreeBSD で fsck -y した直後を見る
+# netbsd-suj.yml の run が残した suj-res を取り、kill-* の image に
+# FreeBSD 15.0 の fsck -p、fsck -y -f を打った直後の flags と -fn を見る。
+on:
+  workflow_dispatch:
+    inputs:
+      run_id: { description: suj-res を持つ netbsd-suj.yml の run, required: true }
+concurrency: { group: suj-fscky, cancel-in-progress: true }
+permissions: { actions: read, contents: read }
+jobs:
+  fscky:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: suj-res
+          path: res
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15.0"
+          run: |
+            for g in res/kill-*.img.gz; do
+              gunzip -f $g; i=${g%.gz}; b=$(basename $i .img)
+              m=$(mdconfig -a -t vnode -f $i)
+              echo "Y == $b"
+              dumpfs /dev/$m | grep -E '^flags' | sed "s/^/Y $b before /"
+              r=0; fsck_ffs -p /dev/$m > p.txt 2>&1 || r=$?; echo "Y $b -p exit $r"
+              r=0; fsck_ffs -y -f /dev/$m > y.txt 2>&1 || r=$?; echo "Y $b -y -f exit $r"; sed "s/^/Y $b   y: /" y.txt | grep -vE ' \*\* ' | head -20
+              dumpfs /dev/$m | grep -E '^flags' | sed "s/^/Y $b after -y /"
+              r=0; fsck_ffs -n -f /dev/$m > a.txt 2>&1 || r=$?; echo "Y $b after -y: fsck -fn exit $r, $(grep -cE 'INCORRECT|BAD|MISSING|UNREF|UNALLOC|WRONG|DUP|ZERO|PARTIALLY' a.txt) complaints"
+              mdconfig -d -u $m; rm -f $i
+            done
