@@ -20,7 +20,14 @@ jobs:
           git -C $HOME/src log -1 --format='%H %s' ffs-metackhash-v7
           git -C $HOME/src log -1 --format='%H %s' suj
           [ "$(git -C $HOME/src rev-parse ffs-metackhash-v7~5)" = "$(git -C $HOME/src rev-parse suj~1)" ]
+      # 道具は trunk の根元の commit ごとに一度だけ建て、次からは使い回す。
+      - id: base
+        run: echo "sha=$(git -C $HOME/src rev-parse ffs-metackhash-v7~5)" >> $GITHUB_OUTPUT
+      - uses: actions/cache@v4
+        id: tools
+        with: { path: ~/tools, key: 'netbsd-tools-clang-amd64-${{ steps.base.outputs.sha }}' }
       - name: 道具 (clang)
+        if: steps.tools.outputs.cache-hit != 'true'
         run: |
           cd $HOME/src; git checkout -q ffs-metackhash-v7~5
           ./build.sh -U -u -m amd64 -j4 -V HAVE_LLVM=yes -V MKLLVM=yes -V MKGCC=no -O $HOME/obj -T $HOME/tools tools > $HOME/tools.log 2>&1 || { tail -60 $HOME/tools.log; exit 1; }
