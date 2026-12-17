@@ -23,7 +23,7 @@ jobs:
       # 道具は trunk の根元の commit ごとに一度だけ建て、次からは使い回す。
       - id: base
         run: echo "sha=$(git -C $HOME/src rev-parse ffs-metackhash-v7~5)" >> $GITHUB_OUTPUT
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         id: tools
         with: { path: ~/tools, key: 'netbsd-tools-clang-amd64-${{ steps.base.outputs.sha }}' }
       - name: 道具 (clang)
@@ -32,6 +32,10 @@ jobs:
           cd $HOME/src; git checkout -q ffs-metackhash-v7~5
           ./build.sh -U -u -m amd64 -j4 -V HAVE_LLVM=yes -V MKLLVM=yes -V MKGCC=no -O $HOME/obj -T $HOME/tools tools > $HOME/tools.log 2>&1 || { tail -60 $HOME/tools.log; exit 1; }
           ls $HOME/tools/bin | grep -E 'clang' | head -3
+      # 比べる段が落ちても道具は残す。
+      - uses: actions/cache/save@v4
+        if: steps.tools.outputs.cache-hit != 'true'
+        with: { path: ~/tools, key: 'netbsd-tools-clang-amd64-${{ steps.base.outputs.sha }}' }
       - name: 建てて比べる
         run: |
           cd $HOME/src
