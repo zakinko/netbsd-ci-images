@@ -1,5 +1,5 @@
 #!/bin/sh
-# /etc/rc として走る。ld1 と ld2 を v2 の fsck_ffs、ld3 と ld4 を v3 の fsck_ffs で
+# /etc/rc として走る。ld1 と ld2 を v2 の fsck_ffs、ld3 と ld4 を v4 の fsck_ffs で
 # 起動時と同じ -p にかけ、出力を全部出す。/testimages に並ぶ順で ld1.. になる。
 PATH=/sbin:/bin:/usr/sbin:/usr/bin; export PATH
 mount -u -o rw / 2>&1
@@ -9,7 +9,7 @@ F=/fo
 n=0
 for i in $(cat /testimages); do
 	n=$((n + 1)); d=ld$n
-	case $n in 1|2) v=v2 ;; *) v=v3 ;; esac
+	case $n in 1|2) v=v2 ;; *) v=v4 ;; esac
 	echo "T == $v $i"
 	/$v/fsck_ffs -p /dev/r${d}d > $F 2>&1; r=$?
 	sed "s/^/T $v $i | /" $F
