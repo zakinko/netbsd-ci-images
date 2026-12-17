@@ -3,10 +3,11 @@
 # fsck_ffs -p にかけてから mount する。ld1 は手を入れていない image、ld2 と ld3 は
 # superblock の hash を 1 byte ずらした image で、ld2 を v7、ld3 を v8 の fsck_ffs で見る。
 PATH=/sbin:/bin:/usr/sbin:/usr/bin; export PATH
-mount -u -o rw / 2>&1
+echo "T# root rw: $(mount -u -o rw / 2>&1; echo $?)"
+echo "T# shm: $(mount -t tmpfs tmpfs /var/shm 2>&1; echo $?)"
 (cd /dev && sh MAKEDEV ld1 ld2 ld3 > /dev/null 2>&1)
 echo "T# $(uname -v | cut -c1-60)"
-F=/fo
+F=/var/shm/fo
 mkdir -p /mnt
 n=0
 for x in "v8 good" "v7 bad" "v8 bad"; do
