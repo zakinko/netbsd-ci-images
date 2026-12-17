@@ -2,10 +2,11 @@
 # /etc/rc として走る。ld1 と ld2 を v2 の fsck_ffs、ld3 と ld4 を v5 の fsck_ffs で
 # 起動時と同じ -p にかけ、出力を全部出す。/testimages に並ぶ順で ld1.. になる。
 PATH=/sbin:/bin:/usr/sbin:/usr/bin; export PATH
-mount -u -o rw / 2>&1
+echo "T# root rw: $(mount -u -o rw / 2>&1; echo $?)"
+echo "T# shm: $(mount -t tmpfs tmpfs /var/shm 2>&1; echo $?)"
 (cd /dev && sh MAKEDEV ld1 ld2 ld3 ld4 > /dev/null 2>&1)
 echo "T# $(uname -v | cut -c1-60)"
-F=/fo
+F=/var/shm/fo
 n=0
 for i in $(cat /testimages); do
 	n=$((n + 1)); d=ld$n
