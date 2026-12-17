@@ -1,0 +1,100 @@
+name: NetBSD の SUJ v3 (fsck_ffs -p と sbin/dump)
+# v2 と v3 の fsck_ffs を、12-14 に書いている最中に落とした image に起動時と
+# 同じ -p でかけて比べる。v3 は fs_mtime を進めた直後に superblock だけを書く。
+# sbin/dump が両方で建つかも見る。v3 で直した image は FreeBSD でも見る。
+on:
+  workflow_dispatch:
+    inputs:
+      img_run: { description: 'kill-v2-*.img.gz を持つ netbsd-suj.yml の run', type: string, default: '49337165940' }
+permissions: { contents: read, actions: read }
+concurrency: { group: netbsd-suj-v3, cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get -q update; sudo apt-get -qy install zlib1g-dev
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          git clone -q --depth 1 https://github.com/NetBSD/src.git $HOME/src
+          git -C $HOME/src log -1 --format='%H %cd'
+          echo "SRC=$(git -C $HOME/src rev-parse HEAD)" >> $GITHUB_ENV
+          mkdir $HOME/dest
+          for s in base comp; do curl -sSfL https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/latest/amd64/binary/sets/$s.tar.xz | tar -xJf - -C $HOME/dest; done
+          chmod -R u+w $HOME/dest/usr/include/ufs
+      - uses: actions/cache/restore@v4
+        id: tools
+        with: { path: ~/tools, key: 'netbsd-tools-gcc-amd64-${{ env.SRC }}', restore-keys: 'netbsd-tools-gcc-amd64-' }
+      - name: 道具
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          cd $HOME/src
+          ./build.sh -U -u -m amd64 -j4 -O $HOME/obj -T $HOME/tools -D $HOME/dest tools > $HOME/tools.log 2>&1 || { tail -60 $HOME/tools.log; exit 1; }
+      - uses: actions/cache/save@v4
+        if: steps.tools.outputs.cache-hit != 'true'
+        with: { path: ~/tools, key: 'netbsd-tools-gcc-amd64-${{ env.SRC }}' }
+      - name: v2 と v3
+        run: |
+          for v in v2 v3; do
+            cd $HOME/src; git checkout -q .
+            P=$GITHUB_WORKSPACE/fs-probe/send/netbsd-ffs-suj-$v.diff
+            patch -p1 -F0 -f -i $P < /dev/null | tee $HOME/patch.log
+            ! grep -iE 'offset|fuzz|fail|reject' $HOME/patch.log
+            cp -f sys/ufs/ufs/dinode.h sys/ufs/ufs/inode.h $HOME/dest/usr/include/ufs/ufs/; cp -f sys/ufs/ffs/fs.h $HOME/dest/usr/include/ufs/ffs/
+            for d in sbin/fsck_ffs sbin/dump; do
+              r=0; (cd $d && MAKEOBJDIRPREFIX=$HOME/obj.$v $HOME/tools/bin/nbmake-amd64 -j4 MKMAN=no obj cleandir dependall) > $HOME/l 2>&1 || r=$?
+              grep -E 'warning:|error:' $HOME/l || true; echo "BUILD $v $d exit $r"
+            done
+            mkdir -p $GITHUB_WORKSPACE/out/$v; cp $(find $HOME/obj.$v -path '*sbin/fsck_ffs/fsck_ffs' -type f | head -1) $GITHUB_WORKSPACE/out/$v/
+          done
+      - uses: actions/upload-artifact@v4
+        with: { name: suj-v3-build, path: out, if-no-files-found: error, retention-days: 14 }
+
+  test:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: suj-v3-build, path: in }
+      - uses: actions/download-artifact@v4
+        with: { name: suj-res, path: old, run-id: '${{ inputs.img_run }}', github-token: '${{ github.token }}' }
+      - run: |
+          sudo apt-get -q update; sudo apt-get -qy install qemu-system-x86 e2fsprogs; sudo chmod 666 /dev/kvm
+          mkdir root k res; B=https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/latest/amd64/binary
+          for s in base rescue etc; do curl -sSfL $B/sets/$s.tar.xz | sudo tar -xJpf - -C root; done
+          curl -sSfL $B/sets/kern-GENERIC.tar.xz | tar -xJf - -C k
+          sudo mkdir -p root/v2 root/v3; sudo cp in/v2/fsck_ffs root/v2/; sudo cp in/v3/fsck_ffs root/v3/; sudo chmod 755 root/v2/* root/v3/*
+          sudo cp fs-probe/send/netbsd-suj-p-rc root/etc/rc
+          L="kill-v2-ufs1-suj kill-v2-ufs2-suj-nohash"
+          echo "$L $L" | sudo tee root/testimages > /dev/null
+          truncate -s 1500M r.raw; sudo mke2fs -q -t ext2 -O none,filetype,sparse_super -I 128 -b 4096 -d root -F r.raw; sudo chmod 666 r.raw
+          D="-drive if=virtio,format=raw,file=r.raw"
+          for v in v2 v3; do for i in $L; do gunzip -c old/$i.img.gz > res/$v-$i.img; D="$D -drive if=virtio,format=raw,file=res/$v-$i.img"; done; done
+          timeout 600 qemu-system-x86_64 -M q35 -enable-kvm -cpu host -smp 2 -m 2048 -kernel k/netbsd -append "console=com root=ld0d rw" $D -display none -serial file:c.log -monitor none -no-reboot || true
+          tr -d '\r' < c.log | grep -E '^T' || tail -60 c.log
+          tr -d '\r' < c.log | grep -q '^T END'
+          gzip -1 res/v3-*.img; rm -f res/v2-*.img
+      - uses: actions/upload-artifact@v4
+        with: { name: suj-v3-res, path: res, retention-days: 14 }
+
+  freebsd:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: suj-v3-res, path: res }
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15.0"
+          run: |
+            for g in res/*.img.gz; do
+              gunzip -f $g; i=${g%.gz}; b=$(basename $i .img); m=$(mdconfig -a -t vnode -f $i)
+              echo "F == $b $(dumpfs /dev/$m | grep -E '^flags')"
+              r=0; fsck_ffs -n -f /dev/$m > n.txt 2>&1 || r=$?; echo "F $b fsck -fn exit $r, $(grep -cE 'INCORRECT|BAD|MISSING|UNREF|UNALLOC|WRONG|DUP|ZERO|PARTIALLY' n.txt) complaints"
+              r=0; fsck_ffs -p /dev/$m > p.txt 2>&1 || r=$?; echo "F $b fsck -p exit $r $(head -3 p.txt | tr '\n' ';')"
+              mdconfig -d -u $m
+            done
