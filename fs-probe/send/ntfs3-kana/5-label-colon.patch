@@ -1,0 +1,15 @@
+--- a/fs/ntfs3/fsntfs.c	2026-12-18 02:06:17
++++ b/fs/ntfs3/fsntfs.c	2026-12-18 02:06:33
+@@ -2704,7 +2704,11 @@
+ 		goto out;
+ 
+ 	if (uni->ads_len) {
+-		/* Undo delimiter parse */
++		/*
++		 * Undo delimiter parse: ntfs_nls_to_utf16() replaced the
++		 * ':' with 0 when it split off the stream name.
++		 */
++		uni->name[uni->len] = ':';
+ 		uni->len += uni->ads_len + 1;
+ 		uni->ads_len = 0;
+ 	}

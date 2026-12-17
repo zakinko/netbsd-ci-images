@@ -1,0 +1,44 @@
+name: ntfs3 の label の ':' (4 本と、5 本目まで)
+# 4 本 (1-label-len 2-nocase-ads 3-utf8-last-byte 4-label-from-disk) を当てた
+# kernel と、5-label-colon まで当てた kernel で、':' を含む label を書いて
+# /proc、GETFSLABEL、ntfslabel から読み戻す。5 本目の W=1..3 と sparse も見る。
+on:
+  workflow_dispatch:
+concurrency: { group: ntfs3-colon-label, cancel-in-progress: true }
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get -q update
+          sudo apt-get -qy install virtme-ng qemu-system-x86 qemu-utils flex bison bc libelf-dev libssl-dev dwarves sparse ntfs-3g
+          sudo chmod 666 /dev/kvm
+          for i in 1 2 3; do git clone -q --depth 1 https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git $HOME/linux && break; sleep 30; done
+          git -C $HOME/linux log -1 --format='tree %H %ad %s'
+      - name: 建てる
+        run: |
+          set -e
+          S=$GITHUB_WORKSPACE/fs-probe/send
+          cd $HOME/linux
+          make -s x86_64_defconfig kvm_guest.config
+          scripts/config -e BLK_DEV_LOOP -e NLS_UTF8 -e NLS_ISO8859_1 -e VIRTIO_FS -e FUSE_FS -e OVERLAY_FS -e NET_9P -e NET_9P_VIRTIO -e 9P_FS -e TMPFS \
+            -d NTFS_FS -e NTFS3_FS -e NTFS3_LZX_XPRESS -e KASAN -e KASAN_GENERIC -d KASAN_INLINE -e KASAN_OUTLINE
+          make -s olddefconfig
+          for p in ntfs3-rest/1-label-len ntfs3-rest/2-nocase-ads ntfs3-kana/3-utf8-last-byte ntfs3-kana/4-label-from-disk; do patch -p1 -F0 -f -s -i $S/$p.patch < /dev/null; done
+          make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-v2
+          w() { for l in 1 2 3; do touch fs/ntfs3/fsntfs.c; make W=$l C=2 fs/ntfs3/fsntfs.o 2>&1 | grep -E 'warning:|error:' | sed -E 's/:[0-9]+(:[0-9]+)?:/:/' | sed "s/^/W=$l /"; done | sort -u > $HOME/ws-$1; }
+          w v2
+          patch -p1 -F0 -f -i $S/ntfs3-kana/5-label-colon.patch < /dev/null
+          w v2-5; echo "== new warnings from 5"; comm -13 $HOME/ws-v2 $HOME/ws-v2-5 | tee $HOME/new
+          make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-v2-5
+          [ ! -s $HOME/new ]
+      - name: 測る
+        run: |
+          mkdir -p out
+          for x in v2 v2-5; do
+            timeout 600 vng --run $HOME/bz-$x --user root --memory 4G --cpus 4 --rwdir=$PWD/out -- sh $PWD/fs-probe/send/ntfs3-colon-guest.sh $PWD/out $x < /dev/null || echo "vng exit $?"
+          done
+          for f in out/*.txt; do echo "=== $f"; cat $f; done
+          for x in v2 v2-5; do grep -q '^END' out/$x.txt; done
