@@ -1,0 +1,44 @@
+name: FFS の check hash と SUJ を clang で建てる
+# gcc では警告 0 だった二つを、HAVE_LLVM の道具で建て直す。対照 (trunk)、
+# ffs-metackhash-v7、ffs-suj-compat-v2 の kernel と FFS の道具を建て、
+# 対照より増えた警告を出す。増えたら落ちる。
+on:
+  workflow_dispatch:
+concurrency: { group: ffs-clang, cancel-in-progress: true }
+jobs:
+  clang:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - name: 用意
+        run: |
+          sudo apt-get -q update; sudo apt-get -qy install zlib1g-dev
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          git clone -q --filter=blob:none -b ffs-metackhash-v7 https://github.com/zakinko/NetBSD-src.git $HOME/src
+          git -C $HOME/src fetch -q origin ffs-suj-compat-v2:suj
+          git -C $HOME/src log -1 --format='%H %s' ffs-metackhash-v7~5
+          git -C $HOME/src log -1 --format='%H %s' ffs-metackhash-v7
+          git -C $HOME/src log -1 --format='%H %s' suj
+          [ "$(git -C $HOME/src rev-parse ffs-metackhash-v7~5)" = "$(git -C $HOME/src rev-parse suj~1)" ]
+      - name: 道具 (clang)
+        run: |
+          cd $HOME/src; git checkout -q ffs-metackhash-v7~5
+          ./build.sh -U -u -m amd64 -j4 -V HAVE_LLVM=yes -V MKLLVM=yes -V MKGCC=no -O $HOME/obj -T $HOME/tools tools > $HOME/tools.log 2>&1 || { tail -60 $HOME/tools.log; exit 1; }
+          ls $HOME/tools/bin | grep -E 'clang' | head -3
+      - name: 建てて比べる
+        run: |
+          cd $HOME/src
+          for v in ctl ckhash suj; do
+            case $v in ctl) r=ffs-metackhash-v7~5 ;; ckhash) r=ffs-metackhash-v7 ;; suj) r=suj ;; esac
+            git checkout -q $r; git log -1 --format="== $v %H %s"
+            O=$HOME/obj.$v; mkdir -p $O
+            ./build.sh -U -u -V BUILDID= -V HAVE_LLVM=yes -V MKLLVM=yes -V MKGCC=no -m amd64 -j4 -O $O -T $HOME/tools kernel=GENERIC > $HOME/k.$v 2>&1 || { grep -E 'error' $HOME/k.$v | head -20; exit 1; }
+            for d in sbin/fsck_ffs sbin/fsdb sbin/tunefs sbin/resize_ffs sbin/fsirand usr.sbin/dumpfs sbin/newfs; do
+              (cd $d && MAKEOBJDIRPREFIX=$O $HOME/tools/bin/nbmake-amd64 -j4 MKMAN=no HAVE_LLVM=yes MKLLVM=yes MKGCC=no obj dependall) >> $HOME/k.$v 2>&1 || { echo "$v $d failed"; tail -30 $HOME/k.$v; exit 1; }
+            done
+            grep -E 'warning:' $HOME/k.$v | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort -u > $HOME/w.$v
+            echo "$v: $(wc -l < $HOME/w.$v) warnings"
+          done
+          rc=0
+          for v in ckhash suj; do echo "== new in $v"; comm -13 $HOME/w.ctl $HOME/w.$v | tee $HOME/n.$v; [ -s $HOME/n.$v ] && rc=1; done
+          exit $rc
