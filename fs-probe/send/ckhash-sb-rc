@@ -1,0 +1,29 @@
+#!/bin/sh
+# /etc/rc として走る。FreeBSD で作った check hash 付きの UFS2 を、起動時と同じ
+# fsck_ffs -p にかけてから mount する。ld1 は手を入れていない image、ld2 と ld3 は
+# superblock の hash を 1 byte ずらした image で、ld2 を v7、ld3 を v8 の fsck_ffs で見る。
+PATH=/sbin:/bin:/usr/sbin:/usr/bin; export PATH
+mount -u -o rw / 2>&1
+(cd /dev && sh MAKEDEV ld1 ld2 ld3 > /dev/null 2>&1)
+echo "T# $(uname -v | cut -c1-60)"
+F=/fo
+mkdir -p /mnt
+n=0
+for x in "v8 good" "v7 bad" "v8 bad"; do
+	n=$((n + 1)); set -- $x; v=$1; i=$2; d=ld$n
+	echo "T == $v $i"
+	/$v/fsck_ffs -p /dev/r${d}d > $F 2>&1; r=$?
+	sed "s/^/T $v $i | /" $F
+	echo "T $v $i -p exit $r"
+	mount -t ffs /dev/${d}d /mnt > $F 2>&1; r=$?
+	sed "s/^/T $v $i mount | /" $F
+	echo "T $v $i mount exit $r"
+	if [ $r = 0 ]; then
+		echo "T $v $i ls $(ls /mnt | head -3 | tr '\n' ' ')"
+		umount /mnt
+	fi
+	/$v/fsck_ffs -n -f /dev/r${d}d > $F 2>&1; r=$?
+	echo "T $v $i -n exit $r $(grep -vE '^\*\*|files,|^$' $F | head -3 | tr '\n' ';')"
+done
+echo "T END"
+halt -p

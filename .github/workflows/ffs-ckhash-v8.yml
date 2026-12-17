@@ -1,0 +1,105 @@
+name: FFS の check hash v8 (NO_FFS_EI と、hash の合わない superblock に -p)
+# v7 と v8 の差は fsck_ffs だけ。x_fsck_ffs (NO_FFS_EI) が両方で建つかと、
+# superblock の hash が合わない clean な UFS2 を fsck_ffs -p が直して
+# mount できるようになるかを比べる。kernel は v7 (= v8) を一つ建てる。
+on:
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: ffs-ckhash-v8, cancel-in-progress: true }
+jobs:
+  img:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15.0"
+          run: |
+            set -e
+            truncate -s 64m a.img; m=$(mdconfig -a -t vnode -f a.img)
+            newfs -O2 /dev/$m > /dev/null
+            mount /dev/$m /mnt; cp -R /etc /mnt/; umount /mnt
+            dumpfs /dev/$m | grep -E '^flags|metackhash|^clean' || true
+            mdconfig -d -u $m
+            printf '#include <sys/param.h>\n#include <ufs/ffs/fs.h>\n#include <stddef.h>\n#include <stdio.h>\nint main(void){printf("%%zu\\n",offsetof(struct fs,fs_ckhash));return 0;}\n' > off.c
+            cc -o off off.c
+            o=$((65536 + $(./off))); echo "fs_ckhash at $o"
+            b=$(od -An -tu1 -j $o -N1 a.img | tr -d ' '); nb=$((b ^ 255))
+            cp a.img good.img; cp a.img bad.img
+            printf "$(printf '\\%03o' $nb)" | dd of=bad.img bs=1 seek=$o conv=notrunc 2> /dev/null
+            cmp -l a.img bad.img || true
+            m=$(mdconfig -a -t vnode -f bad.img); fsck_ffs -n /dev/$m 2>&1 | head -5 || true; mdconfig -d -u $m
+            mkdir img; mv good.img bad.img img/
+      - uses: actions/upload-artifact@v4
+        with: { name: ckhash-img, path: img, if-no-files-found: error, retention-days: 7 }
+
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get -q update; sudo apt-get -qy install zlib1g-dev
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          git clone -q --filter=blob:none -b ffs-metackhash-v7 https://github.com/zakinko/NetBSD-src.git $HOME/src
+          git -C $HOME/src fetch -q origin ffs-metackhash-v8:v8
+          git -C $HOME/src log -1 --format='v7 %H %s' ffs-metackhash-v7
+          git -C $HOME/src log -1 --format='v8 %H %s' v8
+          git -C $HOME/src diff --stat ffs-metackhash-v7 v8
+          [ -z "$(git -C $HOME/src diff ffs-metackhash-v7 v8 -- sys)" ]
+          echo "BASE=$(git -C $HOME/src rev-parse ffs-metackhash-v7~5)" >> $GITHUB_ENV
+      - uses: actions/cache/restore@v4
+        id: tools
+        with: { path: ~/tools, key: 'netbsd-tools-gcc-amd64-ck-${{ env.BASE }}' }
+      - name: 道具
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          cd $HOME/src; git checkout -q $BASE
+          ./build.sh -U -u -m amd64 -j4 -O $HOME/obj -T $HOME/tools tools > $HOME/tools.log 2>&1 || { tail -60 $HOME/tools.log; exit 1; }
+      - uses: actions/cache/save@v4
+        if: steps.tools.outputs.cache-hit != 'true'
+        with: { path: ~/tools, key: 'netbsd-tools-gcc-amd64-ck-${{ env.BASE }}' }
+      - name: kernel と fsck_ffs
+        run: |
+          cd $HOME/src; git checkout -q ffs-metackhash-v7
+          ./build.sh -U -u -V BUILDID= -m amd64 -j4 -O $HOME/obj -T $HOME/tools kernel=GENERIC > $HOME/k.log 2>&1 || { grep -E 'error' $HOME/k.log | head -20; exit 1; }
+          mkdir -p $GITHUB_WORKSPACE/out/v7 $GITHUB_WORKSPACE/out/v8
+          cp $HOME/obj/sys/arch/amd64/compile/GENERIC/netbsd $GITHUB_WORKSPACE/out/
+          rc=0
+          for v in v7 v8; do
+            case $v in v7) git checkout -q ffs-metackhash-v7 ;; v8) git checkout -q v8 ;; esac
+            ./build.sh -U -u -m amd64 -j4 -O $HOME/obj -T $HOME/tools includes > $HOME/i.$v 2>&1 || { tail -30 $HOME/i.$v; exit 1; }
+            for d in sbin/fsck_ffs distrib/utils/x_fsck_ffs; do
+              r=0; (cd $d && MAKEOBJDIRPREFIX=$HOME/obj.$v $HOME/tools/bin/nbmake-amd64 -j4 MKMAN=no obj cleandir dependall) > $HOME/l 2>&1 || r=$?
+              grep -E 'warning:|error:' $HOME/l || true; echo "BUILD $v $d exit $r"
+              if [ $v = v8 ] && [ $r != 0 ]; then rc=1; fi
+            done
+            cp $(find $HOME/obj.$v -path '*sbin/fsck_ffs/fsck_ffs' -type f | head -1) $GITHUB_WORKSPACE/out/$v/
+          done
+          exit $rc
+      - uses: actions/upload-artifact@v4
+        with: { name: ckhash-build, path: out, if-no-files-found: error, retention-days: 7 }
+
+  test:
+    needs: [img, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: ckhash-build, path: in }
+      - uses: actions/download-artifact@v4
+        with: { name: ckhash-img, path: img }
+      - run: |
+          sudo apt-get -q update; sudo apt-get -qy install qemu-system-x86 e2fsprogs; sudo chmod 666 /dev/kvm
+          mkdir root; B=https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/latest/amd64/binary
+          for s in base rescue etc; do curl -sSfL $B/sets/$s.tar.xz | sudo tar -xJpf - -C root; done
+          sudo mkdir -p root/v7 root/v8; sudo cp in/v7/fsck_ffs root/v7/; sudo cp in/v8/fsck_ffs root/v8/; sudo chmod 755 root/v7/* root/v8/*
+          sudo cp fs-probe/send/ckhash-sb-rc root/etc/rc
+          truncate -s 1500M r.raw; sudo mke2fs -q -t ext2 -O none,filetype,sparse_super -I 128 -b 4096 -d root -F r.raw; sudo chmod 666 r.raw
+          cp img/good.img 1.img; cp img/bad.img 2.img; cp img/bad.img 3.img
+          D="-drive if=virtio,format=raw,file=r.raw"
+          for i in 1 2 3; do D="$D -drive if=virtio,format=raw,file=$i.img"; done
+          timeout 600 qemu-system-x86_64 -M q35 -enable-kvm -cpu host -smp 2 -m 2048 -kernel in/netbsd -append "console=com root=ld0d rw" $D -display none -serial file:c.log -monitor none -no-reboot || true
+          tr -d '\r' < c.log | grep -E '^T' || tail -60 c.log
+          tr -d '\r' < c.log | grep -q '^T END'
