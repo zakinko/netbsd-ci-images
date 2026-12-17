@@ -1,0 +1,34 @@
+name: ntfs3 の label の 4 本を一番厳しい警告で建てる
+# mainline の fs/ntfs3 を W=1、W=2、W=3 と sparse (C=2) で、当てる前と
+# 4 本当てた後に建て、増えた警告だけを出す。増えたら落ちる。
+on:
+  workflow_dispatch:
+concurrency: { group: ntfs3-kana-strict, cancel-in-progress: true }
+jobs:
+  strict:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get -q update
+          sudo apt-get -qy install flex bison bc libelf-dev libssl-dev dwarves sparse
+          for i in 1 2 3; do git clone -q --depth 1 https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git $HOME/linux && break; sleep 30; done
+          git -C $HOME/linux log -1 --format='tree %H %ad %s'
+      - run: |
+          set -e
+          S=$GITHUB_WORKSPACE/fs-probe/send
+          cd $HOME/linux
+          make -s x86_64_defconfig
+          scripts/config -e NTFS3_FS -e NTFS3_LZX_XPRESS -e NTFS3_FS_POSIX_ACL
+          make -s olddefconfig
+          make -s -j$(nproc) prepare modules_prepare
+          w() { for l in 1 2 3; do touch fs/ntfs3/*.c; make W=$l C=2 fs/ntfs3/ 2>&1 | grep -E 'warning:|error:' | sed -E 's/:[0-9]+(:[0-9]+)?:/:/' | sed "s/^/W=$l /"; done | sort -u > $HOME/ws-$1; }
+          w base; echo "base: $(wc -l < $HOME/ws-base) warnings"
+          for p in $S/ntfs3-rest/1-label-len.patch $S/ntfs3-rest/2-nocase-ads.patch $S/ntfs3-kana/3-utf8-last-byte.patch $S/ntfs3-kana/4-label-from-disk.patch; do
+            patch -p1 -F0 -f -i $p < /dev/null
+          done
+          w v2; echo "v2: $(wc -l < $HOME/ws-v2) warnings"
+          echo "== new"; comm -13 $HOME/ws-base $HOME/ws-v2 | tee $HOME/new
+          echo "== gone"; comm -23 $HOME/ws-base $HOME/ws-v2
+          [ ! -s $HOME/new ]
