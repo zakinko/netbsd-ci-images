@@ -71,15 +71,15 @@ jobs:
           rc=0
           for v in v7 v8; do
             case $v in v7) git checkout -q ffs-metackhash-v7 ;; v8) git checkout -q v8 ;; esac
-            git clean -fdxq sbin distrib
+            git clean -fdxq sbin distrib; rm -rf $HOME/obj/sbin $HOME/obj/distrib; touch $HOME/stamp.$v; sleep 1
             cp -f sys/ufs/ufs/*.h $DEST/usr/include/ufs/ufs/; cp -f sys/ufs/ffs/*.h $DEST/usr/include/ufs/ffs/
             for d in sbin/fsck_ffs distrib/utils/x_fsck_ffs; do
-              r=0; (cd $d && MAKEOBJDIRPREFIX=$HOME/obj.$v $HOME/tools/bin/nbmake-amd64 -j4 MKMAN=no obj cleandir dependall) > $HOME/l 2>&1 || r=$?
-              grep -E 'warning:|error:' $HOME/l || true; [ $r = 0 ] || tail -6 $HOME/l; echo "BUILD $v $d exit $r"
+              r=0; (cd $d && $HOME/tools/bin/nbmake-amd64 MKMAN=no dependall) > $HOME/l 2>&1 || r=$?
+              grep -E 'warning:|error:' $HOME/l || true; [ $r = 0 ] || grep -vE '^\s|^---|^#' $HOME/l | tail -25 | cut -c1-300; echo "BUILD $v $d exit $r"
               if [ $v = v8 ] && [ $r != 0 ]; then rc=1; fi
             done
-            o=$(cd sbin/fsck_ffs && MAKEOBJDIRPREFIX=$HOME/obj.$v $HOME/tools/bin/nbmake-amd64 -V .OBJDIR)
-            cp $o/fsck_ffs $GITHUB_WORKSPACE/out/$v/
+            f=$(find sbin/fsck_ffs $HOME/obj/sbin/fsck_ffs -name fsck_ffs -type f -perm -u+x -newer $HOME/stamp.$v 2>/dev/null | head -1); echo "fsck_ffs $v: $f"
+            cp $f $GITHUB_WORKSPACE/out/$v/
           done
           exit $rc
       - uses: actions/upload-artifact@v4
