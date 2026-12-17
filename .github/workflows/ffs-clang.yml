@@ -49,7 +49,7 @@ jobs:
             O=$HOME/obj.$v; mkdir -p $O
             ./build.sh -U -u -V BUILDID= -V HAVE_LLVM=yes -V MKLLVM=yes -V MKGCC=no -m amd64 -j4 -O $O -T $HOME/tools kernel=GENERIC > $HOME/k.$v 2>&1 || { grep -E 'error' $HOME/k.$v | head -20; exit 1; }
             for d in sbin/fsck_ffs distrib/utils/x_fsck_ffs sbin/dump sbin/fsdb sbin/tunefs sbin/resize_ffs sbin/fsirand usr.sbin/dumpfs sbin/newfs; do
-              (cd $d && MAKEOBJDIRPREFIX=$O $HOME/tools/bin/nbmake-amd64 -j4 MKMAN=no HAVE_LLVM=yes MKLLVM=yes MKGCC=no obj dependall) >> $HOME/k.$v 2>&1 || { echo "$v $d failed"; tail -30 $HOME/k.$v | cut -c1-300; exit 1; }
+              (cd $d && MAKEOBJDIRPREFIX=$O $HOME/tools/bin/nbmake-amd64 -j4 DESTDIR=$DEST MKMAN=no HAVE_LLVM=yes MKLLVM=yes MKGCC=no obj dependall) >> $HOME/k.$v 2>&1 || { echo "$v $d failed"; tail -30 $HOME/k.$v | cut -c1-300; exit 1; }
             done
             grep -E 'warning:' $HOME/k.$v | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort -u > $HOME/w.$v
             echo "$v: $(wc -l < $HOME/w.$v) warnings"
