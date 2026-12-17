@@ -37,21 +37,23 @@ jobs:
       - name: v2 と v5
         run: |
           for v in v2 v5; do
-            cd $HOME/src; git checkout -q .; git clean -fdxq sbin sys
+            cd $HOME/src; git checkout -q .; git clean -fdxq sbin sys; rm -rf $HOME/obj*/sbin
             P=$GITHUB_WORKSPACE/fs-probe/send/netbsd-ffs-suj-$v.diff
             patch -p1 -F0 -f -i $P < /dev/null | tee $HOME/patch.log
             ! grep -iE 'offset|fuzz|fail|reject' $HOME/patch.log
             cp -f sys/ufs/ufs/dinode.h sys/ufs/ufs/inode.h $HOME/dest/usr/include/ufs/ufs/; cp -f sys/ufs/ffs/fs.h $HOME/dest/usr/include/ufs/ffs/
+            touch $HOME/stamp.$v; sleep 1
             for d in sbin/fsck_ffs sbin/dump; do
-              r=0; (cd $d && MAKEOBJDIRPREFIX=$HOME/obj.$v $HOME/tools/bin/nbmake-amd64 -j4 MKMAN=no obj cleandir dependall) > $HOME/l 2>&1 || r=$?
-              grep -E 'warning:|error:' $HOME/l || true; [ $r = 0 ] || tail -8 $HOME/l; echo "BUILD $v $d exit $r"
+              r=0; (cd $d && $HOME/tools/bin/nbmake-amd64 MKMAN=no dependall) > $HOME/l 2>&1 || r=$?
+              grep -E 'warning:|error:' $HOME/l || true; [ $r = 0 ] || tail -40 $HOME/l | cut -c1-300; echo "BUILD $v $d exit $r"
             done
             if [ $v = v5 ]; then
               r=0; ./build.sh -U -u -V BUILDID= -m amd64 -j4 -O $HOME/kobj -T $HOME/tools kernel=GENERIC > $HOME/k.log 2>&1 || r=$?
               grep -E 'ffs_vfsops.*(warning|error):' $HOME/k.log || true; [ $r = 0 ] || grep -E 'error' $HOME/k.log | head; echo "BUILD $v kernel exit $r"
             fi
-            o=$(cd sbin/fsck_ffs && MAKEOBJDIRPREFIX=$HOME/obj.$v $HOME/tools/bin/nbmake-amd64 -V .OBJDIR)
-            mkdir -p $GITHUB_WORKSPACE/out/$v; cp $o/fsck_ffs $GITHUB_WORKSPACE/out/$v/
+            f=$(find $HOME/src/sbin/fsck_ffs $HOME/obj* -name fsck_ffs -type f -perm -u+x -newer $HOME/stamp.$v 2>/dev/null | head -1)
+            echo "fsck_ffs $v: $f"
+            mkdir -p $GITHUB_WORKSPACE/out/$v; cp $f $GITHUB_WORKSPACE/out/$v/
           done
       - uses: actions/upload-artifact@v4
         with: { name: suj-v3-build, path: out, if-no-files-found: error, retention-days: 14 }
