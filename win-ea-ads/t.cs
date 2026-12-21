@@ -40,6 +40,12 @@ class T
     static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string s, uint rev, out IntPtr sd, IntPtr len);
     [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     static extern bool ConvertSecurityDescriptorToStringSecurityDescriptorW(byte[] sd, uint rev, uint info, out IntPtr s, IntPtr len);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "ConvertSecurityDescriptorToStringSecurityDescriptorW")]
+    static extern bool SdToString(IntPtr sd, uint rev, uint info, out IntPtr s, IntPtr len);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool GetSecurityDescriptorDacl(IntPtr sd, out bool present, out IntPtr acl, out bool def);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool GetAce(IntPtr acl, int i, out IntPtr ace);
     [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     static extern bool SetFileSecurityW(string f, uint info, IntPtr sd);
     [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
@@ -56,6 +62,13 @@ class T
                 Console.WriteLine("MASK\t" + label + "\t" + m + "\tSDDL parse err=" + Marshal.GetLastWin32Error());
                 continue;
             }
+            // What the descriptor handed to SetFileSecurity carries, before NTFS sees it.
+            bool pr, df; IntPtr acl, ace, ps;
+            string before = "?";
+            if (GetSecurityDescriptorDacl(sd, out pr, out acl, out df) && GetAce(acl, 2, out ace))
+                before = "0x" + ((uint)Marshal.ReadInt32(ace, 4)).ToString("X8");
+            if (SdToString(sd, 1, 4, out ps, IntPtr.Zero)) before += " " + Marshal.PtrToStringUni(ps);
+            Console.WriteLine("MASK\t" + label + "\twrote " + m + "\tbefore set, third ACE mask " + before);
             bool ok = SetFileSecurityW(path, 4, sd);
             string set = ok ? "set OK" : "set err=" + Marshal.GetLastWin32Error();
             byte[] buf = new byte[4096]; uint need; IntPtr str;
@@ -63,6 +76,13 @@ class T
             if (GetFileSecurityW(path, 4, buf, (uint)buf.Length, out need) &&
                 ConvertSecurityDescriptorToStringSecurityDescriptorW(buf, 1, 4, out str, IntPtr.Zero))
                 back = Marshal.PtrToStringUni(str);
+            if (GetFileSecurityW(path, 4, buf, (uint)buf.Length, out need)) {
+                GCHandle g = GCHandle.Alloc(buf, GCHandleType.Pinned);
+                IntPtr p0 = g.AddrOfPinnedObject();
+                if (GetSecurityDescriptorDacl(p0, out pr, out acl, out df) && GetAce(acl, 2, out ace))
+                    back += " third ACE mask 0x" + ((uint)Marshal.ReadInt32(ace, 4)).ToString("X8");
+                g.Free();
+            }
             else back = "get err=" + Marshal.GetLastWin32Error();
             Console.WriteLine("MASK\t" + label + "\twrote " + m + "\t" + set + "\treadback " + back);
         }
