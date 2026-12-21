@@ -10,10 +10,11 @@ asu() { echo "\$ (tuser) $*"; sudo -u tuser "$@" 2>&1; echo "[rc=$?]"; }
 attrs() { echo "--- ntfsinfo $1"; ntfsinfo -F "$1" $IMG 2>&1 | grep -E "Dumping attribute|Attribute name|Attribute flags|EA|Data size|Value length" | sed 's/^/    /'; }
 fresh() { umount $M 2>/dev/null; rm -f $IMG; truncate -s 64M $IMG; mkntfs -q -F -Q $IMG >/dev/null; }
 hexof() { xxd -p "$1" | tr -d '\n'; }
-id tuser >/dev/null 2>&1 || useradd -u 1001 -M tuser
+id tuser >/dev/null 2>&1 || useradd -u 2001 -M tuser
 uname -r; ntfs-3g --version 2>&1 | head -1; modinfo ntfs3 2>&1 | grep -E '^(filename|vermagic)'
-# FILE_FULL_EA_INFORMATION: next=0 flags=0 namelen=5 valuelen=3 "EANAM\0" "val", 4-byte padded
-printf '\x00\x00\x00\x00\x00\x05\x03\x00EANAM\x00val\x00\x00\x00\x00' > $W/ea.bin
+# FILE_FULL_EA_INFORMATION: next=0x14 flags=0 namelen=5 valuelen=3 "EANAM\0" "val", padded to 20
+# (ntfs-3g ea.c ntfs_ea_inconsistent() refuses next=0 even on the last entry)
+printf '\x14\x00\x00\x00\x00\x05\x03\x00EANAM\x00val\x00\x00\x00' > $W/ea.bin
 python3 $H/mksd.py $W/sd-ea 0x18      # FILE_READ_EA|FILE_WRITE_EA
 python3 $H/mksd.py $W/sd-data 0x3     # FILE_READ_DATA|FILE_WRITE_DATA
 python3 $H/mksd.py $W/sd-none 0
@@ -69,16 +70,20 @@ run sh -c "cat $M/g:winads"
 run ls -la $M
 umount $M
 
-say "2. 権限: SD で Everyone に DENY を置き、tuser (uid 1001) から触る"
+say "2. 権限: SD で Everyone に DENY を置き、tuser (uid 2001) から触る"
 fresh
 run ntfs-3g -o streams_interface=windows $IMG $M
-for n in ea data none; do echo data > $M/$n; setfattr -n user.x -v 1 $M/$n 2>&1; echo ads > $M/$n:s; done
+for n in ea data none; do echo data > $M/$n; echo ads > $M/$n:s; done
+umount $M
+run ntfs-3g -o streams_interface=xattr $IMG $M
+for n in ea data none; do run setfattr -n user.x -v 1 $M/$n; done
 umount $M
 run ntfs-3g $IMG $M
 for n in ea data none; do
   run setfattr -n system.ntfs_ea -v 0x$(hexof $W/ea.bin) $M/$n
-  run setfattr -n system.ntfs_security -v 0x$(hexof $W/sd-$n) $M/$n
-  run getfattr -n system.ntfs_security -e hex $M/$n
+  run setfattr -n system.ntfs_acl -v 0x$(hexof $W/sd-$n) $M/$n
+  run getfattr -n system.ntfs_acl -e hex $M/$n
+  run getfattr -n system.ntfs_ea -e hex $M/$n
 done
 umount $M
 chmod 755 /mnt
@@ -120,12 +125,14 @@ nfsexp() {	# label mountcmd...
   local l=$1; shift
   fresh
   ntfs-3g -o streams_interface=windows $IMG $M
-  echo data > $M/f; setfattr -n user.x -v 1 $M/f; echo ads > $M/f:s
-  echo data > $M/plain; setfattr -n user.x -v 1 $M/plain
+  echo data > $M/f; echo ads > $M/f:s; echo data > $M/plain
+  umount $M
+  ntfs-3g -o streams_interface=xattr $IMG $M
+  setfattr -n user.x -v 1 $M/f; setfattr -n user.x -v 1 $M/plain
   umount $M
   ntfs-3g $IMG $M
   setfattr -n system.ntfs_ea -v 0x$(hexof $W/ea.bin) $M/f
-  setfattr -n system.ntfs_security -v 0x$(hexof $W/sd-ea) $M/f
+  setfattr -n system.ntfs_acl -v 0x$(hexof $W/sd-ea) $M/f
   umount $M
   say "3-$l: $*"
   run "$@"
@@ -147,7 +154,7 @@ nfsexp() {	# label mountcmd...
     run nfs4_getfacl /mnt/c/$n
   done
   run grep -E '^proc4ops' /proc/net/rpc/nfsd
-  umount /mnt/c; exportfs -ua; umount $M
+  umount /mnt/c; exportfs -ua; exportfs -f; systemctl restart nfs-server; sleep 2; run umount $M
   attrs /f; attrs /plain
 }
 nfsexp ntfs3 mount -t ntfs3 -o loop $IMG $M
