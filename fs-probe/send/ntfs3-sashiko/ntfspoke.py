@@ -189,6 +189,12 @@ def cmd_longname(v, name, other):
 	braw = bytearray(bad['raw'])
 	doff = bad['doff']
 	braw[doff + 0x40] = 255
+	# other is the DOS name paired with name (WIN32), so that removing
+	# name makes ni_remove_name() copy other with ni_fname_type().
+	braw[doff + 0x41] = 2
+	for a in al:
+		if a['type'] == 0x30 and a is not bad:
+			r = bytearray(a['raw']); r[a['doff'] + 0x41] = 1; a['raw'] = bytes(r)
 	first = struct.unpack_from('<H', b, 0x14)[0]
 	std = [a for a in before if a['type'] == 0x10]
 	names = [a for a in before if a['type'] == 0x30]

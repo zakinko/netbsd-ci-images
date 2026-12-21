@@ -30,8 +30,12 @@ runoff)
 		poke $p runoff $k $k; poke $p dump $k
 		nm
 		run "stat -c '%s %b' $w/m/$k"
-		run "head -c 8192 /dev/urandom > $w/m/$k; sync"
-		run "truncate -s 0 $w/m/$k; sync"
+		if [ $k = e1 ]; then
+			# the cluster goes: the path that 03 changes
+			run "truncate -s 0 $w/m/$k; echo truncate rc \$?; sync; stat -c '%s %b' $w/m/$k"
+		else
+			run "head -c 8192 /dev/urandom > $w/m/$k; echo write rc \$?; sync; stat -c '%s %b' $w/m/$k"
+		fi
 		run "head -c 4096 /dev/urandom > $w/m/$k.x; sync"
 		um; kdmesg
 		poke $p dump $k
@@ -53,6 +57,7 @@ longname)
 	run "touch $w/m/n; sync"
 	run "ls $w/m"
 	run "mv $w/m/n $w/m/n2; sync"
+	run "rm $w/m/n2; sync; ls $w/m"
 	um; kdmesg 60
 	losetup -d $p
 	;;
