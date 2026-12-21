@@ -121,8 +121,10 @@ def cmd_dump(v, name):
 			s += ' fa %#x' % struct.unpack_from('<I', a['data'], 0x20)[0]
 		if a['type'] == 0x30:
 			s += ' name %s fa %#x' % fname(a)
-		if a['nonres']:
+		if a['nonres'] and len(a['raw']) >= 0x22:
 			s += ' run_off %#x' % struct.unpack_from('<H', a['raw'], 0x20)[0]
+		elif a['nonres']:
+			s += ' shorter than the non-resident header'
 		print(s)
 
 def cmd_index(v, dname):
