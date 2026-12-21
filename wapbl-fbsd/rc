@@ -33,7 +33,7 @@ fsckn() {	# dev label
 dmsg() {	# pattern label
 	dmesg | grep -E "$1" | tail -3 | sed "s/^/T $2 dmesg | /"
 }
-mkdir -p /mnt /k1 /k2 /k3 /r /s || echo "T ROOT NOT WRITABLE"
+mkdir -p /mnt /k1 /k2 /k3 /k4 /r /s || echo "T ROOT NOT WRITABLE"
 case $M in
 clean)
 	for x in "ld1 ck" "ld2 suj" "ld3 acl" "ld4 eop"; do
@@ -86,6 +86,11 @@ kill)
 		work /k$n; sync
 		(j=0; while :; do mkdir -p /k$n/w/$j; for k in 1 2 3 4 5 6 7 8 9; do dd if=/dev/zero of=/k$n/w/$j/$k bs=3000 count=$k 2>/dev/null; done; [ $((j % 3)) = 0 ] && rm -rf /k$n/w/$((j / 2)); j=$((j + 1)); done) &
 	done
+	# ld4: suj without a log, for fsck -b in "more"
+	if mnt ld4d "" /k4 suj0; then
+		work /k4; sync
+		(j=0; while :; do mkdir -p /k4/w/$j; echo $j > /k4/w/$j/f; j=$((j + 1)); done) &
+	fi
 	sleep 8; echo "T KILLME"; sleep 600
 	;;
 check)
@@ -146,6 +151,17 @@ more)
 	show ld2d fsdb-after; fsckn ld2d fsdb-after
 	mnt ld2d "" /mnt fsdb && { echo "T fsdb files $(ls /mnt/nb | wc -l)"; um /mnt fsdb; }
 	show ld2d fsdb; fsckn ld2d fsdb
+	# ld4: crashed suj, fsck -b <first alternate> -y, then fsck -p and mount
+	$B/dumpfs -s /dev/rld4d > $F 2>&1
+	sb=$(grep -oE 'sblkno[[:space:]]+[0-9]+' $F | awk '{print $2}'); fpg=$(grep -oE 'fpg[[:space:]]+[0-9]+' $F | awk '{print $2}')
+	fsz=$(grep -oE 'fsize[[:space:]]+[0-9]+' $F | head -1 | awk '{print $2}')
+	alt=$(( (fpg + sb) * fsz / 512 )); echo "T altb sblkno $sb fpg $fpg fsize $fsz -> -b $alt"
+	show ld4d altb-crashed
+	$B/fsck_ffs -b $alt -y /dev/rld4d > $F 2>&1; echo "T altb fsck -b -y exit $? $(grep -vE '^\*\*|files,|^$' $F | head -4 | tr '\n' ';')"
+	show ld4d altb-after
+	$B/fsck_ffs -p /dev/rld4d > $F 2>&1; echo "T altb fsck -p exit $? $(tail -2 $F | tr '\n' ';')"
+	mnt ld4d "" /mnt altb && um /mnt altb
+	show ld4d altb; fsckn ld4d altb
 	# ld3: crashed ck with a bad superblock check hash, as the root:
 	# mounted read-only (the kernel takes a root with a bad check hash),
 	# fsck -p from inside it as at boot, then mount -u rw as rc does
