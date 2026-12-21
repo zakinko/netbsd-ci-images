@@ -80,14 +80,14 @@ jobs:
           ccache -s | head -8
       - name: 起こす
         run: |
-          mkdir -p out
+          mkdir -p out/img && cp in/*.img out/img/
           for x in base fix; do
-            timeout 1200 vng --run $HOME/bz-$x --user root --memory 4G --cpus 4 --append kasan_multi_shot --rwdir=$PWD/out --rwdir=$PWD/in -- sh $PWD/fs-probe/send/ufs-cssize-more/guest.sh $PWD/in $PWD/out $x < /dev/null || echo "vng exit $?"
+            timeout 1200 vng --run $HOME/bz-$x --user root --memory 4G --cpus 4 --append kasan_multi_shot --rwdir=$PWD/out -- sh $PWD/fs-probe/send/ufs-cssize-more/guest.sh $PWD/out/img $PWD/out $x < /dev/null || echo "vng exit $?"
           done
           cat out/*.txt
       - name: fix で前の ufs-sashiko の試験
         run: |
-          timeout 1200 vng --run $HOME/bz-fix --user root --memory 6G --cpus 4 --append kasan_multi_shot --rwdir=$PWD/out --rwdir=$PWD/in -- sh $PWD/fs-probe/send/ufs-sashiko/guest.sh $PWD/in $PWD/out sashiko-fix < /dev/null || echo "vng exit $?"
+          timeout 1200 vng --run $HOME/bz-fix --user root --memory 6G --cpus 4 --append kasan_multi_shot --rwdir=$PWD/out -- sh $PWD/fs-probe/send/ufs-sashiko/guest.sh $PWD/out/img $PWD/out sashiko-fix < /dev/null || echo "vng exit $?"
           cat out/sashiko-fix.txt
       - uses: actions/upload-artifact@v4
         if: always()
