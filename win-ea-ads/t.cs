@@ -36,6 +36,38 @@ class T
     static extern bool FindNextStreamW(IntPtr h, out FSD d);
     [DllImport("kernel32.dll")] static extern bool FindClose(IntPtr h);
 
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string s, uint rev, out IntPtr sd, IntPtr len);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool ConvertSecurityDescriptorToStringSecurityDescriptorW(byte[] sd, uint rev, uint info, out IntPtr s, IntPtr len);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool SetFileSecurityW(string f, uint info, IntPtr sd);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool GetFileSecurityW(string f, uint info, byte[] sd, uint len, out uint need);
+
+    // Write a DACL with one extra ACE whose mask carries the given bits, read it back.
+    static void Mask(string path, string label)
+    {
+        string[] masks = { "0x00200001", "0x00400001", "0x00800001", "0x00E00001", "0x01000001" };
+        foreach (string m in masks) {
+            string sddl = "D:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;" + m + ";;;WD)";
+            IntPtr sd;
+            if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, out sd, IntPtr.Zero)) {
+                Console.WriteLine("MASK\t" + label + "\t" + m + "\tSDDL parse err=" + Marshal.GetLastWin32Error());
+                continue;
+            }
+            bool ok = SetFileSecurityW(path, 4, sd);
+            string set = ok ? "set OK" : "set err=" + Marshal.GetLastWin32Error();
+            byte[] buf = new byte[4096]; uint need; IntPtr str;
+            string back = "?";
+            if (GetFileSecurityW(path, 4, buf, (uint)buf.Length, out need) &&
+                ConvertSecurityDescriptorToStringSecurityDescriptorW(buf, 1, 4, out str, IntPtr.Zero))
+                back = Marshal.PtrToStringUni(str);
+            else back = "get err=" + Marshal.GetLastWin32Error();
+            Console.WriteLine("MASK\t" + label + "\twrote " + m + "\t" + set + "\treadback " + back);
+        }
+    }
+
     static string Hex(int s) { return "0x" + ((uint)s).ToString("X8"); }
 
     static SafeFileHandle Open(string p, uint acc, uint disp, out string err)
@@ -342,6 +374,7 @@ class T
         case "prep": Prep(a[1]); break;
         case "ops": Ops(a[1], a[2], a[3], a[4]); break;
         case "limits": Limits(a[1]); break;
+        case "mask": Mask(a[1], a[2]); break;
         }
         return 0;
     }

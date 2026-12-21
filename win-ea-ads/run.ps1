@@ -42,6 +42,13 @@ foreach ($c in $cases) {
 }
 Get-SmbConnection | Out-String | Write-Output
 
+Write-Output "### 6. reserved ACCESS_MASK bits in a DACL ACE"
+& $out\t.exe prep "$d\m_local.txt" | Out-Null
+& $out\t.exe mask "$d\m_local.txt" local | Out-String | Write-Output
+& $out\t.exe prep "$d\m_smb.txt" | Out-Null
+& $out\t.exe mask "\\localhost\eashare\m_smb.txt" smb | Out-String | Write-Output
+icacls "$d\m_smb.txt" | Out-String | Write-Output
+
 Write-Output '### 3. limits'
 & $out\t.exe limits $d | Out-String | Write-Output
 Stop-Transcript
