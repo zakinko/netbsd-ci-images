@@ -1,27 +1,29 @@
-From 9a23f021085c8ed6039f700650625614835b8872 Mon Sep 17 00:00:00 2001
+From 2621c1b3896d3d68f7836bfdcb72319ffcf9a19c Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
 Date: Tue, 22 Dec 2026 04:07:39 +0900
 Subject: [PATCH 3/4] ufs: check the block and fragment shifts and inodes per
  block
 
-fs_fshift, fs_fmask, fs_bshift, fs_bmask, fs_frag, fs_fragshift and
-fs_inopb are taken from the superblock as they are and used as shifts,
-masks and divisors.  Only fs_fsize and fs_bsize are checked.  A
-superblock whose fs_fshift does not match fs_fsize makes
-get_usb_offset() index past the buffer heads of the superblock, and
-fs_inopb smaller than fs_frag divides by zero in ufs_iget(); a large
-one places the inode past the end of the fragment that was read.
+fs_fshift, fs_bshift, fs_frag, fs_fragshift and fs_inopb are taken from
+the superblock as they are and used as shifts and divisors; only
+fs_fsize and fs_bsize are checked.  An fs_fshift that does not match
+fs_fsize makes get_usb_offset() index past the buffer heads of the
+superblock during the mount.  fs_inopb smaller than fs_frag divides by
+zero in ufs_iget(), and a larger one, or a wrong fs_fragshift, makes
+ufs_iget() read the inode from past the end of the fragment it read.
+A wrong fs_bshift or fs_frag gives shifts larger than the type.
 
 Refuse a superblock where these do not follow from fs_fsize and
-fs_bsize, as FreeBSD does at mount.
+fs_bsize, as FreeBSD does at mount.  Check fs_fshift before the
+superblock is read again with the fragment size it gives.
 
 Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
 ---
- fs/ufs/super.c | 20 ++++++++++++++++++++
- 1 file changed, 20 insertions(+)
+ fs/ufs/super.c | 22 ++++++++++++++++++++++
+ 1 file changed, 22 insertions(+)
 
 diff --git a/fs/ufs/super.c b/fs/ufs/super.c
-index d3e6cd5602..00288c0540 100644
+index d3e6cd5602..93470fcbec 100644
 --- a/fs/ufs/super.c
 +++ b/fs/ufs/super.c
 @@ -756,6 +756,7 @@ static int ufs_fill_super(struct super_block *sb, struct fs_context *fc)
@@ -32,18 +34,27 @@ index d3e6cd5602..00288c0540 100644
  	int ret = -EINVAL;
  
  	uspi = NULL;
-@@ -1181,6 +1182,25 @@ magic_found:
+@@ -1061,6 +1062,11 @@ magic_found:
+ 		       __func__, uspi->s_bsize / uspi->s_fsize);
+ 		goto failed;
+ 	}
++	if (uspi->s_fshift != ilog2(uspi->s_fsize)) {
++		pr_err("%s(): fragment shift %u does not match size %u\n",
++		       __func__, uspi->s_fshift, uspi->s_fsize);
++		goto failed;
++	}
+ 	if (uspi->s_fsize != block_size || uspi->s_sbsize != super_block_size) {
+ 		ubh_brelse_uspi(uspi);
+ 		ubh = NULL;
+@@ -1181,6 +1187,22 @@ magic_found:
  	uspi->s_postbloff = fs32_to_cpu(sb, usb3->fs_postbloff);
  	uspi->s_rotbloff = fs32_to_cpu(sb, usb3->fs_rotbloff);
  
 +	/* these are used as shifts, masks and divisors as they are */
-+	if (uspi->s_fshift != ilog2(uspi->s_fsize) ||
-+	    uspi->s_fmask != ~(uspi->s_fsize - 1) ||
-+	    uspi->s_bshift != ilog2(uspi->s_bsize) ||
-+	    uspi->s_bmask != ~(uspi->s_bsize - 1) ||
++	if (uspi->s_bshift != ilog2(uspi->s_bsize) ||
 +	    uspi->s_fpb != uspi->s_bsize / uspi->s_fsize ||
 +	    uspi->s_fpbshift != ilog2(uspi->s_fpb)) {
-+		pr_err("%s(): block or fragment shift, mask or count does not match the sizes\n",
++		pr_err("%s(): block shift or fragment count does not match the sizes\n",
 +		       __func__);
 +		goto failed;
 +	}

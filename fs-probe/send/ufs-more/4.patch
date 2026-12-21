@@ -1,64 +1,83 @@
-From d6ac74ba223702d3f1980e44fdd3f435d1aa1189 Mon Sep 17 00:00:00 2001
+From f34aba16f5f94eb6333d4d7064eef834a96f198d Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
 Date: Tue, 22 Dec 2026 04:08:07 +0900
 Subject: [PATCH 4/4] ufs: check that the maps of a cylinder group lie within
  it
 
-The used inode map, the free fragment map and the cluster maps are
-found at offsets read from each cylinder group header, and
-ubh_get_addr() turns an offset into an index of the buffer heads
-without a bound.  An offset past fs_cgsize indexes past the buffers
-that were read, and past the array.
+The used inode map, the free fragment map, the cluster maps and, for
+UFS1, the block totals and free block positions are found at offsets
+read from each cylinder group header, and ubh_get_addr() turns an
+offset into an index of the buffer heads without a bound.  An offset
+past fs_cgsize indexes past the buffers that were read, and past the
+array.
 
 ufs_read_cylinder_structures() already reads the first fragment of
 every group at mount to check its magic number.  Check there that each
-map ends within fs_cgsize, and refuse the mount otherwise.
+map starts after the group header and ends within fs_cgsize, and
+refuse the mount otherwise.
 
 Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
 ---
- fs/ufs/super.c | 33 +++++++++++++++++++++++++++++++++
- 1 file changed, 33 insertions(+)
+ fs/ufs/super.c | 50 ++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 50 insertions(+)
 
 diff --git a/fs/ufs/super.c b/fs/ufs/super.c
-index 00288c0540..7230840d4a 100644
+index 93470fcbec..d5567e7a1b 100644
 --- a/fs/ufs/super.c
 +++ b/fs/ufs/super.c
-@@ -480,6 +480,34 @@ static void ufs_free_cylinder_structures(struct super_block *sb)
+@@ -480,6 +480,51 @@ static void ufs_free_cylinder_structures(struct super_block *sb)
  	sbi->s_csp = NULL;
  }
  
 +/*
 + * The maps of a cylinder group are reached through the buffer heads of
 + * the fs_cgsize bytes ufs_read_cylinder() reads, at the offsets the
-+ * group header gives.  Check that each map ends within those bytes.
++ * group header gives.  Check that each map lies after the header and
++ * ends within those bytes.
 + */
++static bool ufs_cg_map_fits(u32 off, u64 len, u64 end)
++{
++	return off >= offsetof(struct ufs_cylinder_group, cg_space) &&
++	       off + len <= end;
++}
++
 +static bool ufs_cg_maps_fit(struct super_block *sb,
 +			    struct ufs_cylinder_group *ucg)
 +{
 +	struct ufs_sb_private_info *uspi = UFS_SB(sb)->s_uspi;
-+	u64 end = uspi->s_cgsize & uspi->s_fmask;
++	u64 end = (u64)(uspi->s_cgsize >> uspi->s_fshift) << uspi->s_fshift;
 +	u32 nblks = uspi->s_fpg >> uspi->s_fpbshift;
++	u64 ncyl;
 +
-+	if ((u64)fs32_to_cpu(sb, ucg->cg_iusedoff) +
-+	    DIV_ROUND_UP(uspi->s_ipg, 8) > end ||
-+	    (u64)fs32_to_cpu(sb, ucg->cg_freeoff) +
-+	    DIV_ROUND_UP(uspi->s_fpg, 8) > end)
++	if (!ufs_cg_map_fits(fs32_to_cpu(sb, ucg->cg_iusedoff),
++			     DIV_ROUND_UP(uspi->s_ipg, 8), end) ||
++	    !ufs_cg_map_fits(fs32_to_cpu(sb, ucg->cg_freeoff),
++			     DIV_ROUND_UP(uspi->s_fpg, 8), end))
 +		return false;
 +	if ((UFS_SB(sb)->s_flags & UFS_CG_MASK) == UFS_CG_44BSD &&
 +	    uspi->s_contigsumsize > 0 &&
-+	    ((u64)fs32_to_cpu(sb, ucg->cg_u.cg_44.cg_clusteroff) +
-+	     DIV_ROUND_UP(nblks, 8) > end ||
-+	     (u64)fs32_to_cpu(sb, ucg->cg_u.cg_44.cg_clustersumoff) +
-+	     ((u64)uspi->s_contigsumsize + 1) * 4 > end ||
-+	     fs32_to_cpu(sb, ucg->cg_u.cg_44.cg_nclusterblks) > nblks))
++	    (!ufs_cg_map_fits(fs32_to_cpu(sb, ucg->cg_u.cg_44.cg_clusteroff),
++			      DIV_ROUND_UP(nblks, 8), end) ||
++	     !ufs_cg_map_fits(fs32_to_cpu(sb, ucg->cg_u.cg_44.cg_clustersumoff),
++			      ((u64)uspi->s_contigsumsize + 1) * 4, end)))
 +		return false;
-+	return true;
++	if (uspi->fs_magic == UFS2_MAGIC)
++		return true;
++
++	/* adjust_free_blocks() indexes these by ufs_cbtocylno() */
++	if (!uspi->s_spc)
++		return false;
++	ncyl = (u64)(uspi->s_fpg - 1) * uspi->s_nspf / uspi->s_spc + 1;
++	return ufs_cg_map_fits(fs32_to_cpu(sb, ucg->cg_btotoff),
++			       ncyl * 4, end) &&
++	       ufs_cg_map_fits(fs32_to_cpu(sb, ucg->cg_boff),
++			       ncyl * uspi->s_nrpos * 2, end);
 +}
 +
  /*
   * Read on-disk structures associated with cylinder groups
   */
-@@ -530,6 +558,11 @@ static int ufs_read_cylinder_structures(struct super_block *sb)
+@@ -530,6 +575,11 @@ static int ufs_read_cylinder_structures(struct super_block *sb)
  			goto failed;
  		if (!ufs_cg_chkmagic (sb, (struct ufs_cylinder_group *) sbi->s_ucg[i]->b_data))
  			goto failed;

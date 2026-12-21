@@ -77,10 +77,10 @@ jobs:
               sb:frag:16 sb:frag:0 sb:fragshift:0 sb:fragshift:4 sb:inopb:0 sb:inopb:4096
               sb:cgsize:8192 sb:cgsize:32768 sb:contig:100000
               cg:iusedoff:1024 cg:iusedoff:65536 cg:freeoff:65536 cg:clusteroff:65536
-              cg:clustersumoff:65536 cg:nclusterblks:1000000"
+              cg:clustersumoff:65536 cg:nclusterblks:1000000 cg:clusteroff:0"
           u1="0 sb:fshift:0 sb:fragshift:0 sb:inopb:0 sb:inopb:4096 sb:cgsize:32768
               cg:iusedoff:65536 cg:freeoff:65536 cg:clusteroff:65536 cg:clustersumoff:65536
-              cg:btotoff:65536 cg:boff:65536"
+              cg:btotoff:65536 cg:boff:65536 cg:btotoff:0"
           for k in ${{ inputs.kernels }}; do
             s=out/$k.txt; : > $s
             for t in ufs2 ufs1; do
