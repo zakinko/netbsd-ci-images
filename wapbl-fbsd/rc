@@ -6,7 +6,7 @@
 PATH=/sbin:/bin:/usr/sbin:/usr/bin; export PATH
 mount -u -o rw / 2>&1
 mount -t tmpfs tmpfs /var/shm
-(cd /dev && sh MAKEDEV ld1 ld2 ld3 ld4 ld5 ld6 ld7 > /dev/null 2>&1)
+(cd /dev && sh MAKEDEV ld1 ld2 ld3 ld4 ld5 ld6 ld7 ld8 ld9 > /dev/null 2>&1)
 M=$(cat /testmode); V=$(cat /testver); B=/$V; F=/var/shm/o
 echo "T# $V $M $(uname -v | cut -c1-70)"
 show() {	# dev label
@@ -55,6 +55,15 @@ clean)
 		show ld7d nb$k
 	done
 	fsckn ld7d nb
+	# soft updates alone: a plain mount drops FS_DOSOFTDEP; -o log after it
+	mnt ld8d "" /mnt su1 && { work /mnt; um /mnt su1; }
+	show ld8d su1-plain
+	mnt ld8d "-o log" /mnt su1 && { mkdir /mnt/2; work /mnt/2; um /mnt su1; }
+	show ld8d su1; fsckn ld8d su1
+	# fsck -f -p of a clean SU+J file system, then a mount: the check hash
+	$B/fsck_ffs -f -p /dev/rld9d > $F 2>&1; echo "T sujf fsck -fp exit $? $(tail -1 $F)"
+	mnt ld9d "" /mnt sujf && um /mnt sujf
+	show ld9d sujf; fsckn ld9d sujf
 	;;
 kill)
 	newfs -O2 /dev/rld3d > $F 2>&1; echo "T nb newfs exit $?"
@@ -68,6 +77,14 @@ kill)
 	sleep 8; echo "T KILLME"; sleep 600
 	;;
 check)
+	# suj straight to -o log after the crash: the kernel replays
+	show ld5d sujlog-crashed
+	if mnt ld5d "-o log" /mnt sujlog; then
+		show ld5d sujlog-mounted
+		echo "T sujlog files $(ls /mnt/nb | tr '\n' ' ' | cut -c1-60)"
+		mkdir /mnt/after; work /mnt/after; um /mnt sujlog
+	fi
+	show ld5d sujlog; fsckn ld5d sujlog
 	for x in "ld1 ck" "ld2 suj" "ld3 nb" "ld4 ckbad"; do
 		set -- $x
 		show ${1}d $2-crashed

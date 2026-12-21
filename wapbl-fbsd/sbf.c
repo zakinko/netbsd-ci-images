@@ -1,6 +1,6 @@
 /*
  * FreeBSD で走る: sbf <image> [fsmnt]
- * UFS2 の superblock から、NetBSD の WAPBL の欄と重なる欄と、退避に
+ * UFS2 (と UFS1) の superblock から、NetBSD の WAPBL の欄と重なる欄と、退避に
  * 使う fs_sparecon64、fs_flags を出す。fsmnt を付けると fs_fsmnt の位置。
  */
 #include <sys/param.h>
@@ -28,7 +28,10 @@ main(int argc, char **argv)
 		err(1, "%s", argv[1]);
 	if (pread(fd, fs, SBLOCKSIZE, SBLOCK_UFS2) != SBLOCKSIZE)
 		err(1, "read");
-	if (fs->fs_magic != FS_UFS2_MAGIC)
+	/* UFS1 の新しい配置も、この辺りの欄は同じ位置 */
+	if (fs->fs_magic != FS_UFS2_MAGIC &&
+	    (pread(fd, fs, SBLOCKSIZE, SBLOCK_UFS1) != SBLOCKSIZE ||
+	    fs->fs_magic != FS_UFS1_MAGIC))
 		errx(1, "magic %x", fs->fs_magic);
 	printf("unrefs %jd\n", (intmax_t)fs->fs_unrefs);
 	printf("providersize %jd\n", (intmax_t)fs->fs_providersize);

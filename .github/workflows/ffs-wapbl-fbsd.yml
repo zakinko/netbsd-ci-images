@@ -2,11 +2,12 @@ name: FreeBSD の UFS に WAPBL (ffs-wapbl-fbsd)
 # FreeBSD 15.0 が作った UFS2 (check hash、SU+J、NFSv4 ACL、後ろに隙間) に
 # NetBSD で -o log と tunefs -l を使い、正常に外した後と、書いている最中に
 # 落として fsck_ffs -p をかけた後に、FreeBSD の欄と flags が元に戻るかを見る。
-# 対照 (ctl) は branch の一つ前 (check hash v8 + SUJ v5)。atf は ctl と v1 の両方。
+# 対照 (ctl) は branch の inputs.ctl 個前 (check hash v8 + SUJ v5)。atf は ctl と v1 の両方。
 on:
   workflow_dispatch:
     inputs:
-      branch: { description: '試す branch (一つ前が対照)', type: string, default: 'ffs-wapbl-fbsd-v1' }
+      branch: { description: '試す branch (ctl 個前が対照)', type: string, default: 'ffs-wapbl-fbsd-v3' }
+      ctl: { description: '対照は branch の何個前か', type: string, default: '2' }
       build_run: { description: '建てた run (空なら建てる)', type: string, default: '' }
       atf: { description: 'atf も回す', type: boolean, default: true }
 permissions: { contents: read, actions: read }
@@ -24,7 +25,7 @@ jobs:
             set -e
             cc -o sbf wapbl-fbsd/sbf.c
             mkdir img
-            for x in "ck 96m -O2" "suj 128m -O2 -U -j" "acl 96m -O2" "eop 96m -O2 -s 131072"; do
+            for x in "ck 96m -O2" "suj 128m -O2 -U -j" "acl 96m -O2" "eop 96m -O2 -s 131072" "su1 96m -O1 -U"; do
               set -- $x; n=$1; s=$2; shift 2
               truncate -s $s img/$n.img; m=$(mdconfig -a -t vnode -f img/$n.img)
               newfs "$@" /dev/$m > /dev/null
@@ -50,7 +51,7 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
           git clone -q --filter=blob:none -b ${{ inputs.branch }} https://github.com/zakinko/NetBSD-src.git $HOME/src
           git -C $HOME/src log -3 --format='%H %s'
-          echo "BASE=$(git -C $HOME/src rev-parse ${{ inputs.branch }}~5)" >> $GITHUB_ENV
+          echo "BASE=$(git -C $HOME/src rev-parse ${{ inputs.branch }}~$((4 + ${{ inputs.ctl }})))" >> $GITHUB_ENV
       - uses: actions/cache/restore@v4
         id: tools
         with: { path: ~/tools, key: 'netbsd-tools-gcc-amd64-ck-${{ env.BASE }}' }
@@ -73,7 +74,7 @@ jobs:
           chmod -R u+w $DEST/usr/include
           rc=0
           for v in ctl v1; do
-            case $v in ctl) git checkout -q ${{ inputs.branch }}~1 ;; v1) git checkout -q ${{ inputs.branch }} ;; esac
+            case $v in ctl) git checkout -q ${{ inputs.branch }}~${{ inputs.ctl }} ;; v1) git checkout -q ${{ inputs.branch }} ;; esac
             git log -1 --format="$v %H %s"
             D=$GITHUB_WORKSPACE/out/$v; mkdir -p $D
             ./build.sh -U -u -V BUILDID= -m amd64 -j4 -O $HOME/obj.$v -T $HOME/tools -D $HOME/dest kernel=GENERIC > $HOME/k.log 2>&1 || { grep -E 'error' $HOME/k.log | head -20; tail -30 $HOME/k.log; exit 1; }
@@ -129,8 +130,9 @@ jobs:
           for v in ctl v1; do
             echo "::group::$v clean"
             for n in ck suj acl eop; do cp img/$n.img res/$v-clean-$n.img; done
+            cp img/su1.img res/$v-clean-su1.img; cp img/suj.img res/$v-clean-sujf.img
             cp img/ck.img res/$v-clean-tl.img; cp img/ck.img res/$v-clean-tn.img; truncate -s 96m res/$v-clean-nb.img
-            $H $v clean res/$v-clean-ck.img res/$v-clean-suj.img res/$v-clean-acl.img res/$v-clean-eop.img res/$v-clean-tl.img res/$v-clean-tn.img res/$v-clean-nb.img
+            $H $v clean res/$v-clean-ck.img res/$v-clean-suj.img res/$v-clean-acl.img res/$v-clean-eop.img res/$v-clean-tl.img res/$v-clean-tn.img res/$v-clean-nb.img res/$v-clean-su1.img res/$v-clean-sujf.img
             echo "::endgroup::"
             echo "::group::$v kill"
             cp img/ck.img res/$v-check-ck.img; cp img/suj.img res/$v-check-suj.img; truncate -s 96m res/$v-check-nb.img
@@ -140,10 +142,11 @@ jobs:
             o=$((65536 + $(cat img/fsmnt.off) + 5))
             printf 'Z' | dd of=res/$v-check-ckbad.img bs=1 seek=$o conv=notrunc 2> /dev/null
             cmp -l res/$v-check-ck.img res/$v-check-ckbad.img | head -3
+            cp res/$v-check-suj.img res/$v-check-sujlog.img
             gzip -1 -c res/$v-check-ck.img > res/$v-killed-ck.img.gz
             echo "::endgroup::"
             echo "::group::$v check"
-            $H $v check res/$v-check-ck.img res/$v-check-suj.img res/$v-check-nb.img res/$v-check-ckbad.img
+            $H $v check res/$v-check-ck.img res/$v-check-suj.img res/$v-check-nb.img res/$v-check-ckbad.img res/$v-check-sujlog.img
             echo "::endgroup::"
           done
           for f in c-*.log; do echo "== $f"; tr -d '\r' < $f | grep -E '^T'; done
@@ -174,7 +177,7 @@ jobs:
             gunzip -f img/*.img.gz r/res/*.img.gz
             for i in r/res/*-clean-*.img r/res/*-check-*.img; do
               b=$(basename $i .img); n=${b##*-}
-              case $n in nb) continue ;; tl|tn|ckbad) o=ck ;; *) o=$n ;; esac
+              case $n in nb) continue ;; tl|tn|ckbad) o=ck ;; sujlog|sujf) o=suj ;; *) o=$n ;; esac
               ./sbf img/$o.img | grep -v '^clean' > a.txt; ./sbf $i > b.txt; grep -v '^clean' b.txt > c.txt
               if cmp -s a.txt c.txt; then s="fields same as $o"; else s="FIELDS DIFFER from $o: $(diff a.txt c.txt | grep '^[<>]' | tr '\n' ';')"; fi
               echo "F == $b $s ($(grep '^clean' b.txt))"
