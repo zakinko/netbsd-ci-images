@@ -1,0 +1,74 @@
+name: smb-nfs-bits
+
+on:
+  push:
+    branches: [smb-nfs-bits]
+    paths:
+      - .github/workflows/smb-nfs-bits.yml
+      - smb-nfs-bits/**
+
+concurrency:
+  group: smb-nfs-bits-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  omnios:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: vmactions/omnios-vm@v1
+        with:
+          release: r151060-build
+          usesh: true
+          sync: rsync
+          copyback: false
+      - name: Pool, local acl(2), smbsrv and NFS server
+        shell: omnios {0}
+        run: |
+          cd $GITHUB_WORKSPACE
+          sh smb-nfs-bits/vm-1.sh > /var/tmp/vm-1.log 2>&1; rc=$?
+          cat /var/tmp/vm-1.log; exit $rc
+      - name: Linux NFS client and smbcacls against smbsrv
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nfs-common smbclient python3-samba tshark tcpdump
+          # The tunnel listens on 2049 and 445 as the runner user.
+          sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0
+          sh smb-nfs-bits/host-1.sh smbsrv 2>&1 | tee host-smbsrv.log
+      - name: Read back and disk after smbsrv and NFS
+        if: always()
+        shell: omnios {0}
+        run: |
+          cd $GITHUB_WORKSPACE
+          sh smb-nfs-bits/vm-2.sh smbsrv > /var/tmp/vm-2.log 2>&1; rc=$?
+          cat /var/tmp/vm-2.log; exit $rc
+      - name: Samba with vfs_zfsacl on the same dataset
+        if: always()
+        shell: omnios {0}
+        run: |
+          cd $GITHUB_WORKSPACE
+          sh smb-nfs-bits/vm-3.sh > /var/tmp/vm-3.log 2>&1; rc=$?
+          cat /var/tmp/vm-3.log; exit $rc
+      - name: smbcacls against Samba
+        if: always()
+        run: sh smb-nfs-bits/host-1.sh samba 2>&1 | tee host-samba.log
+      - name: Read back and disk after Samba
+        if: always()
+        shell: omnios {0}
+        run: |
+          cd $GITHUB_WORKSPACE
+          sh smb-nfs-bits/vm-2.sh samba > /var/tmp/vm-4.log 2>&1; rc=$?
+          cat /var/tmp/vm-4.log; cp /var/tmp/vm-*.log /var/tmp/sb/out/; exit $rc
+      - name: Fetch results
+        if: always()
+        run: |
+          mkdir -p out
+          scp -r omnios:/var/tmp/sb/out/. out/ || true
+          rm -f out/blk.bin
+          cp host-*.log nfs-decode.txt nfs.pcap out/ || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: omnios
+          path: out
