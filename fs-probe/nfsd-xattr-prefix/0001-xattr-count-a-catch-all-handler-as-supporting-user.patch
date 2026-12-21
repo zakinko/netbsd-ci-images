@@ -1,0 +1,51 @@
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Subject: [PATCH] xattr: count a catch-all handler as supporting user.* xattrs
+
+xattr_supports_user_prefix() looks for a handler whose prefix starts
+with "user.".  FUSE, ceph, orangefs and ntfs3 register a single handler
+with an empty prefix instead, and xattr_resolve_name() hands that
+handler every name in full, user.* included.  The check and the
+resolver disagree about these filesystems.
+
+nfsd answers FATTR4_XATTR_SUPPORT with this check, so an export of any
+of them reports no xattr support, the client clears NFS_CAP_XATTR and
+setfattr/getfattr of user.* on the mount fail with EOPNOTSUPP, while the
+same calls succeed on the exported directory itself.  No GETXATTR or
+SETXATTR ever reaches the server.
+
+Treat a handler with an empty prefix as covering the user namespace,
+as xattr_resolve_name() already does.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/xattr.c | 11 ++++++++---
+ 1 file changed, 8 insertions(+), 3 deletions(-)
+
+diff --git a/fs/xattr.c b/fs/xattr.c
+--- a/fs/xattr.c
++++ b/fs/xattr.c
+@@ -194,7 +194,9 @@ static int xattr_check_name_len(const char *name)
+ }
+
+ /*
+- * Look for any handler that deals with the specified namespace.
++ * Look for any handler that deals with the user namespace.  A handler
++ * with an empty prefix is passed every name in full by
++ * xattr_resolve_name(), user.* included, so it counts too.
+  */
+ int
+ xattr_supports_user_prefix(struct inode *inode)
+@@ -209,8 +211,11 @@ xattr_supports_user_prefix(struct inode *inode)
+ 	}
+
+ 	for_each_xattr_handler(handlers, handler) {
+-		if (!strncmp(xattr_prefix(handler), XATTR_USER_PREFIX,
+-			     XATTR_USER_PREFIX_LEN))
++		const char *prefix = xattr_prefix(handler);
++
++		if (!*prefix ||
++		    !strncmp(prefix, XATTR_USER_PREFIX,
++			     XATTR_USER_PREFIX_LEN))
+ 			return 0;
+ 	}
+

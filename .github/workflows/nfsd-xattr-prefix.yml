@@ -1,0 +1,68 @@
+name: nfsd xattr_support on catch-all xattr handlers (upstream master)
+
+on:
+  push:
+    branches: [nfsd-xattr-prefix]
+    paths: ['fs-probe/nfsd-xattr-prefix/**', '.github/workflows/nfsd-xattr-prefix.yml']
+  workflow_dispatch:
+
+concurrency: { group: nfsd-xattr-prefix, cancel-in-progress: true }
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - name: deps
+        run: |
+          sudo apt-get -q update
+          sudo apt-get -qy install build-essential flex bison bc libelf-dev libssl-dev dwarves \
+            qemu-system-x86 busybox-static ntfs-3g bindfs attr nfs-kernel-server rpcbind python3-pip
+          sudo pip3 install --break-system-packages virtme-ng
+          sudo chmod 666 /dev/kvm
+          sudo systemctl stop nfs-server rpcbind rpcbind.socket || true
+      - name: trees
+        run: |
+          git clone -q --depth 1 https://github.com/torvalds/linux.git linux
+          git -C linux log -1 --format='master %H %cI %s'
+          for t in "cel/linux nfsd-next" "cel/linux nfsd-testing" "vfs/vfs vfs.all" "next/linux-next master"; do
+            set -- $t
+            d=chk-$(echo $1 $2 | tr ' /' '--')
+            git init -q $d
+            if git -C $d fetch -q --depth 1 --filter=blob:none https://git.kernel.org/pub/scm/linux/kernel/git/$1.git $2; then
+              echo "== $1 $2 $(git -C $d log -1 --format='%H %cI' FETCH_HEAD)"
+              git -C $d show FETCH_HEAD:fs/xattr.c | grep -n -A20 '^xattr_supports_user_prefix'
+              git -C $d show FETCH_HEAD:fs/nfsd/nfs4xdr.c | grep -n -A6 'nfsd4_encode_fattr4_xattr_support(struct'
+            else echo "== $1 $2 fetch failed"; fi
+          done 2>&1 | tee trees.log
+      - name: build master
+        working-directory: linux
+        run: |
+          C="--configitem CONFIG_NFSD=y --configitem CONFIG_NFSD_V4=y --configitem CONFIG_NFS_FS=y
+             --configitem CONFIG_NFS_V4=y --configitem CONFIG_NFS_V4_2=y --configitem CONFIG_FUSE_FS=y
+             --configitem CONFIG_NTFS3_FS=y --configitem CONFIG_BLK_DEV_LOOP=y --configitem CONFIG_TMPFS_XATTR=y
+             --configitem CONFIG_FILE_LOCKING=y --configitem CONFIG_EXPORTFS=y"
+          echo "$C" > ../cfg
+          vng --build $C 2>&1 | tail -5
+          cp arch/x86/boot/bzImage ../bzImage-master
+          grep -E 'CONFIG_(NFSD|NFSD_V4|NFS_V4_2|FUSE_FS|NTFS3_FS)=' .config
+      - name: build patched
+        working-directory: linux
+        run: |
+          git apply -v ../fs-probe/nfsd-xattr-prefix/0001-*.patch
+          git diff --stat
+          vng --build $(cat ../cfg) 2>&1 | tail -5
+          cp arch/x86/boot/bzImage ../bzImage-patched
+      - name: run
+        run: |
+          mkdir -p out; chmod 777 out
+          for k in master patched; do
+            timeout 600 sudo vng -r bzImage-$k --memory 2G --cpus 2 --rwdir $PWD/out \
+              -- bash $PWD/fs-probe/nfsd-xattr-prefix/guest.sh $k $PWD/out || echo "vng $k rc=$?"
+          done
+          cat out/guest-*.log
+          grep -h RESULT out/guest-*.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: logs, path: "out/\ntrees.log" }
