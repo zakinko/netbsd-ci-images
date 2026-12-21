@@ -1,0 +1,25 @@
+name: NTFS の EA と ADS が ntfs3・ntfs-3g・nfsd からどう見えるか
+
+on:
+  push:
+    branches: [ntfs-ea-ads]
+    paths: ['fs-probe/ntfs-ea-ads/**', '.github/workflows/ntfs-ea-ads.yml']
+  workflow_dispatch:
+
+concurrency: { group: ntfs-ea-ads, cancel-in-progress: true }
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get -q update
+          sudo apt-get -qy install ntfs-3g attr nfs-kernel-server nfs4-acl-tools xxd
+          sudo modprobe ntfs3 || sudo apt-get -qy install linux-modules-extra-$(uname -r)
+          sudo modprobe ntfs3 || echo "ntfs3 modprobe failed"
+          sudo systemctl start nfs-server
+      - run: sudo bash fs-probe/ntfs-ea-ads/probe.sh 2>&1 | tee probe.log
+      - uses: actions/upload-artifact@v4
+        with: { name: probe-log, path: probe.log }
