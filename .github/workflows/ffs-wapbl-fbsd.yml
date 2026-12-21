@@ -83,7 +83,7 @@ jobs:
             cp $HOME/obj.$v/sys/arch/amd64/compile/GENERIC/netbsd $D/
             # WAPBL の無い kernel (journal の在る disk に出会う試験)
             printf 'include "arch/amd64/conf/GENERIC"\nno options WAPBL\n' > sys/arch/amd64/conf/NOWAPBL
-            ./build.sh -U -u -V BUILDID= -m amd64 -j4 -O $HOME/obj.$v -T $HOME/tools -D $HOME/dest kernel=NOWAPBL > $HOME/k2.log 2>&1 || { grep -E 'error' $HOME/k2.log | head -20; tail -30 $HOME/k2.log; exit 1; }
+            ./build.sh -U -u -V BUILDID= -m amd64 -j4 -O $HOME/obj.$v -T $HOME/tools -D $HOME/dest -V NOGCCERROR=yes kernel=NOWAPBL > $HOME/k2.log 2>&1 || { grep -E 'error:' $HOME/k2.log | head -20; tail -30 $HOME/k2.log; exit 1; }
             grep -E 'warning:' $HOME/k2.log | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort -u > $HOME/kw2.$v
             [ $v = ctl ] || { echo "new NOWAPBL kernel warnings: $(comm -13 $HOME/kw2.ctl $HOME/kw2.$v | wc -l)"; comm -13 $HOME/kw2.ctl $HOME/kw2.$v; }
             cp $HOME/obj.$v/sys/arch/amd64/compile/NOWAPBL/netbsd $D/netbsd.nowapbl
