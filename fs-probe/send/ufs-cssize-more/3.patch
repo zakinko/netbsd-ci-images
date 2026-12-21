@@ -1,0 +1,74 @@
+From e3729137e32c521e4ae81bbffe41e408f4ef9b13 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Mon, 21 Dec 2026 21:10:26 +0900
+Subject: [PATCH 3/4] ufs: refuse the inode number one past the last cylinder
+ group
+
+Inode numbers run from 0 to fs_ncg * fs_ipg - 1, but ufs_iget(),
+ufs_update_inode(), ufs_nfs_get_inode() and the directory check all
+accept fs_ncg * fs_ipg itself.  ufs_free_inode() already has the bound
+right.  A directory entry carrying that number is read as an inode of a
+cylinder group that does not exist, and creating a file in it makes
+ufs_new_inode() look up the summary of that group, past the end of the
+summaries.
+
+Refuse the number in all four places.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ufs/dir.c   | 2 +-
+ fs/ufs/inode.c | 4 ++--
+ fs/ufs/super.c | 2 +-
+ 3 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/fs/ufs/dir.c b/fs/ufs/dir.c
+index e96174b738..1992985685 100644
+--- a/fs/ufs/dir.c
++++ b/fs/ufs/dir.c
+@@ -136,7 +136,7 @@ static bool ufs_check_folio(struct folio *folio, char *kaddr)
+ 			goto Enamelen;
+ 		if (((offs + rec_len - 1) ^ offs) & ~chunk_mask)
+ 			goto Espan;
+-		if (fs32_to_cpu(sb, p->d_ino) > (UFS_SB(sb)->s_uspi->s_ipg *
++		if (fs32_to_cpu(sb, p->d_ino) >= (UFS_SB(sb)->s_uspi->s_ipg *
+ 						  UFS_SB(sb)->s_uspi->s_ncg))
+ 			goto Einumber;
+ 	}
+diff --git a/fs/ufs/inode.c b/fs/ufs/inode.c
+index fec701330d..31e02c2a6a 100644
+--- a/fs/ufs/inode.c
++++ b/fs/ufs/inode.c
+@@ -646,7 +646,7 @@ struct inode *ufs_iget(struct super_block *sb, unsigned long ino)
+ 
+ 	UFSD("ENTER, ino %lu\n", ino);
+ 
+-	if (ino < UFS_ROOTINO || ino > (uspi->s_ncg * uspi->s_ipg)) {
++	if (ino < UFS_ROOTINO || ino >= (uspi->s_ncg * uspi->s_ipg)) {
+ 		ufs_warning(sb, "ufs_read_inode", "bad inode number (%lu)\n",
+ 			    ino);
+ 		return ERR_PTR(-EIO);
+@@ -796,7 +796,7 @@ static int ufs_update_inode(struct inode * inode, int do_sync)
+ 	UFSD("ENTER, ino %llu\n", inode->i_ino);
+ 
+ 	if (inode->i_ino < UFS_ROOTINO ||
+-	    inode->i_ino > (uspi->s_ncg * uspi->s_ipg)) {
++	    inode->i_ino >= (uspi->s_ncg * uspi->s_ipg)) {
+ 		ufs_warning (sb, "ufs_read_inode", "bad inode number (%llu)\n", inode->i_ino);
+ 		return -1;
+ 	}
+diff --git a/fs/ufs/super.c b/fs/ufs/super.c
+index 9af4a632aa..44a74812e5 100644
+--- a/fs/ufs/super.c
++++ b/fs/ufs/super.c
+@@ -101,7 +101,7 @@ static struct inode *ufs_nfs_get_inode(struct super_block *sb, u64 ino, u32 gene
+ 	struct ufs_sb_private_info *uspi = UFS_SB(sb)->s_uspi;
+ 	struct inode *inode;
+ 
+-	if (ino < UFS_ROOTINO || ino > (u64)uspi->s_ncg * uspi->s_ipg)
++	if (ino < UFS_ROOTINO || ino >= (u64)uspi->s_ncg * uspi->s_ipg)
+ 		return ERR_PTR(-ESTALE);
+ 
+ 	inode = ufs_iget(sb, ino);
+-- 
+2.54.0 (Apple Git-157)
+

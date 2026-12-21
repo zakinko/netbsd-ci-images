@@ -1,0 +1,88 @@
+name: UFS の fs_cssize の上限、端の inode 番号、範囲外の fragment
+
+# 手で回すだけ。base = next + 1 (要約を buffer に収める)、fix = next + 1〜4。
+on: workflow_dispatch
+
+concurrency: { group: ufs-cssize-more, cancel-in-progress: true }
+
+jobs:
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15.0"
+          run: |
+            set -e
+            # fsize 512 で ncg を 32 の倍数に: 要約が確保の端までちょうど埋まり、
+            # fs_cs(ncg) が KASAN の redzone に当たる
+            for o in 1 2; do
+              i=fbsd-ufs$o-f512.img; truncate -s 320M $i; md=$(mdconfig -a -t vnode -f $i)
+              for c in 2048 1024 4096 512; do
+                newfs -O $o -b 4096 -f 512 -c $c -s 524288 /dev/$md > /dev/null
+                ncg=$(dumpfs /dev/$md | awk '$1 == "ncg" { print $2; exit }')
+                echo "ufs$o -c $c: ncg $ncg"; [ $((ncg % 32)) = 0 ] && break
+              done
+              mkdir -p m; mount /dev/$md m; mkdir -p m/d/x; head -c 1000 /dev/random > m/f; umount m
+              dumpfs /dev/$md | head -8; mdconfig -d -u $md
+            done
+            for o in 1 2; do
+              truncate -s 256M freebsd-ufs$o-suj.img
+              md=$(mdconfig -a -t vnode -f freebsd-ufs$o-suj.img)
+              newfs -O $o -U -j /dev/$md > /dev/null
+              mkdir -p m; mount /dev/$md m; cp -R /usr/share/misc m/; umount m; mdconfig -d -u $md
+            done
+      - uses: actions/upload-artifact@v4
+        with: { name: cssize-more-img, path: '*.img', retention-days: 7, if-no-files-found: error }
+
+  linux:
+    needs: images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: cssize-more-img, path: in }
+      - run: |
+          sudo apt-get -q update
+          sudo apt-get -qy install virtme-ng qemu-system-x86 flex bison bc libelf-dev libssl-dev dwarves
+          sudo chmod 666 /dev/kvm
+          git clone -q --depth 1 https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git $HOME/linux
+          git -C $HOME/linux log -1 --format='%H %ad %s'
+          git clone -q --depth 1 https://git.kernel.org/pub/scm/devel/sparse/sparse.git $HOME/sp && make -s -C $HOME/sp && sudo make -s -C $HOME/sp PREFIX=/usr/local install
+          which sparse; sparse --version
+      - name: 建てる
+        run: |
+          set -e
+          cd $HOME/linux
+          P=$GITHUB_WORKSPACE/fs-probe/send/ufs-cssize-more
+          ap() { patch -p1 -F0 -f -i $1 < /dev/null | tee $HOME/p; if grep -E 'fuzz|FAILED|rej' $HOME/p; then exit 1; fi; }
+          w() { touch fs/ufs/*.c; make W=1 C=2 fs/ufs/ > $HOME/w-$1 2>&1; echo "$1: CHECK lines $(grep -c ' CHECK ' $HOME/w-$1), CC lines $(grep -c ' CC ' $HOME/w-$1)"; grep -E 'warning:|error:' $HOME/w-$1 | sed -E 's/:[0-9]+(:[0-9]+)?:/:/' | sort -u > $HOME/ws-$1 || true; }
+          make -s x86_64_defconfig kvm_guest.config
+          scripts/config -e BLK_DEV_LOOP -e MISC_FILESYSTEMS -e UFS_FS -e UFS_FS_WRITE -e TMPFS -e KASAN -e KASAN_GENERIC
+          make -s olddefconfig; grep -E 'CONFIG_UFS_FS|CONFIG_KASAN=' .config
+          make -s -j$(nproc) prepare
+          w next
+          ap $P/1.patch; w base
+          make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-base
+          for x in 2 3 4; do ap $P/$x.patch; done; w fix
+          make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-fix
+          for x in next base fix; do echo "== $x: $(wc -l < $HOME/ws-$x) warnings"; done
+          echo "new in fix against base:"; comm -13 $HOME/ws-base $HOME/ws-fix
+          echo "new in fix against next:"; comm -13 $HOME/ws-next $HOME/ws-fix
+          cat $HOME/ws-next
+      - name: 起こす
+        run: |
+          mkdir -p out
+          for x in base fix; do
+            timeout 1200 vng --run $HOME/bz-$x --user root --memory 4G --cpus 4 --append kasan_multi_shot --rwdir=$PWD/out -- sh $PWD/fs-probe/send/ufs-cssize-more/guest.sh $PWD/in $PWD/out $x < /dev/null || echo "vng exit $?"
+          done
+          cat out/*.txt
+      - name: fix で前の ufs-sashiko の試験
+        run: |
+          timeout 1200 vng --run $HOME/bz-fix --user root --memory 6G --cpus 4 --append kasan_multi_shot --rwdir=$PWD/out -- sh $PWD/fs-probe/send/ufs-sashiko/guest.sh $PWD/in $PWD/out sashiko-fix < /dev/null || echo "vng exit $?"
+          cat out/sashiko-fix.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: cssize-more-out, path: 'out/*.txt', retention-days: 7 }

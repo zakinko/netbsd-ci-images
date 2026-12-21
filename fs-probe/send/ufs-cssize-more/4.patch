@@ -1,0 +1,40 @@
+From 5089d0796ad951ef946a7b096f820c40c66015e4 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Mon, 21 Dec 2026 21:10:32 +0900
+Subject: [PATCH 4/4] ufs: check the cylinder group of a fragment before
+ extending it
+
+ufs_add_fragments() takes the fragment from the block pointer of the
+inode and looks up the summary of its cylinder group before anything
+has checked that the group exists.  A block pointer past the last
+cylinder group reads past the end of the summaries; ufs_load_cylinder()
+only refuses the group afterwards.
+
+Check the group first, the way ufs_free_fragments() and
+ufs_free_blocks() do.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ufs/balloc.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/fs/ufs/balloc.c b/fs/ufs/balloc.c
+index 628edfde3a..0f0dd10571 100644
+--- a/fs/ufs/balloc.c
++++ b/fs/ufs/balloc.c
+@@ -511,6 +511,12 @@ static u64 ufs_add_fragments(struct inode *inode, u64 fragment,
+ 	count = newcount - oldcount;
+ 	
+ 	cgno = ufs_dtog(uspi, fragment);
++	if (cgno >= uspi->s_ncg) {
++		ufs_panic(sb, "ufs_add_fragments",
++			  "fragment %llu is outside device",
++			  (unsigned long long)fragment);
++		return 0;
++	}
+ 	if (fs32_to_cpu(sb, UFS_SB(sb)->fs_cs(cgno).cs_nffree) < count)
+ 		return 0;
+ 	if ((ufs_fragnum (fragment) + newcount) > uspi->s_fpb)
+-- 
+2.54.0 (Apple Git-157)
+
