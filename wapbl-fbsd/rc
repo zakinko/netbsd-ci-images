@@ -4,7 +4,8 @@
 # qemu を殺す)、check (kill の後の image を起動時と同じ fsck_ffs -p にかける)。
 # /testver: ctl か v1。/ctl と /v1 にそれぞれの fsck_ffs tunefs dumpfs が在る。
 PATH=/sbin:/bin:/usr/sbin:/usr/bin; export PATH
-mount -u -o rw / 2>&1
+# fstab が無いので、device を名指しする
+mount -t ext2fs -u -o rw /dev/ld0d / 2>&1
 mount -t tmpfs tmpfs /var/shm
 (cd /dev && sh MAKEDEV ld1 ld2 ld3 ld4 ld5 ld6 ld7 ld8 ld9 > /dev/null 2>&1)
 M=$(cat /testmode); V=$(cat /testver); B=/$V; F=/var/shm/o
@@ -29,7 +30,7 @@ fsckn() {	# dev label
 	$B/fsck_ffs -n -f /dev/r$1 > $F 2>&1; r=$?
 	echo "T $2 fsck -fn exit $r $(grep -vE '^\*\*|files,|^$' $F | head -4 | tr '\n' ';')"
 }
-mkdir -p /mnt /k1 /k2 /k3
+mkdir -p /mnt /k1 /k2 /k3 || echo "T ROOT NOT WRITABLE"
 case $M in
 clean)
 	for x in "ld1 ck" "ld2 suj" "ld3 acl" "ld4 eop"; do
@@ -49,7 +50,7 @@ clean)
 	$B/tunefs -l 2m /dev/rld6d > $F 2>&1; echo "T tn tunefs -l exit $? $(tail -1 $F)"
 	mnt ld6d "" /mnt tn && { work /mnt; um /mnt tn; }
 	show ld6d tn; fsckn ld6d tn
-	newfs -O2 /dev/rld7d > $F 2>&1; echo "T nb newfs exit $?"
+	newfs -O2 /dev/rld7d > $F 2>&1; echo "T nb newfs exit $? $(tail -1 $F)"
 	for k in 1 2; do
 		mnt ld7d "-o log" /mnt nb$k && { mkdir /mnt/$k; work /mnt/$k; um /mnt nb$k; }
 		show ld7d nb$k
@@ -66,7 +67,7 @@ clean)
 	show ld9d sujf; fsckn ld9d sujf
 	;;
 kill)
-	newfs -O2 /dev/rld3d > $F 2>&1; echo "T nb newfs exit $?"
+	newfs -O2 /dev/rld3d > $F 2>&1; echo "T nb newfs exit $? $(tail -1 $F)"
 	n=0
 	for x in "ld1 ck" "ld2 suj" "ld3 nb"; do
 		set -- $x; n=$((n + 1))
