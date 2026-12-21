@@ -1,0 +1,112 @@
+name: sashiko の UFS への指摘を起こし、v2 で消えるかを見る
+
+# 手で回すだけ。
+on:
+  workflow_dispatch:
+    inputs:
+      out_run: { description: '写し終えた run (あれば fsck だけ)', type: string, default: '' }
+
+concurrency: { group: ufs-sashiko, cancel-in-progress: true }
+
+jobs:
+  images:
+    if: inputs.out_run == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15.0"
+          run: |
+            for o in 1 2; do
+              truncate -s 256M freebsd-ufs$o-suj.img
+              md=$(mdconfig -a -t vnode -f freebsd-ufs$o-suj.img)
+              newfs -O $o -U -j /dev/$md
+              mkdir -p m; mount /dev/$md m; cp -R /usr/share/misc m/; umount m
+              dumpfs /dev/$md | head -12; mdconfig -d -u $md
+            done
+      - uses: actions/upload-artifact@v4
+        with: { name: sashiko-img, path: 'freebsd-ufs*-suj.img', retention-days: 7, if-no-files-found: error }
+
+  linux:
+    needs: images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: sashiko-img, path: in }
+      - run: |
+          sudo apt-get -q update
+          sudo apt-get -qy install virtme-ng qemu-system-x86 flex bison bc libelf-dev libssl-dev dwarves sparse dmsetup
+          sudo chmod 666 /dev/kvm
+          git clone -q --depth 1 https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git $HOME/linux
+          git -C $HOME/linux log -1 --format='%H %ad %s'
+          echo "== fs_cssize, fs_ncg in next's fs/ufs"; grep -n 'cssize\|s_ncg' $HOME/linux/fs/ufs/super.c
+      - name: 建てる
+        run: |
+          set -e
+          cd $HOME/linux
+          S=$GITHUB_WORKSPACE/fs-probe/send
+          ap() { patch -p1 -F0 -f -i $1 < /dev/null | tee $HOME/p; if grep -E 'offset|fuzz|FAILED' $HOME/p; then exit 1; fi; }
+          wcheck() { touch fs/ufs/*.c; make W=1 C=2 fs/ufs/ > $HOME/w-$1 2>&1; grep -E 'warning:|error:' $HOME/w-$1 | sed -E 's/:[0-9]+(:[0-9]+)?:/:/' | sort -u > $HOME/ws-$1 || true; }
+          make -s x86_64_defconfig kvm_guest.config
+          scripts/config -e BLK_DEV_LOOP -e MD -e BLK_DEV_DM -e MISC_FILESYSTEMS -e UFS_FS -e UFS_FS_WRITE -e VIRTIO_FS -e FUSE_FS -e OVERLAY_FS -e NET_9P -e NET_9P_VIRTIO -e 9P_FS -e TMPFS -e KASAN -e KASAN_GENERIC
+          make -s olddefconfig
+          grep -E 'CONFIG_UFS_FS|CONFIG_KASAN=' .config
+          wcheck base
+          for x in a b c d; do ap $S/ufs-suj-$x.diff; done
+          wcheck v1
+          ap $S/ufs-sashiko/dbg.diff
+          make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-v1
+          git checkout -q -- . && git status --short
+          for x in 1 2 3 4 5; do ap $S/ufs-sashiko/v2-$x.diff; done
+          ap $S/ufs-sashiko/cssize.diff
+          wcheck v2
+          make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-v2n
+          ap $S/ufs-sashiko/dbg.diff
+          make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-v2
+          git checkout -q -- . && ap $S/ufs-sashiko/cssize.diff && wcheck cs
+          for x in v1 v2 cs; do echo "new warnings $x against next: $(comm -13 $HOME/ws-base $HOME/ws-$x | wc -l)"; comm -13 $HOME/ws-base $HOME/ws-$x; done
+          echo "new warnings v2 against v1: $(comm -13 $HOME/ws-v1 $HOME/ws-v2 | wc -l)"; comm -13 $HOME/ws-v1 $HOME/ws-v2
+          echo "warnings in base: $(wc -l < $HOME/ws-base)"
+      - name: 起こす
+        run: |
+          mkdir -p out
+          for x in v1 v2; do
+            timeout 1200 vng --run $HOME/bz-$x --user root --memory 6G --cpus 4 --append kasan_multi_shot --rwdir=$PWD/out -- sh $PWD/fs-probe/send/ufs-sashiko/guest.sh $PWD/in $PWD/out $x < /dev/null || echo "vng exit $?"
+          done
+          cat out/*.txt
+      - name: v2 の回帰 (11-27 の SU+J の試験)
+        run: |
+          timeout 1800 vng --run $HOME/bz-v2n --user root --memory 10G --cpus 4 --rwdir=$PWD/out -- sh $PWD/fs-probe/send/ufs-suj-guest.sh $PWD/in $PWD/out v2 < /dev/null || echo "vng exit $?"
+          ls -l out; cat out/v2.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: sashiko-out, path: out, retention-days: 7 }
+
+  fsck:
+    needs: linux
+    if: always() && (inputs.out_run != '' || needs.linux.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: sashiko-out, path: out, run-id: '${{ inputs.out_run || github.run_id }}', github-token: '${{ github.token }}' }
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15.0"
+          run: |
+            set +e
+            for g in out/*.img.gz; do
+              [ -e $g ] || continue
+              gunzip -f $g; i=${g%.gz}
+              echo "R == $(basename $i .img)"
+              md=$(mdconfig -a -t vnode -f $i)
+              echo "R    before $(dumpfs /dev/$md 2>&1 | awk '/clean/ { for (n = 1; n < NF; n++) if ($n == "clean") { print "clean", $(n + 1); exit } }')"
+              fsck_ffs -p /dev/$md > p.txt 2>&1; echo "R    -p exit $? lines $(wc -l < p.txt) hash $(grep -ci 'check.hash' p.txt)"
+              grep -viE 'check.hash' p.txt | head -8 | sed 's/^/R    p| /'
+              fsck_ffs -f -n /dev/$md > f.txt 2>&1
+              echo "R    -fn exit $? errors $(grep -E 'UNREF|BAD|DUP|MISSING|LINK COUNT|UNALLOCATED|SUMMARY|INCORRECT BLOCK|FREE BLK|PARTIALLY|MARKED FREE|MARKED USED|EXTRA' f.txt | grep -viE 'check.hash' | wc -l)"
+              mdconfig -d -u $md; rm -f $i
+            done

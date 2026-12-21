@@ -1,0 +1,36 @@
+diff --git a/fs/ufs/super.c b/fs/ufs/super.c
+index ecf422e418..f21b05457a 100644
+--- a/fs/ufs/super.c
++++ b/fs/ufs/super.c
+@@ -497,8 +497,20 @@ static int ufs_read_cylinder_structures(struct super_block *sb)
+ 	 * on the device. 
+ 	 */
+ 	size = uspi->s_cssize;
+-	blks = (size + uspi->s_fsize - 1) >> uspi->s_fshift;
+-	space = kmalloc(size, GFP_NOFS);
++	/* fs_cs() indexes the summaries by cylinder group */
++	if (size < (u64)uspi->s_ncg * sizeof(struct ufs_csum)) {
++		pr_err("%s(): fs_cssize %u too small for %u cylinder groups\n",
++		       __func__, size, uspi->s_ncg);
++		goto failed;
++	}
++	/*
++	 * The summaries are read and written in whole fragments.  Nothing
++	 * has checked that fs_cssize is a multiple of fs_fsize, or that
++	 * fs_fshift agrees with it, so count the fragments with s_fsize and
++	 * allocate all of them.
++	 */
++	blks = DIV_ROUND_UP(size, uspi->s_fsize);
++	space = kmalloc_array(blks, uspi->s_fsize, GFP_NOFS);
+ 	if (!space)
+ 		goto failed;
+ 	sbi->s_csp = (struct ufs_csum *)space;
+@@ -622,7 +634,7 @@ static void ufs_put_super_internal(struct super_block *sb)
+ 
+ 	ufs_put_cstotal(sb);
+ 	size = uspi->s_cssize;
+-	blks = (size + uspi->s_fsize - 1) >> uspi->s_fshift;
++	blks = DIV_ROUND_UP(size, uspi->s_fsize);
+ 	space = (char *)sbi->s_csp;
+ 	for (i = 0; i < blks; i++, space += uspi->s_fsize) {
+ 		struct buffer_head *bh = sb_bread(sb, uspi->s_csaddr + i);

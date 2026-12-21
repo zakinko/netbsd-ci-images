@@ -1,0 +1,46 @@
+diff --git a/fs/ufs/super.c b/fs/ufs/super.c
+index 50ff1754da..57a3734794 100644
+--- a/fs/ufs/super.c
++++ b/fs/ufs/super.c
+@@ -68,6 +68,7 @@
+ 
+ #include <linux/exportfs.h>
+ #include <linux/module.h>
++#include <linux/delay.h>
+ #include <linux/bitops.h>
+ 
+ #include <linux/stdarg.h>
+@@ -681,6 +682,10 @@ static void ufs_44bsd_set_clean(struct super_block *sb)
+ 	usb1->fs_clean = UFS_FSCLEAN;
+ 	ubh_mark_buffer_dirty(USPI_UBH(sbi->s_uspi));
+ 	ubh_sync_block(USPI_UBH(sbi->s_uspi));
++	/* debug, not for sending: widen the window after the clean write */
++	sbi->s_dbg_clean = 1;
++	pr_warn("ufs-dbg: marked clean, waiting 3s\n");
++	msleep(3000);
+ }
+ 
+ /**
+@@ -742,6 +747,10 @@ static int ufs_sync_fs(struct super_block *sb, int wait)
+ 	mutex_lock(&UFS_SB(sb)->s_lock);
+ 
+ 	UFSD("ENTER\n");
++	if (UFS_SB(sb)->s_dbg_clean)
++		pr_warn("ufs-dbg: superblock written after it was marked clean\n");
++	if (sb_rdonly(sb))
++		pr_warn("ufs-dbg: superblock written while read-only\n");
+ 
+ 	flags = UFS_SB(sb)->s_flags;
+ 	uspi = UFS_SB(sb)->s_uspi;
+diff --git a/fs/ufs/ufs.h b/fs/ufs/ufs.h
+index 86e045f207..3d5dcad09b 100644
+--- a/fs/ufs/ufs.h
++++ b/fs/ufs/ufs.h
+@@ -26,6 +26,7 @@ struct ufs_sb_info {
+ 	unsigned short s_cg_loaded;
+ 	unsigned s_flavour;
+ 	unsigned s_on_err;
++	bool s_dbg_clean;
+ 	bool s_was_clean;	/* 44bsd: clean when it became read-write */
+ 	struct super_block *sb;
+ 	int work_queued; /* non-zero if the delayed work is queued */
