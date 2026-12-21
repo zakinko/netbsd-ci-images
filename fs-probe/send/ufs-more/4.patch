@@ -1,0 +1,75 @@
+From d6ac74ba223702d3f1980e44fdd3f435d1aa1189 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Tue, 22 Dec 2026 04:08:07 +0900
+Subject: [PATCH 4/4] ufs: check that the maps of a cylinder group lie within
+ it
+
+The used inode map, the free fragment map and the cluster maps are
+found at offsets read from each cylinder group header, and
+ubh_get_addr() turns an offset into an index of the buffer heads
+without a bound.  An offset past fs_cgsize indexes past the buffers
+that were read, and past the array.
+
+ufs_read_cylinder_structures() already reads the first fragment of
+every group at mount to check its magic number.  Check there that each
+map ends within fs_cgsize, and refuse the mount otherwise.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ufs/super.c | 33 +++++++++++++++++++++++++++++++++
+ 1 file changed, 33 insertions(+)
+
+diff --git a/fs/ufs/super.c b/fs/ufs/super.c
+index 00288c0540..7230840d4a 100644
+--- a/fs/ufs/super.c
++++ b/fs/ufs/super.c
+@@ -480,6 +480,34 @@ static void ufs_free_cylinder_structures(struct super_block *sb)
+ 	sbi->s_csp = NULL;
+ }
+ 
++/*
++ * The maps of a cylinder group are reached through the buffer heads of
++ * the fs_cgsize bytes ufs_read_cylinder() reads, at the offsets the
++ * group header gives.  Check that each map ends within those bytes.
++ */
++static bool ufs_cg_maps_fit(struct super_block *sb,
++			    struct ufs_cylinder_group *ucg)
++{
++	struct ufs_sb_private_info *uspi = UFS_SB(sb)->s_uspi;
++	u64 end = uspi->s_cgsize & uspi->s_fmask;
++	u32 nblks = uspi->s_fpg >> uspi->s_fpbshift;
++
++	if ((u64)fs32_to_cpu(sb, ucg->cg_iusedoff) +
++	    DIV_ROUND_UP(uspi->s_ipg, 8) > end ||
++	    (u64)fs32_to_cpu(sb, ucg->cg_freeoff) +
++	    DIV_ROUND_UP(uspi->s_fpg, 8) > end)
++		return false;
++	if ((UFS_SB(sb)->s_flags & UFS_CG_MASK) == UFS_CG_44BSD &&
++	    uspi->s_contigsumsize > 0 &&
++	    ((u64)fs32_to_cpu(sb, ucg->cg_u.cg_44.cg_clusteroff) +
++	     DIV_ROUND_UP(nblks, 8) > end ||
++	     (u64)fs32_to_cpu(sb, ucg->cg_u.cg_44.cg_clustersumoff) +
++	     ((u64)uspi->s_contigsumsize + 1) * 4 > end ||
++	     fs32_to_cpu(sb, ucg->cg_u.cg_44.cg_nclusterblks) > nblks))
++		return false;
++	return true;
++}
++
+ /*
+  * Read on-disk structures associated with cylinder groups
+  */
+@@ -530,6 +558,11 @@ static int ufs_read_cylinder_structures(struct super_block *sb)
+ 			goto failed;
+ 		if (!ufs_cg_chkmagic (sb, (struct ufs_cylinder_group *) sbi->s_ucg[i]->b_data))
+ 			goto failed;
++		if (!ufs_cg_maps_fit(sb, (struct ufs_cylinder_group *)sbi->s_ucg[i]->b_data)) {
++			pr_err("%s(): maps of cylinder group %u are outside it\n",
++			       __func__, i);
++			goto failed;
++		}
+ 
+ 		ufs_print_cylinder_stuff(sb, (struct ufs_cylinder_group *) sbi->s_ucg[i]->b_data);
+ 	}
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,107 @@
+name: UFS の 2^32 個先の cg の解放、superblock と cg の値の範囲
+
+# 手で回すだけ。base = linux-next そのまま、fix = next + ufs-more の 1〜4。
+# 細工ごとに VM を起こし直す (落ちる場合が次の場合を巻き込まないように)。
+on:
+  workflow_dispatch:
+    inputs:
+      kernels: { description: '起こす kernel', default: 'base fix' }
+
+concurrency: { group: ufs-more, cancel-in-progress: true }
+
+jobs:
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15.0"
+          run: |
+            set -e
+            for o in 1 2; do
+              i=fbsd-ufs$o-f512.img; truncate -s 320M $i; md=$(mdconfig -a -t vnode -f $i)
+              newfs -O $o -b 4096 -f 512 -c 2048 -s 524288 /dev/$md > /dev/null
+              mkdir -p m; mount /dev/$md m; mkdir -p m/d/x
+              head -c 1000 /dev/random > m/f; head -c 9000 /dev/random > m/g; umount m
+              dumpfs /dev/$md | head -12; mdconfig -d -u $md
+            done
+      - uses: actions/upload-artifact@v4
+        with: { name: ufs-more-img, path: '*.img', retention-days: 7, if-no-files-found: error }
+
+  linux:
+    needs: images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: ufs-more-img, path: in }
+      - uses: actions/cache@v4
+        with: { path: ~/.cache/ccache, key: 'ufs-more-ccache-${{ github.run_id }}', restore-keys: ufs-more-ccache- }
+      - run: |
+          sudo apt-get -q update
+          sudo apt-get -qy install virtme-ng qemu-system-x86 flex bison bc libelf-dev libssl-dev dwarves ccache
+          sudo chmod 666 /dev/kvm
+          git clone -q --depth 1 https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git $HOME/linux
+          git -C $HOME/linux log -1 --format='%H %ad %s'
+          git clone -q --depth 1 https://git.kernel.org/pub/scm/devel/sparse/sparse.git $HOME/sp && make -s -C $HOME/sp && sudo make -s -C $HOME/sp PREFIX=/usr/local install
+          which sparse; sparse --version
+      - name: 建てる
+        run: |
+          set -e
+          cd $HOME/linux
+          export CCACHE_DIR=$HOME/.cache/ccache CCACHE_MAXSIZE=2G CCACHE_COMPILERCHECK=content
+          export KBUILD_BUILD_TIMESTAMP=2026-12-22 KBUILD_BUILD_USER=ci KBUILD_BUILD_HOST=ci
+          make() { command make CC='ccache gcc' "$@"; }
+          P=$GITHUB_WORKSPACE/fs-probe/send/ufs-more
+          ap() { patch -p1 -F0 -f -i $1 < /dev/null | tee $HOME/p; if grep -E 'fuzz|FAILED|rej' $HOME/p; then exit 1; fi; }
+          w() { touch fs/ufs/*.c; make W=1 C=2 fs/ufs/ > $HOME/w-$1 2>&1; echo "$1: CHECK lines $(grep -c ' CHECK ' $HOME/w-$1), CC lines $(grep -c ' CC ' $HOME/w-$1)"; grep -E 'warning:|error:' $HOME/w-$1 | sed -E 's/:[0-9]+(:[0-9]+)?:/:/' | sort -u > $HOME/ws-$1 || true; }
+          make -s x86_64_defconfig kvm_guest.config
+          scripts/config -e BLK_DEV_LOOP -e MISC_FILESYSTEMS -e UFS_FS -e UFS_FS_WRITE -e TMPFS -e KASAN -e KASAN_GENERIC \
+            -e UBSAN -e UBSAN_BOUNDS -e UBSAN_SHIFT
+          make -s olddefconfig; grep -E 'CONFIG_UFS_FS|CONFIG_KASAN=|CONFIG_UBSAN' .config
+          make -s -j$(nproc) prepare
+          w base
+          make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-base
+          for x in 1 2 3 4; do ap $P/$x.patch; done; w fix
+          make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-fix
+          for x in base fix; do echo "== $x: $(wc -l < $HOME/ws-$x) warnings"; done
+          echo "new in fix against base:"; comm -13 $HOME/ws-base $HOME/ws-fix
+          cat $HOME/ws-base
+          ccache -s | head -8
+      - name: 起こす
+        run: |
+          mkdir -p out/img out/log && cp in/*.img out/img/
+          u2="0 F1 F2 sb:fshift:0 sb:fshift:8 sb:bshift:0 sb:bshift:20 sb:fmask:0 sb:bmask:0
+              sb:frag:16 sb:frag:0 sb:fragshift:0 sb:fragshift:4 sb:inopb:0 sb:inopb:4096
+              sb:cgsize:8192 sb:cgsize:32768 sb:contig:100000
+              cg:iusedoff:1024 cg:iusedoff:65536 cg:freeoff:65536 cg:clusteroff:65536
+              cg:clustersumoff:65536 cg:nclusterblks:1000000"
+          u1="0 sb:fshift:0 sb:fragshift:0 sb:inopb:0 sb:inopb:4096 sb:cgsize:32768
+              cg:iusedoff:65536 cg:freeoff:65536 cg:clusteroff:65536 cg:clustersumoff:65536
+              cg:btotoff:65536 cg:boff:65536"
+          for k in ${{ inputs.kernels }}; do
+            s=out/$k.txt; : > $s
+            for t in ufs2 ufs1; do
+              eval cs=\$u${t#ufs}
+              for c in $cs; do
+                l=out/log/$k-$t-$(echo $c | tr ':' '_').log
+                r=0
+                timeout 150 vng -v --run $HOME/bz-$k --user root --memory 2G --cpus 2 --append kasan_multi_shot --rwdir=$PWD/out \
+                  -- sh $PWD/fs-probe/send/ufs-more/guest.sh $PWD/out/img $t $c < /dev/null > $l 2>&1 || r=$?
+                { echo "## $k $t $c (exit $r)"
+                  grep -a '^R: ' $l | cut -c1-200
+                  echo "   KASAN $(grep -ac 'BUG: KASAN' $l) UBSAN $(grep -ac 'UBSAN:' $l) Oops $(grep -acE 'Oops:|general protection|divide error|BUG: unable' $l) WARNING $(grep -ac 'WARNING:' $l)"
+                  grep -aE 'BUG: KASAN|UBSAN:|Oops:|general protection|divide error|BUG: unable|WARNING:|ufs|UFS|Read of size|Write of size|RIP:' $l \
+                    | grep -av '^R: ' | grep -avE 'Linux version|Command line' | head -8 | cut -c1-200 | sed 's/^/    | /'
+                } | tee -a $s
+              done
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: ufs-more-out, path: 'out/*.txt', retention-days: 7 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: ufs-more-log, path: 'out/log', retention-days: 7 }

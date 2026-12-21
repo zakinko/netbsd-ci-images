@@ -1,0 +1,63 @@
+From 9a23f021085c8ed6039f700650625614835b8872 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Tue, 22 Dec 2026 04:07:39 +0900
+Subject: [PATCH 3/4] ufs: check the block and fragment shifts and inodes per
+ block
+
+fs_fshift, fs_fmask, fs_bshift, fs_bmask, fs_frag, fs_fragshift and
+fs_inopb are taken from the superblock as they are and used as shifts,
+masks and divisors.  Only fs_fsize and fs_bsize are checked.  A
+superblock whose fs_fshift does not match fs_fsize makes
+get_usb_offset() index past the buffer heads of the superblock, and
+fs_inopb smaller than fs_frag divides by zero in ufs_iget(); a large
+one places the inode past the end of the fragment that was read.
+
+Refuse a superblock where these do not follow from fs_fsize and
+fs_bsize, as FreeBSD does at mount.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ufs/super.c | 20 ++++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+
+diff --git a/fs/ufs/super.c b/fs/ufs/super.c
+index d3e6cd5602..00288c0540 100644
+--- a/fs/ufs/super.c
++++ b/fs/ufs/super.c
+@@ -756,6 +756,7 @@ static int ufs_fill_super(struct super_block *sb, struct fs_context *fc)
+ 	unsigned flags;
+ 	unsigned super_block_offset;
+ 	unsigned maxsymlen;
++	unsigned int inode_size;
+ 	int ret = -EINVAL;
+ 
+ 	uspi = NULL;
+@@ -1181,6 +1182,25 @@ magic_found:
+ 	uspi->s_postbloff = fs32_to_cpu(sb, usb3->fs_postbloff);
+ 	uspi->s_rotbloff = fs32_to_cpu(sb, usb3->fs_rotbloff);
+ 
++	/* these are used as shifts, masks and divisors as they are */
++	if (uspi->s_fshift != ilog2(uspi->s_fsize) ||
++	    uspi->s_fmask != ~(uspi->s_fsize - 1) ||
++	    uspi->s_bshift != ilog2(uspi->s_bsize) ||
++	    uspi->s_bmask != ~(uspi->s_bsize - 1) ||
++	    uspi->s_fpb != uspi->s_bsize / uspi->s_fsize ||
++	    uspi->s_fpbshift != ilog2(uspi->s_fpb)) {
++		pr_err("%s(): block or fragment shift, mask or count does not match the sizes\n",
++		       __func__);
++		goto failed;
++	}
++	inode_size = (flags & UFS_TYPE_MASK) == UFS_TYPE_UFS2 ?
++		     sizeof(struct ufs2_inode) : sizeof(struct ufs_inode);
++	if (uspi->s_inopb != uspi->s_bsize / inode_size) {
++		pr_err("%s(): %u inodes per block, expected %u\n",
++		       __func__, uspi->s_inopb, uspi->s_bsize / inode_size);
++		goto failed;
++	}
++
+ 	/* ufs_read_cylinder() reads fs_cgsize into UFS_MAXFRAG buffers */
+ 	if (uspi->s_cgsize > uspi->s_bsize) {
+ 		pr_err("%s(): cylinder group size %u is larger than a block\n",
+-- 
+2.54.0 (Apple Git-157)
+
