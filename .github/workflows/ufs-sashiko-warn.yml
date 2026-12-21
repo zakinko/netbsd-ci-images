@@ -1,0 +1,30 @@
+name: ufs-sashiko の W=1 と sparse
+
+# 手で回すだけ。sparse が実際に走ったか (CHECK の行) も出す。
+on: workflow_dispatch
+
+concurrency: { group: ufs-sashiko-warn, cancel-in-progress: true }
+
+jobs:
+  warn:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get -q update && sudo apt-get -qy install flex bison bc libelf-dev libssl-dev sparse
+          git clone -q --depth 1 https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git $HOME/linux
+      - run: |
+          set -e
+          cd $HOME/linux; S=$GITHUB_WORKSPACE/fs-probe/send
+          ap() { patch -p1 -F0 -f -i $1 < /dev/null | tee $HOME/p; if grep -E 'fuzz|FAILED|rej' $HOME/p; then exit 1; fi; }
+          w() { touch fs/ufs/*.c; make W=1 C=2 fs/ufs/ > $HOME/w-$1 2>&1; echo "$1: CHECK lines $(grep -c ' CHECK ' $HOME/w-$1), CC lines $(grep -c ' CC ' $HOME/w-$1)"; grep -E 'warning:|error:' $HOME/w-$1 | sed -E 's/:[0-9]+(:[0-9]+)?:/:/' | sort -u > $HOME/ws-$1 || true; }
+          make -s x86_64_defconfig; scripts/config -e MISC_FILESYSTEMS -e UFS_FS -e UFS_FS_WRITE; make -s olddefconfig; make -s -j$(nproc) prepare
+          w base
+          for x in a b c d; do ap $S/ufs-suj-$x.diff; done; w v1
+          git checkout -q -- .; for x in 1 2 3 4 5; do ap $S/ufs-sashiko/v2-$x.diff; done; ap $S/ufs-sashiko/cssize.diff; w v2
+          git checkout -q -- .; ap $S/ufs-sashiko/cssize.diff; w cs
+          for x in base v1 v2 cs; do echo "== $x: $(wc -l < $HOME/ws-$x) warnings"; done
+          for x in v1 v2 cs; do echo "new in $x against base:"; comm -13 $HOME/ws-base $HOME/ws-$x; done
+          echo "new in v2 against v1:"; comm -13 $HOME/ws-v1 $HOME/ws-v2
+          echo "== base warnings"; cat $HOME/ws-base
