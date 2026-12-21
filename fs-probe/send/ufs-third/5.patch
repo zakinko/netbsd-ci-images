@@ -1,51 +1,46 @@
-From 474c71145b04a2ad6aee4bf55b47acbec1b56939 Mon Sep 17 00:00:00 2001
+From a447f54658968ca8a5843f6f6a35fa2a2c034b4e Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Tue, 22 Dec 2026 08:25:41 +0900
-Subject: [PATCH 5/5] ufs: compute the start of a cylinder group in 64 bits
+Date: Tue, 22 Dec 2026 08:35:48 +0900
+Subject: [PATCH 5/6] ufs: refuse a block past cg_nclusterblks in
+ ufs_clusteracct()
 
-ufs_cgbase() multiplies fs_fpg by the group number in 32 bits, and so
-does ufs_alloc_fragments() when it turns the bit it found back into a
-fragment number.  On a UFS2 filesystem of 2^32 fragments or more,
-2 TiB with 512-byte fragments, the groups past that point wrap to
-fragments near the start: the mount reads the header of such a group
-from the wrong place, and a fragment allocated in it is written over
-another group.
+ufs_clusteracct() caps its forward search at cg_nclusterblks and takes
+the distance from the block as the length of the cluster after it.
+When the block is not below cg_nclusterblks that length is negative,
+and the cluster summary is updated at a negative index from
+cg_clustersumoff, which ubh_get_addr() turns into an index far past
+the buffer heads of the group.  cg_nclusterblks comes from the disk,
+and even when it is right, nothing keeps a block past fs_size in the
+last group from being freed: the free paths check only that the group
+exists.
 
-Do both multiplications in 64 bits, as the fragment numbers already
-are.
+Report the block and leave the cluster accounting alone when it is not
+below cg_nclusterblks.  Checking cg_nclusterblks at mount would not be
+enough, for the second reason.
 
 Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
 ---
- fs/ufs/balloc.c | 2 +-
- fs/ufs/ufs_fs.h | 2 +-
- 2 files changed, 2 insertions(+), 2 deletions(-)
+ fs/ufs/balloc.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
 
 diff --git a/fs/ufs/balloc.c b/fs/ufs/balloc.c
-index 29ce8a9fc8..918f4ba9ac 100644
+index 29ce8a9fc8..91ba1c2df4 100644
 --- a/fs/ufs/balloc.c
 +++ b/fs/ufs/balloc.c
-@@ -688,7 +688,7 @@ succed:
- 		ubh_sync_block(UCPI_UBH(ucpi));
- 	ufs_mark_sb_dirty(sb);
+@@ -859,6 +859,13 @@ static void ufs_clusteracct(struct super_block * sb,
+ 	
+ 	if (uspi->s_contigsumsize <= 0)
+ 		return;
++	/* the cluster lengths below are counted up to c_nclusterblks */
++	if (blkno >= ucpi->c_nclusterblks) {
++		ufs_error(sb, "ufs_clusteracct",
++			  "block %u past the %u clusters of cg %u\n",
++			  blkno, ucpi->c_nclusterblks, ucpi->c_cgx);
++		return;
++	}
  
--	result += cgno * uspi->s_fpg;
-+	result += (u64)cgno * uspi->s_fpg;
- 	UFSD("EXIT3, result %llu\n", (unsigned long long)result);
- 	return result;
- }
-diff --git a/fs/ufs/ufs_fs.h b/fs/ufs/ufs_fs.h
-index b8dc354ae9..43c009e392 100644
---- a/fs/ufs/ufs_fs.h
-+++ b/fs/ufs/ufs_fs.h
-@@ -212,7 +212,7 @@ typedef __u16 __bitwise __fs16;
-  * Cylinder group macros to locate things in cylinder groups.
-  * They calc file system addresses of cylinder group data structures.
-  */
--#define	ufs_cgbase(c)	(uspi->s_fpg * (c))
-+#define	ufs_cgbase(c)	((u64)uspi->s_fpg * (c))
- #define ufs_cgstart(c)	((uspi)->fs_magic == UFS2_MAGIC ?  ufs_cgbase(c) : \
- 	(ufs_cgbase(c)  + uspi->s_cgoffset * ((c) & ~uspi->s_cgmask)))
- #define	ufs_cgsblock(c)	(ufs_cgstart(c) + uspi->s_sblkno)	/* super blk */
+ 	if (cnt > 0)
+ 		ubh_setbit(UCPI_UBH(ucpi), ucpi->c_clusteroff, blkno);
 -- 
 2.54.0 (Apple Git-157)
 

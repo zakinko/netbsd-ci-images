@@ -104,6 +104,9 @@ elif cmd == 'ifill':
     f.seek(o + 120); f.write(struct.pack('<I', ipg))
     f.seek(o + 116); f.write(struct.pack('<I', ipg + inopb))
     print(ncg - 1)
+elif cmd == 'sbvals':
+    print(' '.join('%s=%d' % (n, struct.unpack('<i', rd(sb + o, 4))[0]) for n, o in
+                   (('sbsize', 104), ('fmask', 76), ('npsect', 132), ('nsect', 168), ('spc', 172), ('nrpos', 1360), ('interleave', 136), ('trackskew', 140))))
 elif cmd == 'mark':
     f.seek(int(sys.argv[3]) * fsize); f.write(b'\xaa' * fsize)
 elif cmd == 'peek':

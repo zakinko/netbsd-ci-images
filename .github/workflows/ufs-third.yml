@@ -13,7 +13,7 @@ concurrency: { group: ufs-third, cancel-in-progress: true }
 jobs:
   images:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: vmactions/freebsd-vm@v1
         with:
@@ -29,8 +29,21 @@ jobs:
             }
             for o in 1 2; do mk fbsd-ufs$o-f512.img -O $o -b 4096 -f 512 -c 2048 -s 524288; done
             mk fbsd-ufs2-f512t.img -O 2 -b 4096 -f 512 -c 2048 -s 520000
+            mk fbsd-ufs2-f1024.img -O 2 -b 8192 -f 1024 -s 524288
+            # 2^32 fragment を越える UFS2。疎な file のまま pax の sparse で運ぶ
+            df -h .
+            truncate -s 2264924160K big.img; md=$(mdconfig -a -t vnode -f big.img)
+            time newfs -O 2 -b 4096 -f 512 -i 1048576 /dev/$md > /dev/null
+            echo "== big.img"; dumpfs /dev/$md | head -14; mdconfig -d -u $md
+            time tar -cf big.tar.zst --zstd big.img; rm big.img; ls -l big.tar.zst
       - uses: actions/upload-artifact@v4
-        with: { name: ufs-third-img, path: '*.img', retention-days: 7, if-no-files-found: error }
+        with:
+          name: ufs-third-img
+          path: |
+            *.img
+            big.tar.zst
+          retention-days: 7
+          if-no-files-found: error
 
   linux:
     needs: images
@@ -44,23 +57,18 @@ jobs:
         with: { path: ~/.cache/ccache, key: 'ufs-third-ccache-${{ github.run_id }}', restore-keys: 'ufs-more-ccache-' }
       - run: |
           sudo apt-get -q update
-          sudo apt-get -qy install virtme-ng qemu-system-x86 flex bison bc libelf-dev libssl-dev dwarves ccache ufsutils
+          sudo apt-get -qy install virtme-ng qemu-system-x86 flex bison bc libelf-dev libssl-dev dwarves ccache zstd
           sudo chmod 666 /dev/kvm
           git clone -q --depth 1 https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git $HOME/linux
           git -C $HOME/linux log -1 --format='%H %ad %s'
           git clone -q --depth 1 https://git.kernel.org/pub/scm/devel/sparse/sparse.git $HOME/sp && make -s -C $HOME/sp && sudo make -s -C $HOME/sp PREFIX=/usr/local install
           which sparse; sparse --version
-      - name: 2 TiB 余りの UFS2 を作る
+      - name: 2 TiB 余りの UFS2 を広げる
         if: inputs.big == 'yes'
         run: |
           set -e
-          mkdir -p out/img; df -h .
-          truncate -s $((2199023255552 + 68719476736)) $HOME/big0.img
-          d=$(sudo losetup -f --show $HOME/big0.img)
-          time sudo mkfs.ufs -O 2 -b 4096 -f 512 -i 1048576 $d > $HOME/mkfs.log 2>&1 || { tail -20 $HOME/mkfs.log; exit 1; }
-          tail -3 $HOME/mkfs.log
-          sudo dumpfs.ufs $d | head -14 || true
-          sudo losetup -d $d; sudo chown $USER $HOME/big0.img; du -h $HOME/big0.img
+          time tar -xf in/big.tar.zst --zstd -C $HOME; mv $HOME/big.img $HOME/big0.img; rm in/big.tar.zst
+          ls -ls $HOME/big0.img; df -h $HOME
       - name: 建てる
         run: |
           set -e
@@ -79,7 +87,7 @@ jobs:
           w next
           for x in 1 2 3 4 5 6 7 8; do ap $P/base/$x.patch; done; w base
           make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-base
-          for x in 1 2 3 4 5; do ap $P/$x.patch; done; w fix
+          for x in 1 2 3 4 5 6; do ap $P/$x.patch; done; w fix
           make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-fix
           for x in next base fix; do echo "== $x: $(wc -l < $HOME/ws-$x) warnings"; done
           echo "new in fix against base:"; comm -13 $HOME/ws-base $HOME/ws-fix
@@ -90,16 +98,18 @@ jobs:
         run: |
           mkdir -p out/img out/log && cp in/*.img out/img/
           u2="0 sb:sbsize:512 sb:sbsize:1024 sb:fpg:0 sb:ipg:0 sb:spc:0 sb:nsect:0
-              cg:nclusterblks:0 cg:nclusterblks:1 cg:initediblk:0 I as:44bsd as:44bsd:inopb"
+              cg:nclusterblks:0 cg:nclusterblks:1 cg:initediblk:0 I as:44bsd as:44bsd:inopb sb:fmask:0"
           u1="0 sb:sbsize:512 sb:sbsize:1024 sb:fpg:0 sb:ipg:0 sb:spc:0 sb:nsect:0 sb:npsect:0
-              cg:nclusterblks:0 as:ufs2 as:ufs2:inopb"
+              cg:nclusterblks:0 as:ufs2 as:ufs2:inopb sb:fmask:0
+              sb2:nsect:16384:spc:16384:npsect:1 sb:nrpos:-1 sb:nrpos:0"
           u2t="0 T"
+          u2k="0 sb2:sbsize:1536:fmask:4294966784"
           ub="B0 H"
-          ts="ufs2 ufs1 ufs2t"; [ "${{ inputs.big }}" = yes ] && ts="$ts big"
+          ts="ufs2 ufs1 ufs2t ufs2k"; [ "${{ inputs.big }}" = yes ] && ts="$ts big"
           for k in ${{ inputs.kernels }}; do
             s=out/$k.txt; : > $s
             for t in $ts; do
-              case $t in ufs2) cs=$u2 ;; ufs1) cs=$u1 ;; ufs2t) cs=$u2t ;; big) cs=$ub ;; esac
+              case $t in ufs2) cs=$u2 ;; ufs1) cs=$u1 ;; ufs2t) cs=$u2t ;; ufs2k) cs=$u2k ;; big) cs=$ub ;; esac
               for c in $cs; do
                 l=out/log/$k-$t-$(echo $c | tr ':' '_').log
                 r=0; to=150

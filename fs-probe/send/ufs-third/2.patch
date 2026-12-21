@@ -1,13 +1,17 @@
-From fc8c59b1b3c63c86f649c45d2986bff8457861c3 Mon Sep 17 00:00:00 2001
+From 08f67edb5d0cce3ddc88b18734e1c75de34f0456 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Tue, 22 Dec 2026 08:25:22 +0900
-Subject: [PATCH 2/5] ufs: refuse an fs_fpg of zero
+Date: Tue, 22 Dec 2026 08:25:07 +0900
+Subject: [PATCH 2/6] ufs: refuse an fs_sbsize smaller than three sectors
 
-fs_fpg is the divisor of ufs_dtog() and ufs_dtogd(), which turn a
-fragment number into its cylinder group and the offset within it, and
-nothing checks it.  With 0 the first allocation divides by zero.
+ufs_fill_super() reads the superblock again with the size fs_sbsize
+gives, and then finds its second and third parts through
+ubh_get_usb_second() and ubh_get_usb_third(), which index the buffer
+heads at 512 and 1024 bytes in.  When fs_sbsize is smaller than that,
+ubh_bread_uspi() reads fewer buffer heads and leaves the rest NULL,
+and the next read of the third part dereferences one.
 
-Refuse it at mount.
+Refuse an fs_sbsize smaller than three sectors before reading the
+superblock again with it.  FreeBSD refuses one smaller than struct fs.
 
 Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
 ---
@@ -15,22 +19,22 @@ Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
  1 file changed, 6 insertions(+)
 
 diff --git a/fs/ufs/super.c b/fs/ufs/super.c
-index 53c899372b..c1074452e8 100644
+index d1df491b75..9ee555d4e1 100644
 --- a/fs/ufs/super.c
 +++ b/fs/ufs/super.c
-@@ -1291,6 +1291,12 @@ magic_found:
+@@ -1147,6 +1147,12 @@ magic_found:
+ 		       __func__, uspi->s_fmask, uspi->s_fsize);
  		goto failed;
  	}
- 
-+	/* ufs_dtog() and ufs_dtogd() divide by it */
-+	if (!uspi->s_fpg) {
-+		pr_err("%s(): no fragments per cylinder group\n", __func__);
++	/* its parts start at 0, 512 and 1024, see ubh_get_usb_third() */
++	if (uspi->s_sbsize < 3 * UFS_SECTOR_SIZE) {
++		pr_err("%s(): superblock size %u is too small\n",
++		       __func__, uspi->s_sbsize);
 +		goto failed;
 +	}
-+
- 	uspi->s_root_blocks = mul_u64_u32_div(uspi->s_dsize,
- 					      uspi->s_minfree, 100);
- 	if (uspi->s_minfree <= 5) {
+ 	if (uspi->s_fsize != block_size || uspi->s_sbsize != super_block_size) {
+ 		ubh_brelse_uspi(uspi);
+ 		ubh = NULL;
 -- 
 2.54.0 (Apple Git-157)
 

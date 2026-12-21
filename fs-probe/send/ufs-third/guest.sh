@@ -5,18 +5,20 @@
 in=$1 c=$3
 here=$(cd "$(dirname "$0")" && pwd)
 case $2 in ufs1) t=44bsd ;; *) t=ufs2 ;; esac
+img=$2
 w=/run/w
 mkdir -p $w && mount -t tmpfs -o size=1g none $w && mkdir -p $w/m
 poke() { python3 $here/poke.py "$@"; }
 case $2 in
 big)	i=$in/big.img ;;	# 2 TiB 余りの疎な file、写さずにそのまま使う
 ufs2t)	cp --sparse=always $in/fbsd-ufs2-f512t.img $w/i.img; i=$w/i.img ;;
+ufs2k)	cp --sparse=always $in/fbsd-ufs2-f1024.img $w/i.img; i=$w/i.img ;;
 *)	cp --sparse=always $in/fbsd-$2-f512.img $w/i.img; i=$w/i.img ;;
 esac
 set -- $(poke get $i); ncg=$1 ipg=$2 fpg=$3 fsize=$4
 m=$w/m
 say() { echo "R: $c: $*"; }
-say "ncg $ncg ipg $ipg fpg $fpg fsize $fsize"
+say "ncg $ncg ipg $ipg fpg $fpg fsize $fsize; sb $(poke sbvals $i)"
 # mount して $1 を走らせ、umount まで
 run() {
 	if mount -t ufs -o rw,ufstype=$t $i $m; then
@@ -30,13 +32,18 @@ run() {
 # 普段の仕事: ls、mkdir、書いて消す
 work="ls -lR $m > /dev/null; echo ls \$?; mkdir $m/d/x/y; echo mkdir \$?; head -c 9000 /dev/urandom > $m/n; echo write \$?; sync; rm $m/n; echo rm \$?; sync"
 sbo() { case $1 in sbsize) echo 104 ;; inopb) echo 120 ;; npsect) echo 132 ;; nsect) echo 168 ;;
-	spc) echo 172 ;; ipg) echo 184 ;; fpg) echo 188 ;; esac; }
+	spc) echo 172 ;; ipg) echo 184 ;; fpg) echo 188 ;; fmask) echo 76 ;; nrpos) echo 1360 ;; esac; }
 cgo() { case $1 in nclusterblks) echo 112 ;; initediblk) echo 120 ;; esac; }
 case $c in
 sb:*)	# superblock の一つの値を変える (dirino は fpg/ipg を使うので先に)
 	poke dirino $i /d/x $((ipg - 1))
 	set -- $(echo $c | tr ':' ' '); poke sb $i $(sbo $2) $3
 	run "$work; ls -lid $m/d/x; touch $m/d/x; echo touch \$?" ;;
+sb2:*)	# superblock の値をいくつか変える
+	poke dirino $i /d/x $((ipg - 1))
+	set -- $(echo $c | tr ':' ' '); shift
+	while [ $# -ge 2 ]; do poke sb $i $(sbo $1) $2; shift 2; done
+	run "$work; ls -lid $m/d/x" ;;
 cg:*)	# 全 cg の header の一つの値を変える
 	set -- $(echo $c | tr ':' ' '); poke cgall $i $(cgo $2) $3
 	run "$work; ls -li $m" ;;

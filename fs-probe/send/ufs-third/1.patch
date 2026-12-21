@@ -1,35 +1,38 @@
-From 77b1b3a319c0afc92de33447693a0dd49943aa23 Mon Sep 17 00:00:00 2001
+From d44dcf83cbfbb505b989e0b8880b82e9566847bd Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Tue, 22 Dec 2026 08:25:07 +0900
-Subject: [PATCH 1/5] ufs: refuse an fs_sbsize smaller than three sectors
+Date: Tue, 22 Dec 2026 08:35:38 +0900
+Subject: [PATCH 1/6] ufs: refuse an fs_fmask that does not match fs_fsize
 
-ufs_fill_super() reads the superblock again with the size fs_sbsize
-gives, and then finds its second and third parts through
-ubh_get_usb_second() and ubh_get_usb_third(), which index the buffer
-heads at 512 and 1024 bytes in.  When fs_sbsize is smaller than that,
-ubh_bread_uspi() reads fewer buffer heads and leaves the rest NULL,
-and the next read of the third part dereferences one.
+ubh_bread_uspi() tests the size it is asked to read against fs_fmask
+and counts the buffer heads with fs_fshift, and get_usb_offset(),
+ubh_get_addr() and ubh_scanc() take the offset within a buffer as
+x & ~fs_fmask.  fs_fshift is checked against fs_fsize, fs_fmask is
+not.  With an fs_fmask of 0 the offset is not reduced at all and the
+maps of a cylinder group are read and written up to fs_cgsize bytes
+past the fragment their buffer holds; with a mask finer than the
+fragment, a superblock size that is not a whole number of fragments
+passes the test, fewer buffer heads are read than its parts need, and
+the mount dereferences a NULL one.
 
-Refuse an fs_sbsize smaller than three sectors before reading the
-superblock again with it.  FreeBSD refuses one smaller than struct fs.
+Refuse an fs_fmask other than ~(fs_fsize - 1), as FreeBSD does at
+mount, before the superblock is read again with it.
 
 Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
 ---
- fs/ufs/super.c | 6 ++++++
- 1 file changed, 6 insertions(+)
+ fs/ufs/super.c | 5 +++++
+ 1 file changed, 5 insertions(+)
 
 diff --git a/fs/ufs/super.c b/fs/ufs/super.c
-index ec38782bf1..53c899372b 100644
+index ec38782bf1..d1df491b75 100644
 --- a/fs/ufs/super.c
 +++ b/fs/ufs/super.c
-@@ -1142,6 +1142,12 @@ magic_found:
+@@ -1142,6 +1142,11 @@ magic_found:
  		       __func__, uspi->s_fshift, uspi->s_fsize);
  		goto failed;
  	}
-+	/* the superblock is read in three sectors, see ubh_get_usb_third() */
-+	if (uspi->s_sbsize < 3 * UFS_SECTOR_SIZE) {
-+		pr_err("%s(): superblock size %u is too small\n",
-+		       __func__, uspi->s_sbsize);
++	if (uspi->s_fmask != ~(uspi->s_fsize - 1)) {
++		pr_err("%s(): fragment mask 0x%x does not match size %u\n",
++		       __func__, uspi->s_fmask, uspi->s_fsize);
 +		goto failed;
 +	}
  	if (uspi->s_fsize != block_size || uspi->s_sbsize != super_block_size) {
