@@ -162,6 +162,7 @@ jobs:
 
   freebsd:
     needs: vm
+    if: ${{ !cancelled() && needs.vm.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
