@@ -7,7 +7,7 @@ PATH=/sbin:/bin:/usr/sbin:/usr/bin; export PATH
 # fstab が無いので、device を名指しする
 mount -t ext2fs -u -o rw /dev/ld0d / 2>&1
 mount -t tmpfs tmpfs /var/shm
-(cd /dev && sh MAKEDEV ld1 ld2 ld3 ld4 ld5 ld6 ld7 ld8 ld9 > /dev/null 2>&1)
+(cd /dev && sh MAKEDEV ld1 ld2 ld3 ld4 ld5 ld6 ld7 ld8 ld9 fss0 > /dev/null 2>&1)
 M=$(cat /testmode); V=$(cat /testver); B=/$V; F=/var/shm/o
 echo "T# $V $M $(uname -v | cut -c1-70)"
 show() {	# dev label
@@ -30,7 +30,10 @@ fsckn() {	# dev label
 	$B/fsck_ffs -n -f /dev/r$1 > $F 2>&1; r=$?
 	echo "T $2 fsck -fn exit $r $(grep -vE '^\*\*|files,|^$' $F | head -4 | tr '\n' ';')"
 }
-mkdir -p /mnt /k1 /k2 /k3 || echo "T ROOT NOT WRITABLE"
+dmsg() {	# pattern label
+	dmesg | grep -E "$1" | tail -3 | sed "s/^/T $2 dmesg | /"
+}
+mkdir -p /mnt /k1 /k2 /k3 /r /s || echo "T ROOT NOT WRITABLE"
 case $M in
 clean)
 	for x in "ld1 ck" "ld2 suj" "ld3 acl" "ld4 eop"; do
@@ -72,6 +75,14 @@ kill)
 	for x in "ld1 ck" "ld2 suj" "ld3 nb"; do
 		set -- $x; n=$((n + 1))
 		mnt ${1}d "-o log" /k$n $2 || continue
+		if [ $2 = ck ]; then	# a chroot for "more", where ld3 is root
+			mkdir -p /k1/v /k1/dev; cp $B/fsck_ffs /k1/v/
+			for l in /libexec/ld.elf_so /usr/libexec/ld.elf_so $(ldd $B/fsck_ffs | awk '$2 == "=>" {print $3}'); do
+				mkdir -p /k1${l%/*}; cp $l /k1$l
+			done
+			cp /dev/MAKEDEV /k1/dev/; (cd /k1/dev && sh MAKEDEV std ld3 > /dev/null 2>&1)
+			echo "T kit $(cd /k1 && ls v lib dev/ld3d dev/rld3d 2>&1 | tr '\n' ' ' | cut -c1-120)"
+		fi
 		work /k$n; sync
 		(j=0; while :; do mkdir -p /k$n/w/$j; for k in 1 2 3 4 5 6 7 8 9; do dd if=/dev/zero of=/k$n/w/$j/$k bs=3000 count=$k 2>/dev/null; done; [ $((j % 3)) = 0 ] && rm -rf /k$n/w/$((j / 2)); j=$((j + 1)); done) &
 	done
@@ -113,6 +124,65 @@ check)
 		fsckn ${1}d $2
 		show ${1}d $2-after
 	done
+	;;
+more)
+	# ld1: fresh ck, snapshot while mounted with -o log
+	if mnt ld1d "-o log" /mnt snap; then
+		work /mnt
+		fssconfig fss0 /mnt /mnt/.snap > $F 2>&1; echo "T snap fssconfig exit $? $(tail -1 $F)"
+		$B/fsck_ffs -n -f /dev/rfss0 > $F 2>&1
+		echo "T snap fsck -fn of snapshot exit $? $(grep -vE '^\*\*|files,|^$' $F | head -4 | tr '\n' ';')"
+		mount -t ffs -r /dev/fss0 /s > $F 2>&1; r=$?
+		echo "T snap mount of snapshot exit $r $(tail -1 $F) files $(ls /s/nb 2>/dev/null | wc -l)"
+		[ $r = 0 ] && umount /s
+		fssconfig -u fss0; rm -f /mnt/.snap; um /mnt snap
+	fi
+	dmsg 'written since|replaying' snap
+	show ld1d snap; fsckn ld1d snap
+	# ld2: crashed ck, fsdb opened for write
+	show ld2d fsdb-crashed
+	echo quit | $B/fsdb -f /dev/rld2d > $F 2>&1; r=$?
+	grep -vE '^\*\*|^$' $F | head -6 | sed "s/^/T fsdb | /"; echo "T fsdb exit $r"
+	show ld2d fsdb-after; fsckn ld2d fsdb-after
+	mnt ld2d "" /mnt fsdb && { echo "T fsdb files $(ls /mnt/nb | wc -l)"; um /mnt fsdb; }
+	show ld2d fsdb; fsckn ld2d fsdb
+	# ld3: crashed ck with a bad superblock check hash, as the root:
+	# mounted read-only (the kernel takes a root with a bad check hash),
+	# fsck -p from inside it as at boot, then mount -u rw as rc does
+	show ld3d ckroot-crashed
+	if mnt ld3d "-r -f" /r ckroot-ro; then
+		dmsg 'replaying' ckroot-ro
+		chroot /r /v/fsck_ffs -p /dev/ld3d > $F 2>&1; r=$?
+		sed "s/^/T ckroot -p | /" $F | head -14; echo "T ckroot fsck -p exit $r"
+		mount -t ffs -u -o rw /dev/ld3d /r > $F 2>&1; echo "T ckroot mount -u rw exit $? $(tail -1 $F)"
+		dmsg 'replaying|log' ckroot-rw
+		echo "T ckroot files $(ls /r/nb | tr '\n' ' ' | cut -c1-60) w=$(ls /r/w 2>/dev/null | wc -l)"
+		mkdir -p /r/after && work /r/after
+		um /r ckroot
+	fi
+	show ld3d ckroot; fsckn ld3d ckroot
+	;;
+nw1)	# kernel without WAPBL, crashed ck with its journal
+	show ld1d nw-crashed
+	mnt ld1d "" /mnt nw-plain && um /mnt nw-plain
+	if mnt ld1d "-f" /mnt nw-force; then mkdir /mnt/nw; work /mnt/nw; um /mnt nw-force; fi
+	show ld1d nw-after
+	;;
+nw2)	# then back with WAPBL
+	show ld1d nw2-before
+	if ! mnt ld1d "" /mnt nw2; then
+		$B/fsck_ffs -p /dev/rld1d > $F 2>&1; r=$?
+		sed "s/^/T nw2 -p | /" $F | head -10; echo "T nw2 fsck -p exit $r"
+		mnt ld1d "" /mnt nw2
+	fi && { echo "T nw2 files nw=$(ls /mnt/nw/nb 2>/dev/null | wc -l)"; um /mnt nw2; }
+	dmsg 'replaying|written since' nw2
+	show ld1d nw2; fsckn ld1d nw2
+	;;
+stale)	# FreeBSD has fsck'd and tunefs'd a crashed ck that had our journal
+	show ld1d stale-before
+	if mnt ld1d "" /mnt stale; then mkdir /mnt/st; work /mnt/st; um /mnt stale; fi
+	dmsg 'written since|replaying' stale
+	show ld1d stale; fsckn ld1d stale
 	;;
 esac
 echo "T END"; sync; halt -p

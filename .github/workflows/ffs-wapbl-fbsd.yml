@@ -81,6 +81,12 @@ jobs:
             grep -E 'warning:' $HOME/k.log | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort -u > $HOME/kw.$v
             [ $v = ctl ] || { echo "new kernel warnings: $(comm -13 $HOME/kw.ctl $HOME/kw.$v | wc -l)"; comm -13 $HOME/kw.ctl $HOME/kw.$v; }
             cp $HOME/obj.$v/sys/arch/amd64/compile/GENERIC/netbsd $D/
+            # WAPBL の無い kernel (journal の在る disk に出会う試験)
+            printf 'include "arch/amd64/conf/GENERIC"\nno options WAPBL\n' > sys/arch/amd64/conf/NOWAPBL
+            ./build.sh -U -u -V BUILDID= -m amd64 -j4 -O $HOME/obj.$v -T $HOME/tools -D $HOME/dest kernel=NOWAPBL > $HOME/k2.log 2>&1 || { grep -E 'error' $HOME/k2.log | head -20; tail -30 $HOME/k2.log; exit 1; }
+            grep -E 'warning:' $HOME/k2.log | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort -u > $HOME/kw2.$v
+            [ $v = ctl ] || { echo "new NOWAPBL kernel warnings: $(comm -13 $HOME/kw2.ctl $HOME/kw2.$v | wc -l)"; comm -13 $HOME/kw2.ctl $HOME/kw2.$v; }
+            cp $HOME/obj.$v/sys/arch/amd64/compile/NOWAPBL/netbsd $D/netbsd.nowapbl
             git clean -fdxq sbin usr.sbin distrib sys/rump sys/modules
             cp -f sys/ufs/ufs/*.h $DEST/usr/include/ufs/ufs/; cp -f sys/ufs/ffs/*.h $DEST/usr/include/ufs/ffs/
             touch $HOME/stamp.$v; sleep 1
@@ -124,7 +130,7 @@ jobs:
           gunzip img/*.img.gz
           mkdir root res; B=https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/$(cat in/snap)/amd64/binary
           for s in base etc; do curl --retry 8 --retry-all-errors --retry-delay 30 -sSfL $B/sets/$s.tar.xz | sudo tar -xJpf - -C root; done
-          for v in ctl v1; do sudo mkdir -p root/$v; for p in fsck_ffs tunefs dumpfs; do sudo cp in/$v/$p root/$v/; done; sudo chmod 755 root/$v/*; done
+          for v in ctl v1; do sudo mkdir -p root/$v; for p in fsck_ffs tunefs dumpfs fsdb; do sudo cp in/$v/$p root/$v/; done; sudo chmod 755 root/$v/*; done
           sudo cp wapbl-fbsd/rc root/etc/rc
           H="sh wapbl-fbsd/host.sh"
           for v in ctl v1; do
@@ -145,9 +151,19 @@ jobs:
             cp res/$v-check-suj.img res/$v-check-sujlog.img
             cp res/$v-check-ck.img res/$v-check-ckfy.img; cp res/$v-check-nb.img res/$v-check-nbfy.img
             gzip -1 -c res/$v-check-ck.img > res/$v-killed-ck.img.gz
+            cp img/ck.img res/$v-more-snap.img; cp res/$v-check-ck.img res/$v-more-fsdb.img
+            cp res/$v-check-ckbad.img res/$v-more-ckroot.img
+            cp res/$v-check-ck.img res/$v-nw-nwck.img
             echo "::endgroup::"
             echo "::group::$v check"
             $H $v check res/$v-check-ck.img res/$v-check-suj.img res/$v-check-nb.img res/$v-check-ckbad.img res/$v-check-sujlog.img res/$v-check-ckfy.img res/$v-check-nbfy.img
+            echo "::endgroup::"
+            echo "::group::$v more"
+            $H $v more res/$v-more-snap.img res/$v-more-fsdb.img res/$v-more-ckroot.img
+            echo "::endgroup::"
+            echo "::group::$v nw"
+            K=netbsd.nowapbl $H $v nw1 res/$v-nw-nwck.img
+            $H $v nw2 res/$v-nw-nwck.img
             echo "::endgroup::"
           done
           for f in c-*.log; do echo "== $f"; tr -d '\r' < $f | grep -E '^T'; done
@@ -160,8 +176,66 @@ jobs:
             res
             c-*.log
 
-  freebsd:
+  # FreeBSD が、我々の journal の在る crash 後の image を fsck し tunefs する。
+  fbw:
     needs: vm
+    if: ${{ !cancelled() && needs.vm.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: wapbl-fbsd-res, path: r }
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15.0"
+          run: |
+            cc -o sbf wapbl-fbsd/sbf.c
+            mkdir st
+            for v in ctl v1; do
+              gunzip -c r/res/$v-killed-ck.img.gz > st/$v-stale-stale.img
+              m=$(mdconfig -a -t vnode -f st/$v-stale-stale.img)
+              echo "W $v before $(dumpfs /dev/$m | grep -E '^flags|metaspace' | tr '\n' ' ')"
+              r=0; fsck_ffs -y /dev/$m > n.txt 2>&1 || r=$?; echo "W $v fsck -y exit $r $(grep -vE '^\*\*|files,|^$' n.txt | head -4 | tr '\n' ';')"
+              tunefs -N disable /dev/$m 2>&1 | tail -1 | sed "s/^/W $v /"
+              tunefs -k 1000 /dev/$m 2>&1 | tail -1 | sed "s/^/W $v /"
+              echo "W $v after $(dumpfs /dev/$m | grep -E '^flags|metaspace' | tr '\n' ' ')"
+              mdconfig -d -u $m
+              ./sbf st/$v-stale-stale.img > st/$v-stale.ref
+            done
+            gzip -1 st/*.img
+      - uses: actions/upload-artifact@v4
+        with: { name: wapbl-fbsd-fbw, path: st, if-no-files-found: error, retention-days: 14 }
+
+  vm2:
+    needs: fbw
+    if: ${{ !cancelled() && needs.fbw.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        if: inputs.build_run == ''
+        with: { name: wapbl-fbsd-build, path: in }
+      - uses: actions/download-artifact@v4
+        if: inputs.build_run != ''
+        with: { name: wapbl-fbsd-build, path: in, run-id: '${{ inputs.build_run }}', github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@v4
+        with: { name: wapbl-fbsd-fbw, path: st }
+      - run: |
+          sudo apt-get -q update; sudo apt-get -qy install qemu-system-x86 e2fsprogs; sudo chmod 666 /dev/kvm
+          gunzip st/*.img.gz
+          mkdir root; B=https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/$(cat in/snap)/amd64/binary
+          for s in base etc; do curl --retry 8 --retry-all-errors --retry-delay 30 -sSfL $B/sets/$s.tar.xz | sudo tar -xJpf - -C root; done
+          for v in ctl v1; do sudo mkdir -p root/$v; for p in fsck_ffs tunefs dumpfs fsdb; do sudo cp in/$v/$p root/$v/; done; sudo chmod 755 root/$v/*; done
+          sudo cp wapbl-fbsd/rc root/etc/rc
+          for v in ctl v1; do sh wapbl-fbsd/host.sh $v stale st/$v-stale-stale.img; done
+          gzip -1 st/*.img
+      - uses: actions/upload-artifact@v4
+        with: { name: wapbl-fbsd-stale, path: st, if-no-files-found: error, retention-days: 14 }
+
+  freebsd:
+    needs: [vm, vm2]
     if: ${{ !cancelled() && needs.vm.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -171,16 +245,21 @@ jobs:
         with: { name: wapbl-fbsd-res, path: r }
       - uses: actions/download-artifact@v4
         with: { name: wapbl-fbsd-img, path: img }
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { name: wapbl-fbsd-stale, path: st }
       - uses: vmactions/freebsd-vm@v1
         with:
           release: "15.0"
           run: |
             cc -o sbf wapbl-fbsd/sbf.c
-            gunzip -f img/*.img.gz r/res/*.img.gz
-            for i in r/res/*-clean-*.img r/res/*-check-*.img; do
+            gunzip -f img/*.img.gz r/res/*.img.gz st/*.img.gz 2> /dev/null
+            for i in r/res/*-clean-*.img r/res/*-check-*.img r/res/*-more-*.img r/res/*-nw-*.img st/*-stale-*.img; do
+              [ -f $i ] || continue
               b=$(basename $i .img); n=${b##*-}
-              case $n in nb|nbfy) continue ;; tl|tn|ckbad) o=ck ;; sujlog|sujf) o=suj ;; ckfy) o=ck ;; *) o=$n ;; esac
-              ./sbf img/$o.img | grep -v '^clean' > a.txt; ./sbf $i > b.txt; grep -v '^clean' b.txt > c.txt
+              case $n in nb|nbfy) continue ;; tl|tn|ckbad|ckfy|snap|fsdb|ckroot|nwck) o=ck ;; sujlog|sujf) o=suj ;; *) o=$n ;; esac
+              if [ $n = stale ]; then grep -v '^clean' st/${b%%-*}-stale.ref > a.txt; o="FreeBSD's tunefs"; else ./sbf img/$o.img | grep -v '^clean' > a.txt; fi
+              ./sbf $i > b.txt; grep -v '^clean' b.txt > c.txt
               if cmp -s a.txt c.txt; then s="fields same as $o"; else s="FIELDS DIFFER from $o: $(diff a.txt c.txt | grep '^[<>]' | tr '\n' ';')"; fi
               echo "F == $b $s ($(grep '^clean' b.txt))"
               m=$(mdconfig -a -t vnode -f $i)

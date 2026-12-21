@@ -10,7 +10,7 @@ sudo chmod 666 r.raw
 D="-drive if=virtio,format=raw,file=r.raw"
 for i in "$@"; do D="$D -drive if=virtio,format=raw,file=$i"; done
 L=c-$V-$M.log; rm -f $L
-qemu-system-x86_64 -M q35 -enable-kvm -cpu host -smp 2 -m 2048 -kernel in/$V/netbsd \
+qemu-system-x86_64 -M q35 -enable-kvm -cpu host -smp 2 -m 2048 -kernel in/$V/${K:-netbsd} \
     -append "console=com root=ld0d rw" $D -display none -serial file:$L -monitor none -no-reboot &
 q=$!
 n=0
