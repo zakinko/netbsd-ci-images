@@ -1,0 +1,36 @@
+From 11df9a22eb71ffb2676f91c23dd8f6e65a33ad32 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Tue, 22 Dec 2026 08:25:22 +0900
+Subject: [PATCH 3/5] ufs: refuse a UFS1 fs_nsect or fs_npsect of zero
+
+When a block is freed or allocated on UFS1, adjust_free_blocks() finds
+its rotational position with ufs_cbtorpos(), which divides by fs_nsect,
+and outside the Sun layout by fs_npsect as well.  Neither is checked,
+and 0 divides by zero on the first write.
+
+ufs_read_cylinder_structures() already refuses an fs_spc of 0 for the
+same macros at mount.  Refuse these there too.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ufs/super.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/fs/ufs/super.c b/fs/ufs/super.c
+index c1074452e8..d92e445da6 100644
+--- a/fs/ufs/super.c
++++ b/fs/ufs/super.c
+@@ -516,6 +516,10 @@ static bool ufs_cg_maps_fit(struct super_block *sb,
+ 	/* adjust_free_blocks() indexes these by ufs_cbtocylno() */
+ 	if (!uspi->s_spc)
+ 		return false;
++	/* and ufs_cbtorpos() divides by these */
++	if (!uspi->s_nsect ||
++	    (!(UFS_SB(sb)->s_flags & UFS_CG_SUN) && !uspi->s_npsect))
++		return false;
+ 	ncyl = (u64)(uspi->s_fpg - 1) * uspi->s_nspf / uspi->s_spc + 1;
+ 	return ufs_cg_map_fits(fs32_to_cpu(sb, ucg->cg_btotoff),
+ 			       ncyl * 4, end) &&
+-- 
+2.54.0 (Apple Git-157)
+

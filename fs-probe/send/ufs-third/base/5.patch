@@ -1,0 +1,58 @@
+From dce8b671baa89044fcd4fbcdd9f4b6ea1d8114f8 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Tue, 22 Dec 2026 04:07:05 +0900
+Subject: [PATCH 1/4] ufs: compare the 64-bit cylinder group number when
+ freeing
+
+ufs_free_fragments() and ufs_free_blocks() store the group number of
+the fragment in an unsigned int before comparing it with fs_ncg.  A
+UFS2 block pointer 2^32 groups past the end wraps into range, and the
+fragments at the same offset in a group that exists are marked free
+without any message.
+
+Compare the 64-bit value ufs_dtog() returns.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ufs/balloc.c | 12 ++++++------
+ 1 file changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/fs/ufs/balloc.c b/fs/ufs/balloc.c
+index 628edfde3a..430a6a8955 100644
+--- a/fs/ufs/balloc.c
++++ b/fs/ufs/balloc.c
+@@ -78,12 +78,12 @@ void ufs_free_fragments(struct inode *inode, u64 fragment, unsigned count)
+ 
+ 	mutex_lock(&UFS_SB(sb)->s_lock);
+ 	
+-	cgno = ufs_dtog(uspi, fragment);
+-	bit = ufs_dtogd(uspi, fragment);
+-	if (cgno >= uspi->s_ncg) {
++	if (ufs_dtog(uspi, fragment) >= uspi->s_ncg) {
+ 		ufs_panic (sb, "ufs_free_fragments", "freeing blocks are outside device");
+ 		goto failed;
+ 	}
++	cgno = ufs_dtog(uspi, fragment);
++	bit = ufs_dtogd(uspi, fragment);
+ 		
+ 	ucpi = ufs_load_cylinder (sb, cgno);
+ 	if (!ucpi) 
+@@ -167,12 +167,12 @@ void ufs_free_blocks(struct inode *inode, u64 fragment, unsigned count)
+ 	
+ do_more:
+ 	overflow = 0;
+-	cgno = ufs_dtog(uspi, fragment);
+-	bit = ufs_dtogd(uspi, fragment);
+-	if (cgno >= uspi->s_ncg) {
++	if (ufs_dtog(uspi, fragment) >= uspi->s_ncg) {
+ 		ufs_panic (sb, "ufs_free_blocks", "freeing blocks are outside device");
+ 		goto failed_unlock;
+ 	}
++	cgno = ufs_dtog(uspi, fragment);
++	bit = ufs_dtogd(uspi, fragment);
+ 	end_bit = bit + count;
+ 	if (end_bit > uspi->s_fpg) {
+ 		overflow = bit + count - uspi->s_fpg;
+-- 
+2.54.0 (Apple Git-157)
+

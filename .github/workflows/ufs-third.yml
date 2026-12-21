@@ -1,0 +1,127 @@
+name: UFS の superblock と cg の値、三つ目の組
+
+# 手で回すだけ。base = linux-next + cssize-more 1〜4 + ufs-more 1〜4、
+# fix = base + ufs-third の当て物。細工ごとに VM を起こし直す。
+on:
+  workflow_dispatch:
+    inputs:
+      kernels: { description: '起こす kernel', default: 'base fix' }
+      big: { description: '2 TiB 余りの UFS2 も試す', default: 'yes' }
+
+concurrency: { group: ufs-third, cancel-in-progress: true }
+
+jobs:
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15.0"
+          run: |
+            set -e
+            mk() {
+              i=$1; shift; truncate -s 320M $i; md=$(mdconfig -a -t vnode -f $i)
+              newfs "$@" /dev/$md > /dev/null
+              mkdir -p m; mount /dev/$md m; mkdir -p m/d/x
+              head -c 1000 /dev/random > m/f; head -c 9000 /dev/random > m/g; umount m
+              echo "== $i"; dumpfs /dev/$md | head -14; mdconfig -d -u $md
+            }
+            for o in 1 2; do mk fbsd-ufs$o-f512.img -O $o -b 4096 -f 512 -c 2048 -s 524288; done
+            mk fbsd-ufs2-f512t.img -O 2 -b 4096 -f 512 -c 2048 -s 520000
+      - uses: actions/upload-artifact@v4
+        with: { name: ufs-third-img, path: '*.img', retention-days: 7, if-no-files-found: error }
+
+  linux:
+    needs: images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: ufs-third-img, path: in }
+      - uses: actions/cache@v4
+        with: { path: ~/.cache/ccache, key: 'ufs-third-ccache-${{ github.run_id }}', restore-keys: 'ufs-more-ccache-' }
+      - run: |
+          sudo apt-get -q update
+          sudo apt-get -qy install virtme-ng qemu-system-x86 flex bison bc libelf-dev libssl-dev dwarves ccache ufsutils
+          sudo chmod 666 /dev/kvm
+          git clone -q --depth 1 https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git $HOME/linux
+          git -C $HOME/linux log -1 --format='%H %ad %s'
+          git clone -q --depth 1 https://git.kernel.org/pub/scm/devel/sparse/sparse.git $HOME/sp && make -s -C $HOME/sp && sudo make -s -C $HOME/sp PREFIX=/usr/local install
+          which sparse; sparse --version
+      - name: 2 TiB 余りの UFS2 を作る
+        if: inputs.big == 'yes'
+        run: |
+          set -e
+          mkdir -p out/img; df -h .
+          truncate -s $((2199023255552 + 68719476736)) $HOME/big0.img
+          d=$(sudo losetup -f --show $HOME/big0.img)
+          time sudo mkfs.ufs -O 2 -b 4096 -f 512 -i 1048576 $d > $HOME/mkfs.log 2>&1 || { tail -20 $HOME/mkfs.log; exit 1; }
+          tail -3 $HOME/mkfs.log
+          sudo dumpfs.ufs $d | head -14 || true
+          sudo losetup -d $d; sudo chown $USER $HOME/big0.img; du -h $HOME/big0.img
+      - name: 建てる
+        run: |
+          set -e
+          cd $HOME/linux
+          export CCACHE_DIR=$HOME/.cache/ccache CCACHE_MAXSIZE=2G CCACHE_COMPILERCHECK=content
+          export KBUILD_BUILD_TIMESTAMP=2026-12-22 KBUILD_BUILD_USER=ci KBUILD_BUILD_HOST=ci
+          make() { command make CC='ccache gcc' "$@"; }
+          P=$GITHUB_WORKSPACE/fs-probe/send/ufs-third
+          ap() { patch -p1 -F0 -f -i $1 < /dev/null | tee $HOME/p; if grep -E 'fuzz|FAILED|rej' $HOME/p; then exit 1; fi; }
+          w() { touch fs/ufs/*.c; make W=1 C=2 fs/ufs/ > $HOME/w-$1 2>&1; echo "$1: CHECK lines $(grep -c ' CHECK ' $HOME/w-$1), CC lines $(grep -c ' CC ' $HOME/w-$1)"; grep -E 'warning:|error:' $HOME/w-$1 | sed -E 's/:[0-9]+(:[0-9]+)?:/:/' | sort -u > $HOME/ws-$1 || true; }
+          make -s x86_64_defconfig kvm_guest.config
+          scripts/config -e BLK_DEV_LOOP -e MISC_FILESYSTEMS -e UFS_FS -e UFS_FS_WRITE -e TMPFS -e KASAN -e KASAN_GENERIC \
+            -e UBSAN -e UBSAN_BOUNDS -e UBSAN_SHIFT -e UBSAN_DIV_ZERO
+          make -s olddefconfig; grep -E 'CONFIG_UFS_FS|CONFIG_KASAN=|CONFIG_UBSAN' .config
+          make -s -j$(nproc) prepare
+          w next
+          for x in 1 2 3 4 5 6 7 8; do ap $P/base/$x.patch; done; w base
+          make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-base
+          for x in 1 2 3 4 5; do ap $P/$x.patch; done; w fix
+          make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-fix
+          for x in next base fix; do echo "== $x: $(wc -l < $HOME/ws-$x) warnings"; done
+          echo "new in fix against base:"; comm -13 $HOME/ws-base $HOME/ws-fix
+          echo "new in base against next:"; comm -13 $HOME/ws-next $HOME/ws-base
+          cat $HOME/ws-base
+          ccache -s | head -8
+      - name: 起こす
+        run: |
+          mkdir -p out/img out/log && cp in/*.img out/img/
+          u2="0 sb:sbsize:512 sb:sbsize:1024 sb:fpg:0 sb:ipg:0 sb:spc:0 sb:nsect:0
+              cg:nclusterblks:0 cg:nclusterblks:1 cg:initediblk:0 I as:44bsd as:44bsd:inopb"
+          u1="0 sb:sbsize:512 sb:sbsize:1024 sb:fpg:0 sb:ipg:0 sb:spc:0 sb:nsect:0 sb:npsect:0
+              cg:nclusterblks:0 as:ufs2 as:ufs2:inopb"
+          u2t="0 T"
+          ub="B0 H"
+          ts="ufs2 ufs1 ufs2t"; [ "${{ inputs.big }}" = yes ] && ts="$ts big"
+          for k in ${{ inputs.kernels }}; do
+            s=out/$k.txt; : > $s
+            for t in $ts; do
+              case $t in ufs2) cs=$u2 ;; ufs1) cs=$u1 ;; ufs2t) cs=$u2t ;; big) cs=$ub ;; esac
+              for c in $cs; do
+                l=out/log/$k-$t-$(echo $c | tr ':' '_').log
+                r=0; to=150
+                if [ $t = big ]; then cp --sparse=always $HOME/big0.img out/img/big.img; to=900; fi
+                timeout $to vng -v --run $HOME/bz-$k --user root --memory 2G --cpus 2 --append kasan_multi_shot --rwdir=$PWD/out \
+                  -- sh $PWD/fs-probe/send/ufs-third/guest.sh $PWD/out/img $t $c < /dev/null > $l 2>&1 || r=$?
+                { echo "## $k $t $c (exit $r)"
+                  grep -a '^R: ' $l | cut -c1-200
+                  echo "   KASAN $(grep -ac 'BUG: KASAN' $l) UBSAN $(grep -ac 'UBSAN:' $l) Oops $(grep -acE 'Oops:|general protection|divide error|BUG: unable|BUG: kernel NULL' $l) WARNING $(grep -ac 'WARNING:' $l)"
+                  grep -aE 'BUG: KASAN|UBSAN:|Oops:|general protection|divide error|BUG: unable|BUG: kernel NULL|WARNING:|ufs|UFS|Read of size|Write of size|RIP:|beyond end|I/O error' $l \
+                    | grep -av '^R: ' | grep -avE 'Linux version|Command line|Speculative Return' | head -10 | cut -c1-200 | sed 's/^/    | /'
+                } | tee -a $s
+                if [ $t = big ]; then
+                  fsck.ufs -n out/img/big.img 2>&1 | tail -8 | sed 's/^/    fsck| /' | tee -a $s
+                  rm -f out/img/big.img
+                fi
+              done
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: ufs-third-out, path: 'out/*.txt', retention-days: 7 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: ufs-third-log, path: 'out/log', retention-days: 7 }

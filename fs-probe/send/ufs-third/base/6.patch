@@ -1,0 +1,39 @@
+From fec2223fbd724d8a65ac82288f62d4bf927b9428 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Tue, 22 Dec 2026 04:07:14 +0900
+Subject: [PATCH 2/4] ufs: refuse an fs_cgsize larger than a block
+
+ufs_read_cylinder() reads fs_cgsize bytes of a cylinder group into
+the UFS_MAXFRAG buffer heads of struct ufs_buffer_head, and nothing
+bounds fs_cgsize.  A larger value writes buffer head pointers past the
+array and past the end of struct ufs_cg_private_info.
+
+newfs keeps the cylinder group within a block, and FreeBSD refuses an
+fs_cgsize larger than fs_bsize at mount.  Do the same.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ufs/super.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/fs/ufs/super.c b/fs/ufs/super.c
+index ecf422e418..d3e6cd5602 100644
+--- a/fs/ufs/super.c
++++ b/fs/ufs/super.c
+@@ -1181,6 +1181,13 @@ magic_found:
+ 	uspi->s_postbloff = fs32_to_cpu(sb, usb3->fs_postbloff);
+ 	uspi->s_rotbloff = fs32_to_cpu(sb, usb3->fs_rotbloff);
+ 
++	/* ufs_read_cylinder() reads fs_cgsize into UFS_MAXFRAG buffers */
++	if (uspi->s_cgsize > uspi->s_bsize) {
++		pr_err("%s(): cylinder group size %u is larger than a block\n",
++		       __func__, uspi->s_cgsize);
++		goto failed;
++	}
++
+ 	uspi->s_root_blocks = mul_u64_u32_div(uspi->s_dsize,
+ 					      uspi->s_minfree, 100);
+ 	if (uspi->s_minfree <= 5) {
+-- 
+2.54.0 (Apple Git-157)
+
