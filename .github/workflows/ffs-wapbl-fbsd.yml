@@ -1,0 +1,231 @@
+name: FreeBSD の UFS に WAPBL (ffs-wapbl-fbsd)
+# FreeBSD 15.0 が作った UFS2 (check hash、SU+J、NFSv4 ACL、後ろに隙間) に
+# NetBSD で -o log と tunefs -l を使い、正常に外した後と、書いている最中に
+# 落として fsck_ffs -p をかけた後に、FreeBSD の欄と flags が元に戻るかを見る。
+# 対照 (ctl) は branch の一つ前 (check hash v8 + SUJ v5)。atf は ctl と v1 の両方。
+on:
+  workflow_dispatch:
+    inputs:
+      branch: { description: '試す branch (一つ前が対照)', type: string, default: 'ffs-wapbl-fbsd-v1' }
+      build_run: { description: '建てた run (空なら建てる)', type: string, default: '' }
+      atf: { description: 'atf も回す', type: boolean, default: true }
+permissions: { contents: read, actions: read }
+concurrency: { group: ffs-wapbl-fbsd, cancel-in-progress: true }
+jobs:
+  img:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15.0"
+          run: |
+            set -e
+            cc -o sbf wapbl-fbsd/sbf.c
+            mkdir img
+            for x in "ck 96m -O2" "suj 128m -O2 -U -j" "acl 96m -O2" "eop 96m -O2 -s 131072"; do
+              set -- $x; n=$1; s=$2; shift 2
+              truncate -s $s img/$n.img; m=$(mdconfig -a -t vnode -f img/$n.img)
+              newfs "$@" /dev/$m > /dev/null
+              [ $n = acl ] && tunefs -N enable /dev/$m > /dev/null
+              mount /dev/$m /mnt; mkdir /mnt/seed; cp -R /etc /mnt/seed/; umount /mnt
+              echo "I == $n $(dumpfs /dev/$m | grep -E '^flags')"
+              dumpfs /dev/$m | grep -E 'metaspace|providersize|unrefs' | head -3 | sed "s/^/I $n /" || true
+              mdconfig -d -u $m
+              ./sbf img/$n.img > img/$n.sbf; sed "s/^/I $n /" img/$n.sbf | grep -vE 'sparecon64\[([1-9]|1[01])\] 0$'
+            done
+            ./sbf img/ck.img fsmnt > img/fsmnt.off; echo "I fs_fsmnt at $(cat img/fsmnt.off)"
+            gzip -1 img/*.img
+      - uses: actions/upload-artifact@v4
+        with: { name: wapbl-fbsd-img, path: img, if-no-files-found: error, retention-days: 7 }
+
+  build:
+    if: inputs.build_run == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - run: |
+          sudo apt-get -q update; sudo apt-get -qy install zlib1g-dev
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          git clone -q --filter=blob:none -b ${{ inputs.branch }} https://github.com/zakinko/NetBSD-src.git $HOME/src
+          git -C $HOME/src log -3 --format='%H %s'
+          echo "BASE=$(git -C $HOME/src rev-parse ${{ inputs.branch }}~5)" >> $GITHUB_ENV
+      - uses: actions/cache/restore@v4
+        id: tools
+        with: { path: ~/tools, key: 'netbsd-tools-gcc-amd64-ck-${{ env.BASE }}' }
+      - name: 道具
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          cd $HOME/src; git checkout -q $BASE
+          ./build.sh -U -u -m amd64 -j4 -O $HOME/obj -T $HOME/tools -D $HOME/dest tools > $HOME/tools.log 2>&1 || { tail -60 $HOME/tools.log; exit 1; }
+          git checkout -q ${{ inputs.branch }}
+      - uses: actions/cache/save@v4
+        if: steps.tools.outputs.cache-hit != 'true'
+        with: { path: ~/tools, key: 'netbsd-tools-gcc-amd64-ck-${{ env.BASE }}' }
+      - name: ctl と v1
+        run: |
+          cd $HOME/src
+          DEST=$HOME/dest; mkdir -p $DEST $GITHUB_WORKSPACE/out
+          SNAP=$(curl -fsSL https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/ | grep -oE '20[0-9]{12}Z' | sort -u | tail -1)
+          echo $SNAP > $GITHUB_WORKSPACE/out/snap
+          for s in base comp; do curl -sSfL https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/$SNAP/amd64/binary/sets/$s.tar.xz | tar -xJf - -C $DEST; done
+          chmod -R u+w $DEST/usr/include
+          rc=0
+          for v in ctl v1; do
+            case $v in ctl) git checkout -q ${{ inputs.branch }}~1 ;; v1) git checkout -q ${{ inputs.branch }} ;; esac
+            git log -1 --format="$v %H %s"
+            D=$GITHUB_WORKSPACE/out/$v; mkdir -p $D
+            ./build.sh -U -u -V BUILDID= -m amd64 -j4 -O $HOME/obj.$v -T $HOME/tools -D $HOME/dest kernel=GENERIC > $HOME/k.log 2>&1 || { grep -E 'error' $HOME/k.log | head -20; tail -30 $HOME/k.log; exit 1; }
+            grep -E 'warning:' $HOME/k.log | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort -u > $HOME/kw.$v
+            [ $v = ctl ] || { echo "new kernel warnings: $(comm -13 $HOME/kw.ctl $HOME/kw.$v | wc -l)"; comm -13 $HOME/kw.ctl $HOME/kw.$v; }
+            cp $HOME/obj.$v/sys/arch/amd64/compile/GENERIC/netbsd $D/
+            git clean -fdxq sbin usr.sbin distrib sys/rump sys/modules
+            cp -f sys/ufs/ufs/*.h $DEST/usr/include/ufs/ufs/; cp -f sys/ufs/ffs/*.h $DEST/usr/include/ufs/ffs/
+            touch $HOME/stamp.$v; sleep 1
+            L="sbin/fsck_ffs sbin/fsdb sbin/tunefs sbin/resize_ffs sbin/fsirand usr.sbin/dumpfs sys/rump/fs/lib/libffs"
+            [ $v = v1 ] && L="$L distrib/utils/x_fsck_ffs sys/modules/ffs sbin/newfs usr.sbin/makefs sbin/dump"
+            for d in $L; do
+              r=0; (cd $d && $HOME/tools/bin/nbmake-amd64 -j4 MKMAN=no dependall) > $HOME/l 2>&1 || r=$?
+              grep -E 'warning:|error:' $HOME/l | sort -u || true
+              [ $r = 0 ] || { grep -vE '^\s|^---|^#' $HOME/l | tail -25 | cut -c1-300; rc=1; }
+              echo "BUILD $v $d exit $r"
+            done
+            for b in sbin/fsck_ffs sbin/fsdb sbin/tunefs sbin/resize_ffs sbin/fsirand usr.sbin/dumpfs; do
+              f=$(find $b $HOME/obj.$v -path "*$b/*" -name $(basename $b) -type f -perm -u+x -newer $HOME/stamp.$v 2>/dev/null | head -1)
+              [ -n "$f" ] || { echo "no $b"; exit 1; }
+              cp $f $D/
+            done
+            cp $(find sys/rump/fs/lib/libffs $HOME/obj.$v -name 'librumpfs_ffs.so.*[0-9]' -type f -newer $HOME/stamp.$v | head -1) $D/librumpfs_ffs.so
+            sha256sum $D/*
+          done
+          exit $rc
+      - uses: actions/upload-artifact@v4
+        with: { name: wapbl-fbsd-build, path: out, if-no-files-found: error, retention-days: 14 }
+
+  vm:
+    needs: [img, build]
+    if: ${{ !cancelled() && needs.img.result == 'success' && (needs.build.result == 'success' || inputs.build_run != '') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        if: inputs.build_run == ''
+        with: { name: wapbl-fbsd-build, path: in }
+      - uses: actions/download-artifact@v4
+        if: inputs.build_run != ''
+        with: { name: wapbl-fbsd-build, path: in, run-id: '${{ inputs.build_run }}', github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@v4
+        with: { name: wapbl-fbsd-img, path: img }
+      - run: |
+          sudo apt-get -q update; sudo apt-get -qy install qemu-system-x86 e2fsprogs; sudo chmod 666 /dev/kvm
+          gunzip img/*.img.gz
+          mkdir root res; B=https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/$(cat in/snap)/amd64/binary
+          for s in base etc; do curl -sSfL $B/sets/$s.tar.xz | sudo tar -xJpf - -C root; done
+          for v in ctl v1; do sudo mkdir -p root/$v; for p in fsck_ffs tunefs dumpfs; do sudo cp in/$v/$p root/$v/; done; sudo chmod 755 root/$v/*; done
+          sudo cp wapbl-fbsd/rc root/etc/rc
+          H="sh wapbl-fbsd/host.sh"
+          for v in ctl v1; do
+            echo "::group::$v clean"
+            for n in ck suj acl eop; do cp img/$n.img res/$v-clean-$n.img; done
+            cp img/ck.img res/$v-clean-tl.img; cp img/ck.img res/$v-clean-tn.img; truncate -s 96m res/$v-clean-nb.img
+            $H $v clean res/$v-clean-ck.img res/$v-clean-suj.img res/$v-clean-acl.img res/$v-clean-eop.img res/$v-clean-tl.img res/$v-clean-tn.img res/$v-clean-nb.img
+            echo "::endgroup::"
+            echo "::group::$v kill"
+            cp img/ck.img res/$v-check-ck.img; cp img/suj.img res/$v-check-suj.img; truncate -s 96m res/$v-check-nb.img
+            $H $v kill res/$v-check-ck.img res/$v-check-suj.img res/$v-check-nb.img
+            # superblock の書き込みが途中で切れた形: fs_fsmnt の 1 byte を変えて hash を合わなくする。
+            cp res/$v-check-ck.img res/$v-check-ckbad.img
+            o=$((65536 + $(cat img/fsmnt.off) + 5))
+            printf 'Z' | dd of=res/$v-check-ckbad.img bs=1 seek=$o conv=notrunc 2> /dev/null
+            cmp -l res/$v-check-ck.img res/$v-check-ckbad.img | head -3
+            gzip -1 -c res/$v-check-ck.img > res/$v-killed-ck.img.gz
+            echo "::endgroup::"
+            echo "::group::$v check"
+            $H $v check res/$v-check-ck.img res/$v-check-suj.img res/$v-check-nb.img res/$v-check-ckbad.img
+            echo "::endgroup::"
+          done
+          for f in c-*.log; do echo "== $f"; tr -d '\r' < $f | grep -E '^T'; done
+          gzip -1 res/*.img
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wapbl-fbsd-res
+          retention-days: 14
+          path: |
+            res
+            c-*.log
+
+  freebsd:
+    needs: vm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: wapbl-fbsd-res, path: r }
+      - uses: actions/download-artifact@v4
+        with: { name: wapbl-fbsd-img, path: img }
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15.0"
+          run: |
+            cc -o sbf wapbl-fbsd/sbf.c
+            gunzip -f img/*.img.gz r/res/*.img.gz
+            for i in r/res/*-clean-*.img r/res/*-check-*.img; do
+              b=$(basename $i .img); n=${b##*-}
+              case $n in nb) continue ;; tl|tn|ckbad) o=ck ;; *) o=$n ;; esac
+              ./sbf img/$o.img | grep -v '^clean' > a.txt; ./sbf $i > b.txt; grep -v '^clean' b.txt > c.txt
+              if cmp -s a.txt c.txt; then s="fields same as $o"; else s="FIELDS DIFFER from $o: $(diff a.txt c.txt | grep '^[<>]' | tr '\n' ';')"; fi
+              echo "F == $b $s ($(grep '^clean' b.txt))"
+              m=$(mdconfig -a -t vnode -f $i)
+              echo "F $b $(dumpfs /dev/$m | grep -E '^flags')"
+              r=0; fsck_ffs -n -f /dev/$m > n.txt 2>&1 || r=$?
+              echo "F $b fsck -fn exit $r, $(grep -cE 'INCORRECT|BAD|MISSING|UNREF|UNALLOC|WRONG|DUP|ZERO|PARTIALLY|CHECK.HASH' n.txt) complaints $(grep -vE '^\*\*|files,|^$' n.txt | head -4 | tr '\n' ';')"
+              if mount -o ro /dev/$m /mnt 2> m.txt; then echo "F $b ro mount ok: $(ls /mnt | tr '\n' ' ')"; umount /mnt; else echo "F $b ro mount FAILED $(cat m.txt)"; fi
+              mdconfig -d -u $m
+            done
+
+  atf:
+    needs: build
+    if: ${{ !cancelled() && inputs.atf && (needs.build.result == 'success' || inputs.build_run != '') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        if: inputs.build_run == ''
+        with: { name: wapbl-fbsd-build, path: ffs-ckhash }
+      - uses: actions/download-artifact@v4
+        if: inputs.build_run != ''
+        with: { name: wapbl-fbsd-build, path: ffs-ckhash, run-id: '${{ inputs.build_run }}', github-token: '${{ github.token }}' }
+      - name: VM
+        run: |
+          cp wapbl-fbsd/atf.sh ffs-ckhash/atf-w.sh
+          sudo apt-get update -qq; sudo apt-get install -y -qq qemu-system-x86 netcat-openbsd
+          sudo chmod 666 /dev/kvm
+          B=https://github.com/${{ github.repository }}/releases/download/images
+          curl -fsSL -O $B/amd64-11.0.qcow2; curl -fsSL -O $B/amd64-11.0.qemu
+          EXTRAARGS="-cpu host" KEEP=1 DIR=. sh runvm.sh amd64-11.0 2222
+      - name: ctl と v1 の atf
+        run: |
+          SNAP=$(cat ffs-ckhash/snap)
+          SSH=$(cat ./amd64-11.0.ssh)
+          alive() { n=0; until $SSH true 2>/dev/null; do n=$((n+1)); [ $n -gt 90 ] && return 1; sleep 5; done; }
+          reboot_in() { $SSH "$1; (sleep 5; sync; sync; /sbin/reboot -q) >/dev/null 2>&1 &" || true; sleep 40; alive; }
+          (cd ffs-ckhash && tar cf - .) | $SSH 'mkdir -p /root/p/ck && cd /root/p/ck && tar xf -'
+          reboot_in "sh /root/p/ck/upgrade.sh $SNAP kernel"; $SSH uname -v
+          reboot_in "sh /root/p/ck/upgrade.sh $SNAP userland"; $SSH uname -v
+          for v in ctl v1; do
+            reboot_in "sh /root/p/ck/install.sh $v"; $SSH uname -v
+            $SSH sh /root/p/ck/atf-w.sh $v | tee $v-atf.txt
+          done
+          diff ctl-atf.txt v1-atf.txt || true
+      - name: VM を止める
+        if: always()
+        run: |
+          DIR=. sh stopvm.sh amd64-11.0 || true; tail -40 amd64-11.0.console.log || true
+          mkdir -p after; mv *-atf.txt amd64-11.0.console.log after/ 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: wapbl-fbsd-atf, retention-days: 14, path: after }

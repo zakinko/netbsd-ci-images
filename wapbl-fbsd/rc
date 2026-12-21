@@ -1,0 +1,93 @@
+#!/bin/sh
+# /etc/rc として走る。ld0 が root (ext2)、ld1.. が試す image。
+# /testmode: clean (-o log で書いて umount)、kill (書いている最中にホストが
+# qemu を殺す)、check (kill の後の image を起動時と同じ fsck_ffs -p にかける)。
+# /testver: ctl か v1。/ctl と /v1 にそれぞれの fsck_ffs tunefs dumpfs が在る。
+PATH=/sbin:/bin:/usr/sbin:/usr/bin; export PATH
+mount -u -o rw / 2>&1
+mount -t tmpfs tmpfs /var/shm
+(cd /dev && sh MAKEDEV ld1 ld2 ld3 ld4 ld5 ld6 ld7 > /dev/null 2>&1)
+M=$(cat /testmode); V=$(cat /testver); B=/$V; F=/var/shm/o
+echo "T# $V $M $(uname -v | cut -c1-70)"
+show() {	# dev label
+	$B/dumpfs -s /dev/r$1 > $F 2>&1
+	grep -iE '^flags|clean|journal|wapbl|log' $F | head -6 | sed "s/^/T $2 dumpfs | /"
+}
+work() {	# dir
+	mkdir -p $1/nb/a/b && cp /bin/ls $1/nb/a/b/
+	i=0; while [ $i -lt 100 ]; do echo $i > $1/nb/f$i; i=$((i + 1)); done
+	rm -f $1/nb/f1*; mv $1/nb/a/b $1/nb/b
+}
+mnt() {	# dev opts dir label
+	mount -t ffs $2 /dev/$1 $3 > $F 2>&1; r=$?
+	echo "T $4 mount '$2' exit $r $(tail -1 $F)"; return $r
+}
+um() {	# dir label
+	umount $1 > $F 2>&1; echo "T $2 umount exit $? $(tail -1 $F)"
+}
+fsckn() {	# dev label
+	$B/fsck_ffs -n -f /dev/r$1 > $F 2>&1; r=$?
+	echo "T $2 fsck -fn exit $r $(grep -vE '^\*\*|files,|^$' $F | head -4 | tr '\n' ';')"
+}
+mkdir -p /mnt /k1 /k2 /k3
+case $M in
+clean)
+	for x in "ld1 ck" "ld2 suj" "ld3 acl" "ld4 eop"; do
+		set -- $x
+		if mnt ${1}d "-o log" /mnt $2; then
+			mount | grep ' /mnt ' | sed "s/^/T $2 | /"
+			show ${1}d $2-mounted
+			work /mnt; um /mnt $2
+		fi
+		show ${1}d $2
+		fsckn ${1}d $2
+	done
+	$B/tunefs -l 2m /dev/rld5d > $F 2>&1; echo "T tl tunefs -l exit $? $(tail -1 $F)"
+	show ld5d tl-tunefs
+	mnt ld5d "-o log" /mnt tl && { work /mnt; um /mnt tl; }
+	show ld5d tl; fsckn ld5d tl
+	$B/tunefs -l 2m /dev/rld6d > $F 2>&1; echo "T tn tunefs -l exit $? $(tail -1 $F)"
+	mnt ld6d "" /mnt tn && { work /mnt; um /mnt tn; }
+	show ld6d tn; fsckn ld6d tn
+	newfs -O2 /dev/rld7d > $F 2>&1; echo "T nb newfs exit $?"
+	for k in 1 2; do
+		mnt ld7d "-o log" /mnt nb$k && { mkdir /mnt/$k; work /mnt/$k; um /mnt nb$k; }
+		show ld7d nb$k
+	done
+	fsckn ld7d nb
+	;;
+kill)
+	newfs -O2 /dev/rld3d > $F 2>&1; echo "T nb newfs exit $?"
+	n=0
+	for x in "ld1 ck" "ld2 suj" "ld3 nb"; do
+		set -- $x; n=$((n + 1))
+		mnt ${1}d "-o log" /k$n $2 || continue
+		work /k$n; sync
+		(j=0; while :; do mkdir -p /k$n/w/$j; for k in 1 2 3 4 5 6 7 8 9; do dd if=/dev/zero of=/k$n/w/$j/$k bs=3000 count=$k 2>/dev/null; done; [ $((j % 3)) = 0 ] && rm -rf /k$n/w/$((j / 2)); j=$((j + 1)); done) &
+	done
+	sleep 8; echo "T KILLME"; sleep 600
+	;;
+check)
+	for x in "ld1 ck" "ld2 suj" "ld3 nb" "ld4 ckbad"; do
+		set -- $x
+		show ${1}d $2-crashed
+		if [ $2 = ckbad ]; then
+			mnt ${1}d "" /mnt $2-before-fsck && um /mnt $2-before-fsck
+		fi
+		$B/fsck_ffs -p /dev/r${1}d > $F 2>&1; r=$?
+		sed "s/^/T $2 -p | /" $F | head -14; echo "T $2 fsck -p exit $r"
+		if [ $r != 0 ]; then
+			$B/fsck_ffs -y /dev/r${1}d > $F 2>&1; r=$?
+			grep -vE '^\*\*|files,|^$' $F | head -8 | sed "s/^/T $2 -y | /"; echo "T $2 fsck -y exit $r"
+		fi
+		show ${1}d $2-fsck
+		if mnt ${1}d "" /mnt $2; then
+			echo "T $2 files $(ls /mnt/nb | tr '\n' ' ' | cut -c1-60) w=$(ls /mnt/w 2>/dev/null | wc -l)"
+			um /mnt $2
+		fi
+		fsckn ${1}d $2
+		show ${1}d $2-after
+	done
+	;;
+esac
+echo "T END"; sync; halt -p
