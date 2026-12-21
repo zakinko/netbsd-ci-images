@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
 Date: Mon, 14 Dec 2026 23:59:36 +0900
-Subject: [PATCH 4/4] fs/ntfs3: read the volume label from $Volume when it is
+Subject: [PATCH 4/5] fs/ntfs3: read the volume label from $Volume when it is
  asked for
 
 The label is cached in a char[FSLABEL_MAX], but $AttrDef allows 128

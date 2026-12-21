@@ -122,6 +122,13 @@ except OSError as e:
 		um; kdmesg 10
 		losetup -d $p
 	done
+	note "## a label with ':' (ads)"
+	img; nm $w/m ads
+	lp=/proc/fs/ntfs3/$(basename $p)/label
+	printf 'a:b:c' > $lp; note "  written a:b:c, read $(cat $lp)"
+	um; nm $w/m ads; note "  after remount $(cat $lp)"
+	um; note "  ntfslabel $(ntfslabel $p 2> /dev/null)"
+	losetup -d $p
 	note "## nocase stream names"
 	img
 	for o in nocase,ads; do

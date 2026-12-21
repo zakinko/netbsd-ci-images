@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
 Date: Wed, 9 Dec 2026 21:46:58 +0900
-Subject: [PATCH 2/4] fs/ntfs3: count the stream name in d_hash and d_compare
+Subject: [PATCH 2/5] fs/ntfs3: count the stream name in d_hash and d_compare
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit

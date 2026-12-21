@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
 Date: Mon, 14 Dec 2026 23:59:03 +0900
-Subject: [PATCH 3/4] fs/ntfs3: keep the last byte of a name converted to UTF-8
+Subject: [PATCH 3/5] fs/ntfs3: keep the last byte of a name converted to UTF-8
 
 ntfs_utf16_to_nls() takes one byte off buf_len for the terminator
 before it converts, so utf16s_to_utf8s() returns at most buf_len and

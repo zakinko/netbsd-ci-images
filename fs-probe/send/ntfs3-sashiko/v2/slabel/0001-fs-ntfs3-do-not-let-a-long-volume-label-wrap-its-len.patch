@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
 Date: Wed, 9 Dec 2026 21:46:58 +0900
-Subject: [PATCH 1/4] fs/ntfs3: do not let a long volume label wrap its length
+Subject: [PATCH 1/5] fs/ntfs3: do not let a long volume label wrap its length
 
 The lengths in struct cpu_str are u8, but ntfs_set_label() converts up
 to (PATH_MAX - 2) / 2 units and then reads the length back from
