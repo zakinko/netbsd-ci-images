@@ -18,7 +18,7 @@ jobs:
         run: |
           sudo apt-get -q update
           sudo apt-get -qy install build-essential flex bison bc libelf-dev libssl-dev dwarves \
-            qemu-system-x86 busybox-static ntfs-3g bindfs attr nfs-kernel-server rpcbind python3-pip
+            qemu-system-x86 busybox-static ntfs-3g bindfs attr nfs-kernel-server rpcbind python3-pip sparse
           sudo pip3 install --break-system-packages virtme-ng
           sudo chmod 666 /dev/kvm
           sudo systemctl stop nfs-server rpcbind rpcbind.socket || true
@@ -46,6 +46,8 @@ jobs:
           echo "$C" > ../cfg
           vng --build $C 2>&1 | tail -5
           cp arch/x86/boot/bzImage ../bzImage-master
+          touch fs/xattr.c fs/fuse/xattr.c
+          make W=123 C=1 fs/xattr.o fs/fuse/xattr.o > ../warn-master.log 2>&1 || true
           grep -E 'CONFIG_(NFSD|NFSD_V4|NFS_V4_2|FUSE_FS|NTFS3_FS)=' .config
       - name: build patched
         working-directory: linux
@@ -54,6 +56,8 @@ jobs:
           git diff --stat
           vng --build $(cat ../cfg) 2>&1 | tail -5
           cp arch/x86/boot/bzImage ../bzImage-patched
+          touch fs/xattr.c
+          make W=123 C=1 fs/xattr.o > ../warn-patched.log 2>&1 || true
       - name: build fuse-user (alternative, FUSE only)
         working-directory: linux
         run: |
@@ -62,6 +66,10 @@ jobs:
           git diff --stat
           vng --build $(cat ../cfg) 2>&1 | tail -5
           cp arch/x86/boot/bzImage ../bzImage-fuse-user
+          touch fs/fuse/xattr.c
+          make W=123 C=1 fs/fuse/xattr.o > ../warn-fuse-user.log 2>&1 || true
+          cd .. && for f in warn-*.log; do echo "$f $(grep -c 'warning:' $f)"; done
+          grep -h 'fs/xattr.c\|fs/fuse/xattr.c' warn-*.log | sort | uniq -c
       - name: run
         run: |
           mkdir -p out; chmod 777 out
@@ -73,4 +81,4 @@ jobs:
           grep -h RESULT out/guest-*.log
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: logs, path: "out/\ntrees.log" }
+        with: { name: logs, path: "out/\ntrees.log\nwarn-*.log" }

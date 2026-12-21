@@ -23,44 +23,46 @@ rpc.nfsd -N 3 4
 cat /proc/fs/nfsd/versions
 sleep 16	# grace period
 
-W=/tmp/w; mkdir -p $W/m $W/c $W/under
-IMG=$W/ntfs.img
-fid=100
+W=/tmp/w; mkdir -p $W/c $W/under
 
 ops() { grep -E '^proc4ops' /proc/net/rpc/nfsd; }
 
-try() {	# label: $W/m is already mounted with the filesystem to test
-	local n=$1
-	fid=$((fid+1))
+try() {	# label mountpoint: the filesystem to test is already mounted there
+	local n=$1 M=$2
 	echo "=== $L $n"
-	grep " $W/m " /proc/mounts
-	echo local > $W/m/f
-	setfattr -n user.local -v onlocal $W/m/f; echo "local setfattr rc=$?"
-	getfattr -d $W/m/f; [ $n = bindfs ] && getfattr -d $W/under/f
-	exportfs -o rw,no_root_squash,fsid=0,no_subtree_check,sync "127.0.0.1:$W/m"
+	grep " $M " /proc/mounts || { echo "RESULT $L $n not-mounted"; return; }
+	echo local > $M/f
+	setfattr -n user.local -v onlocal $M/f; echo "local setfattr rc=$?"
+	getfattr -d $M/f
+	exportfs -o rw,no_root_squash,fsid=0,no_subtree_check,sync "127.0.0.1:$M"
 	exportfs -v
 	ops
 	mount -t nfs -o vers=4.2,sec=sys 127.0.0.1:/ $W/c; echo "mount rc=$?"
+	grep " $W/c " /proc/mounts
 	getfattr -n user.local $W/c/f; echo "RESULT $L $n nfs-get rc=$?"
 	setfattr -n user.nfs -v fromclient $W/c/f; echo "RESULT $L $n nfs-set rc=$?"
 	getfattr -d $W/c/f; echo "RESULT $L $n nfs-list rc=$?"
+	echo "-- server side after set"; getfattr -d $M/f
+	[ $n = bindfs ] && { echo "-- under bindfs"; getfattr -d $W/under/f; }
 	setfattr -x user.nfs $W/c/f; echo "RESULT $L $n nfs-remove rc=$?"
-	getfattr -d $W/m/f; [ $n = bindfs ] && getfattr -d $W/under/f
+	getfattr -d $M/f
 	ops
 	umount $W/c
-	exportfs -u "127.0.0.1:$W/m"; exportfs -f
-	umount $W/m
+	exportfs -u "127.0.0.1:$M"; exportfs -f
+	# nfsd can keep the export busy for a while, so each case gets its
+	# own mountpoint and image instead of unmounting and reusing one.
 }
 
-mount -t tmpfs tmpfs $W/m; try tmpfs
+mkdir -p $W/tmpfs $W/ntfs3 $W/ntfs-3g $W/bindfs
+mount -t tmpfs tmpfs $W/tmpfs; try tmpfs $W/tmpfs
 
-truncate -s 64M $IMG; mkntfs -q -F -Q $IMG >/dev/null
-mount -t ntfs3 -o loop $IMG $W/m; try ntfs3
+truncate -s 64M $W/a.img; mkntfs -q -F -Q $W/a.img >/dev/null
+mount -t ntfs3 -o loop $W/a.img $W/ntfs3; try ntfs3 $W/ntfs3
 
-truncate -s 64M $IMG; mkntfs -q -F -Q $IMG >/dev/null
-ntfs-3g -o permissions,allow_other,streams_interface=xattr $IMG $W/m; try ntfs-3g
+truncate -s 64M $W/b.img; mkntfs -q -F -Q $W/b.img >/dev/null
+ntfs-3g -o permissions,allow_other,streams_interface=xattr $W/b.img $W/ntfs-3g; try ntfs-3g $W/ntfs-3g
 
 mount -t tmpfs tmpfs $W/under
-bindfs -o allow_other $W/under $W/m; try bindfs
+bindfs -o allow_other $W/under $W/bindfs; try bindfs $W/bindfs
 
 echo "=== $L done"
