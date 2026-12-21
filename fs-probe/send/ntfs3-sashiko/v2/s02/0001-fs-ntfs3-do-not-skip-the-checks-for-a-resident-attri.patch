@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Mon, 21 Dec 2026 18:45:54 +0900
+Subject: [PATCH 1/2] fs/ntfs3: do not skip the checks for a resident attribute
+ at a nonzero vcn
+
+ntfs_read_mft() leaves an attribute alone when its list entry has a
+nonzero vcn, since that is a later segment of a non-resident attribute,
+and only $MFT needs those at mount.  A resident attribute has a single
+segment at vcn 0, but nothing stops a crafted list from giving one a
+nonzero vcn, and it then skips the checks in the switch below.
+
+ni_find_attr() finds it all the same.  For $FILE_NAME that means a
+name_len that does not fit the resident data is never checked, and
+ni_update_parent(), ni_fname_name() and ni_remove_name() read the name
+past the end of the record.
+
+Treat a resident attribute at a nonzero vcn as corrupt.  ni_find_attr()
+already refuses one when a nonzero vcn is asked for.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ntfs3/inode.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/fs/ntfs3/inode.c b/fs/ntfs3/inode.c
+index c31423c..884e222 100644
+--- a/fs/ntfs3/inode.c
++++ b/fs/ntfs3/inode.c
+@@ -132,6 +132,13 @@ next_attr:
+ 		goto end_enum;
+ 
+ 	if (le && le->vcn) {
++		/*
++		 * A resident attribute has one segment, at vcn 0.  The checks
++		 * below are skipped for the others, so do not let one through.
++		 */
++		if (!attr->non_res)
++			goto out;
++
+ 		/* This is non primary attribute segment. Ignore if not MFT. */
+ 		if (ino != MFT_REC_MFT)
+ 			goto next_attr;

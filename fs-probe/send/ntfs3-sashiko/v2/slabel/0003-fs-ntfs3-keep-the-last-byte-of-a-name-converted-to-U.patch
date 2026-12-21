@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Mon, 14 Dec 2026 23:59:03 +0900
+Subject: [PATCH 3/4] fs/ntfs3: keep the last byte of a name converted to UTF-8
+
+ntfs_utf16_to_nls() takes one byte off buf_len for the terminator
+before it converts, so utf16s_to_utf8s() returns at most buf_len and
+buf[buf_len] is still inside the buffer.  The clamp added later for the
+same overflow then fires whenever the output fills the space exactly,
+and drops its last byte, which can be inside a character: 85 kana
+(255 bytes) converted into a 256-byte buffer come back as 254 bytes,
+84 kana and two bytes of the 85th.
+
+Drop the clamp; the reservation already covers the terminator.
+
+Fixes: eff11b5a1eac ("fs/ntfs3: Fix OOB write if ret == buf_len in ntfs_utf16_to_nls()")
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ntfs3/dir.c | 3 ---
+ 1 file changed, 3 deletions(-)
+
+diff --git a/fs/ntfs3/dir.c b/fs/ntfs3/dir.c
+index 7ee1a5d..faab29d 100644
+--- a/fs/ntfs3/dir.c
++++ b/fs/ntfs3/dir.c
+@@ -35,9 +35,6 @@ int ntfs_utf16_to_nls(struct ntfs_sb_info *sbi, const __le16 *name, u32 len,
+ 		/* UTF-16 -> UTF-8 */
+ 		ret = utf16s_to_utf8s((wchar_t *)name, len, UTF16_LITTLE_ENDIAN,
+ 				      buf, buf_len);
+-        if (ret >= buf_len) {
+-            ret = buf_len-1;
+-        }
+ 		buf[ret] = '\0';
+ 		return ret;
+ 	}

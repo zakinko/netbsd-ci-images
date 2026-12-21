@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Wed, 9 Dec 2026 21:46:58 +0900
+Subject: [PATCH 2/4] fs/ntfs3: count the stream name in d_hash and d_compare
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+With "nocase", writing to f:é and then to f:è gives one stream, and
+both names read what was written last.  ntfs_d_hash() and
+ntfs_d_compare() fall back to ntfs_nls_to_utf16() once they meet a
+non-ASCII byte, and that cuts "file:stream" at the ':' for the lookup,
+so only "f" is hashed and compared and the second name finds the dentry
+of the first.
+
+A dentry name is the whole string, as the ASCII loops already treat it.
+Put the ':' back and count the stream name in before hashing and
+comparing.  The name then hashes the same as it does on the ASCII path
+and whether "ads" is set or not, and on big-endian ntfs_d_compare()
+compares it with the little-endian copy of the other name, which is
+never cut.
+
+Fixes: be310476e886 ("fs/ntfs3: Add basic support for alternative data streams")
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ntfs3/namei.c | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/fs/ntfs3/namei.c b/fs/ntfs3/namei.c
+index f4286c6..bd8d7dc 100644
+--- a/fs/ntfs3/namei.c
++++ b/fs/ntfs3/namei.c
+@@ -403,6 +403,22 @@ struct dentry *ntfs3_get_parent(struct dentry *child)
+ 	return ERR_PTR(-ENOENT);
+ }
+ 
++/*
++ * ntfs_nls_to_utf16() cuts "file:stream" at the ':' (and zeroes it) for the
++ * lookup.  A dentry name is the whole string, as the ASCII loops below treat
++ * it, so put the ':' back and count the stream name in.  Otherwise two names
++ * that differ only in non-ASCII letters of the stream name hash and compare
++ * equal.  The cut is made only where a host-order ':' was found, so writing
++ * one back gives the name as converted, whether "ads" is set or not.
++ */
++static void ntfs_join_ads(struct cpu_str *uni)
++{
++	if (uni->ads_len) {
++		uni->name[uni->len] = ':';
++		uni->len += uni->ads_len + 1;
++	}
++}
++
+ /*
+  * dentry_operations::d_hash
+  */
+@@ -451,6 +467,7 @@ static int ntfs_d_hash(const struct dentry *dentry, struct qstr *name)
+ 		goto out;
+ 	}
+ 
++	ntfs_join_ads(uni);
+ 	hash = ntfs_names_hash(uni->name, uni->len, sbi->upcase,
+ 			       init_name_hash(dentry));
+ 	name->hash = end_name_hash(hash);
+@@ -523,6 +540,8 @@ static int ntfs_d_compare(const struct dentry *dentry, unsigned int len1,
+ 		goto out;
+ 	}
+ 
++	ntfs_join_ads(uni1);
++	ntfs_join_ads((struct cpu_str *)uni2);
+ 	ret = !ntfs_cmp_names_cpu(uni1, uni2, sbi->upcase, false) ? 0 : 1;
+ 
+ out:

@@ -1,0 +1,88 @@
+name: ntfs3 の patch への sashiko の指摘を、v1 と v2 の kernel で試す
+
+# 各 job: ntfs3 master に v1 を当てた kernel と v2 を当てた kernel を建て
+# (KASAN 付き)、fs-probe/send/ntfs3-sashiko-guest.sh の該当 section を両方で走らせる。
+# v2 は一本ずつ当てて、ずれ無く当たり、checkpatch --strict、W=1 と sparse (C=2) の
+# 新しい警告が無く、建つことを見る。smoke は runner の kernel で section だけ走らせる。
+on:
+  workflow_dispatch:
+    inputs:
+      smoke: { type: boolean, default: false }
+
+concurrency: { group: ntfs3-sashiko, cancel-in-progress: true }
+
+jobs:
+  smoke:
+    if: inputs.smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get -q update; sudo apt-get -qy install ntfs-3g attr linux-modules-extra-$(uname -r) || true
+          sudo modprobe ntfs3 || true
+          for s in runoff longname link label dirlink; do
+            sudo sh fs-probe/send/ntfs3-sashiko-guest.sh $PWD/out runner $s < /dev/null || echo "exit $?"
+          done
+          tail -n +1 out/*.txt
+
+  linux:
+    if: ${{ !inputs.smoke }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { sec: runoff, v1: 'v1/03.patch', v2: 'v2/s03/*.patch' }
+          - { sec: longname, v1: 'v1/02.patch', v2: 'v2/s02/*.patch' }
+          - { sec: link, v1: 'v1/01a.patch v1/01b-1.patch v1/01b-2.patch', v2: 'v2/s01/*.patch' }
+          - { sec: label, v1: 'v1/label-1.patch v1/label-2.patch v1/label-3.patch v1/label-4.patch', v2: 'v2/slabel/*.patch' }
+          - { sec: dirlink, v1: 'v1/dirlink.patch', v2: 'v2/sdir/*.patch' }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get -q update
+          sudo apt-get -qy install virtme-ng qemu-system-x86 qemu-utils flex bison bc libelf-dev libssl-dev dwarves sparse ntfs-3g attr
+          sudo chmod 666 /dev/kvm
+          for i in 1 2 3 4; do git clone -q --depth 1 -b master https://github.com/Paragon-Software-Group/linux-ntfs3.git $HOME/linux && break; sleep 30; done
+          git -C $HOME/linux log -1 --format='tree %H %ad %s'
+      - name: 建てる
+        run: |
+          set -e
+          P=$GITHUB_WORKSPACE/fs-probe/send/ntfs3-sashiko
+          cd $HOME/linux
+          make -s x86_64_defconfig kvm_guest.config
+          scripts/config -e BLK_DEV_LOOP -e NLS_UTF8 -e NLS_ISO8859_1 -e VIRTIO_FS -e FUSE_FS -e OVERLAY_FS -e NET_9P -e NET_9P_VIRTIO -e 9P_FS -e TMPFS \
+            -d NTFS_FS -e NTFS3_FS -e NTFS3_LZX_XPRESS -e KASAN -e KASAN_GENERIC -d KASAN_INLINE -e KASAN_OUTLINE
+          make -s olddefconfig
+          grep -q '^CONFIG_NTFS3_FS=y' .config; grep -q '^CONFIG_KASAN=y' .config
+          w() { touch fs/ntfs3/*.c; make W=1 C=2 fs/ntfs3/ 2>&1 | grep -E 'warning:|error:' | sed -E 's/:[0-9]+(:[0-9]+)?:/:/' | sort -u > $HOME/ws-$1 || true; }
+          ap() { patch -p1 -F0 -f -i $1 < /dev/null > $HOME/pl; cat $HOME/pl; echo "$(basename $1): $(grep -ci offset $HOME/pl) offset lines"; if grep -qiE 'fuzz|FAILED|reject' $HOME/pl; then echo "$1: not clean"; exit 1; fi; }
+          w base
+          echo "base warnings $(wc -l < $HOME/ws-base)"
+          for p in ${{ matrix.v1 }}; do ap $P/$p; done
+          make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-v1
+          git checkout -q fs Documentation
+          prev=base
+          for p in $P/${{ matrix.v2 }}; do
+            ap $p
+            perl scripts/checkpatch.pl --strict $p > $HOME/ck || true
+            echo "stage $(basename $p) checkpatch: $(grep '^total:' $HOME/ck)"; grep -E '^(WARNING|ERROR|CHECK)' -A3 $HOME/ck || true
+            w $(basename $p); n=$(comm -13 $HOME/ws-$prev $HOME/ws-$(basename $p) | wc -l); comm -13 $HOME/ws-$prev $HOME/ws-$(basename $p)
+            prev=$(basename $p)
+            make -s -j$(nproc) bzImage
+            echo "stage $(basename $p): builds, new warnings $n"; [ $n = 0 ]
+          done
+          cp arch/x86/boot/bzImage $HOME/bz-v2
+      - name: 測る
+        run: |
+          mkdir -p out
+          for x in v1 v2; do
+            timeout 900 vng --run $HOME/bz-$x --user root --memory 2G --cpus 4 --rwdir=$PWD/out -- sh $PWD/fs-probe/send/ntfs3-sashiko-guest.sh $PWD/out $x ${{ matrix.sec }} < /dev/null || echo "vng exit $?"
+          done
+          tail -n +1 out/*.txt
+          for x in v1 v2; do grep -q '^END' out/${{ matrix.sec }}-$x.txt; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'sashiko-${{ matrix.sec }}', path: out, retention-days: 14 }

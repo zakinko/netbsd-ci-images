@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Mon, 21 Dec 2026 18:45:41 +0900
+Subject: [PATCH 1/2] fs/ntfs3: reject mapping pairs that start inside the
+ attribute header
+
+mi_enum_attr() checks that run_off of a non-resident attribute is not
+past its end and not before its name, but not that it is past the
+header.  With run_off pointing into the header, the header fields and
+the mapping pairs overlap: mi_pack_runs() writes runs over svcn and
+evcn, and the caller then writes evcn over the runs.  A crafted volume
+whose empty $DATA has run_off 0x10 mounts, and writing to the file
+leaves a record that the next mount refuses.
+
+Reject run_off below SIZEOF_NONRESIDENT, and below SIZEOF_NONRESIDENT_EX
+in the first segment of a sparse or compressed attribute, where
+total_size is kept.  ntfs3 and Windows always put the mapping pairs
+after the header, so a volume that mounts today is not refused.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ntfs3/record.c | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/fs/ntfs3/record.c b/fs/ntfs3/record.c
+index d7785f9..1554838 100644
+--- a/fs/ntfs3/record.c
++++ b/fs/ntfs3/record.c
+@@ -327,6 +327,14 @@ struct ATTRIB *mi_enum_attr(struct ntfs_inode *ni, struct mft_inode *mi,
+ 	if (svcn > evcn + 1)
+ 		goto out;
+ 
++	/*
++	 * The mapping pairs follow the header.  total_size is read and written
++	 * in the first segment of a sparse or compressed attribute only.
++	 */
++	if (t16 < (is_attr_ext(attr) && !svcn ? SIZEOF_NONRESIDENT_EX :
++						SIZEOF_NONRESIDENT))
++		goto out;
++
+ 	if (is_attr_ext(attr)) {
+ 		/* sparsed/compressed attribute. */
+ #ifdef CONFIG_NTFS3_64BIT_CLUSTER
