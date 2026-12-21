@@ -1,0 +1,21 @@
+name: win-ea-ads
+on:
+  push:
+    branches: [win-ea-ads]
+    paths: ['win-ea-ads/**', '.github/workflows/win-ea-ads.yml']
+concurrency:
+  group: win-ea-ads
+  cancel-in-progress: true
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: powershell -ExecutionPolicy Bypass -File win-ea-ads\run.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: out
+          path: |
+            out/log.txt
