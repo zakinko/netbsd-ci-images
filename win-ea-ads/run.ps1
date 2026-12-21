@@ -1,7 +1,7 @@
 $out = "$PWD\out"
 New-Item -ItemType Directory $out -Force | Out-Null
 Start-Transcript -Path "$out\log.txt"
-cmd /c ver
+cmd /c ver | Out-String | Write-Output
 Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' |
     Select-Object ProductName, DisplayVersion, EditionID, CurrentBuild, UBR | Format-List | Out-String | Write-Output
 & C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /out:$out\t.exe win-ea-ads\t.cs 2>&1 | Out-String | Write-Output

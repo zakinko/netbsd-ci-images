@@ -93,7 +93,11 @@ class T
     // Query all EAs (eaList null) or one named EA.
     static int QueryEas(SafeFileHandle h, string name, out List<KeyValuePair<string, byte[]>> res)
     {
-        byte[] buf = new byte[256 * 1024];
+        return QueryEas(h, name, 256 * 1024, out res);
+    }
+    static int QueryEas(SafeFileHandle h, string name, int bufLen, out List<KeyValuePair<string, byte[]>> res)
+    {
+        byte[] buf = new byte[bufLen];
         byte[] list = null;
         if (name != null) {
             byte[] n = Encoding.ASCII.GetBytes(name);
@@ -214,7 +218,15 @@ class T
             if (what == "EA-read") {
                 List<KeyValuePair<string, byte[]>> l;
                 int st = QueryEas(h, "abc", out l);
-                if (st != 0) return "query st=" + Hex(st);
+                if (st != 0) {
+                    // Over SMB the 256KB buffer may be refused; try smaller, then without a name list.
+                    string why = "query st=" + Hex(st);
+                    st = QueryEas(h, "abc", 4096, out l);
+                    why += ", 4KB buffer st=" + Hex(st);
+                    if (st != 0) { st = QueryEas(h, null, 4096, out l); why += ", 4KB all st=" + Hex(st); }
+                    if (st != 0) return why;
+                    return "OK \"" + (l.Count > 0 ? Encoding.ASCII.GetString(l[0].Value) : "") + "\" (" + why + ")";
+                }
                 return "OK \"" + (l.Count > 0 ? Encoding.ASCII.GetString(l[0].Value) : "") + "\"";
             }
             if (what == "EA-write") {
