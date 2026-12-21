@@ -18,7 +18,7 @@ img() {	# a fresh 64M volume at $p
 }
 nm() { mount -t ntfs3 ${2:+-o $2} $p ${1:-$w/m} 2>&1 | sed 's/^/  mount: /' | tee -a $sum; }
 um() { umount ${1:-$w/m}; }
-kdmesg() { dmesg | grep -E 'ntfs3|KASAN|BUG|WARNING|Call Trace|in fs/ntfs3' | head -${1:-30} | sed 's/^/  dmesg: /' | tee -a $sum; dmesg -C; }
+kdmesg() { dmesg | grep -E 'ntfs3|KASAN|BUG|WARNING|Call Trace|in fs/ntfs3|of size|located|ni_|ntfs_|indx_' | head -${1:-30} | sed 's/^/  dmesg: /' | tee -a $sum; dmesg -C; }
 
 case $sec in
 runoff)
