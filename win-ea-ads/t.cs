@@ -110,7 +110,7 @@ class T
     {
         byte[] b = new byte[4]; IOSB io;
         int st = NtQueryInformationFile(h, out io, b, 4, 7); // FileEaInformation
-        return st == 0 ? BitConverter.ToUInt32(b, 0) : -1;
+        return st == 0 ? (long)BitConverter.ToUInt32(b, 0) : -1L;
     }
 
     static string ReadAll(SafeFileHandle h, out int err)

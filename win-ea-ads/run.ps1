@@ -4,7 +4,8 @@ Start-Transcript -Path "$out\log.txt"
 cmd /c ver
 Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' |
     Select-Object ProductName, DisplayVersion, EditionID, CurrentBuild, UBR | Format-List | Out-String | Write-Output
-& C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /out:$out\t.exe win-ea-ads\t.cs
+& C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /out:$out\t.exe win-ea-ads\t.cs 2>&1 | Out-String | Write-Output
+if (-not (Test-Path $out\t.exe)) { Stop-Transcript; exit 1 }
 $d = 'C:\eatest'
 New-Item -ItemType Directory $d -Force | Out-Null
 fsutil fsinfo volumeinfo C: | Out-String | Write-Output
@@ -17,8 +18,8 @@ fsutil file queryEA "$d\same2.txt" | Out-String | Write-Output
 Get-Item "$d\same2.txt" -Stream * | Format-Table Stream, Length | Out-String | Write-Output
 
 Write-Output '### 2. DENY one right at a time'
-$pw = 'Aa1!' + [guid]::NewGuid().ToString('N').Substring(0, 20)
-net user eauser $pw /add | Out-String | Write-Output
+$pw = 'Aa1!' + [guid]::NewGuid().ToString('N').Substring(0, 10)
+net user eauser $pw /add /y | Out-String | Write-Output
 $cases = 'none', 'REA', 'WEA', 'RD', 'WD'
 function Run-Case($f, $c, $label) {
     & $out\t.exe prep $f | Out-String | Write-Output
