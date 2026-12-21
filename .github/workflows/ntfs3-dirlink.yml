@@ -3,8 +3,13 @@ name: ntfs3 の directory への symlink を測る
 # 核: mainline (base) と、それに 1-dirlink を当てたもの (fix)。
 # 2-keep-dir-bit は run 48321648699 で効きが無く外した。KASAN 付き。
 # 作った volume を Windows Server 2025 で開き、link を辿れるかと chkdsk を見る。
+# 入力 fix に fs-probe/send/ から見た当て物 (glob 可)、tree に clone する木を渡すと、
+# fix をその当て物の組にする (2026-12-21、sashiko の後の v2 を Windows で見るため)。
 on:
   workflow_dispatch:
+    inputs:
+      fix: { type: string, default: 'ntfs3-dirlink/1-dirlink.patch' }
+      tree: { type: string, default: 'https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git' }
 
 concurrency: { group: ntfs3-dirlink, cancel-in-progress: true }
 
@@ -18,7 +23,7 @@ jobs:
           sudo apt-get -q update
           sudo apt-get -qy install virtme-ng qemu-system-x86 qemu-utils flex bison bc libelf-dev libssl-dev dwarves sparse ntfs-3g attr
           sudo chmod 666 /dev/kvm
-          for i in 1 2 3 4; do git clone -q --depth 1 -b master https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git $HOME/linux && break; sleep 30; done
+          for i in 1 2 3 4; do git clone -q --depth 1 -b master ${{ inputs.tree }} $HOME/linux && break; sleep 30; done
           git -C $HOME/linux log -1 --format='tree %H %ad %s'
       - name: 建てる
         run: |
@@ -34,8 +39,8 @@ jobs:
           cp arch/x86/boot/bzImage $HOME/bz-base
           w() { touch fs/ntfs3/*.c; make W=1 C=1 fs/ntfs3/ 2>&1 | grep -E 'warning:|error:' | sed -E 's/:[0-9]+(:[0-9]+)?:/:/' | sort -u > $HOME/ws-$1 || true; }
           w base
-          for x in 1-dirlink:fix; do
-            P=$D/${x%%:*}.patch
+          for P in $GITHUB_WORKSPACE/fs-probe/send/${{ inputs.fix }}; do
+            x=$(basename $P .patch):fix
             patch -p1 -F0 -f -i $P < /dev/null > $HOME/pl; cat $HOME/pl
             if grep -qiE 'offset|fuzz' $HOME/pl; then echo "apply: offset or fuzz"; exit 1; fi
             perl scripts/checkpatch.pl --strict $P > $HOME/ck || true
@@ -43,8 +48,8 @@ jobs:
             w ${x#*:}; k=$(comm -13 $HOME/ws-base $HOME/ws-${x#*:} | wc -l); comm -13 $HOME/ws-base $HOME/ws-${x#*:}
             make -s -j$(nproc) bzImage
             echo "${x%%:*} builds, new W=1/sparse warnings $k"; [ $k = 0 ]
-            cp arch/x86/boot/bzImage $HOME/bz-${x#*:}
           done
+          cp arch/x86/boot/bzImage $HOME/bz-fix
       - name: 測る
         run: |
           mkdir -p out
