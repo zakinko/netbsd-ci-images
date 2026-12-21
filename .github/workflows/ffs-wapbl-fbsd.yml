@@ -143,10 +143,11 @@ jobs:
             printf 'Z' | dd of=res/$v-check-ckbad.img bs=1 seek=$o conv=notrunc 2> /dev/null
             cmp -l res/$v-check-ck.img res/$v-check-ckbad.img | head -3
             cp res/$v-check-suj.img res/$v-check-sujlog.img
+            cp res/$v-check-ck.img res/$v-check-ckfy.img; cp res/$v-check-nb.img res/$v-check-nbfy.img
             gzip -1 -c res/$v-check-ck.img > res/$v-killed-ck.img.gz
             echo "::endgroup::"
             echo "::group::$v check"
-            $H $v check res/$v-check-ck.img res/$v-check-suj.img res/$v-check-nb.img res/$v-check-ckbad.img res/$v-check-sujlog.img
+            $H $v check res/$v-check-ck.img res/$v-check-suj.img res/$v-check-nb.img res/$v-check-ckbad.img res/$v-check-sujlog.img res/$v-check-ckfy.img res/$v-check-nbfy.img
             echo "::endgroup::"
           done
           for f in c-*.log; do echo "== $f"; tr -d '\r' < $f | grep -E '^T'; done
@@ -177,7 +178,7 @@ jobs:
             gunzip -f img/*.img.gz r/res/*.img.gz
             for i in r/res/*-clean-*.img r/res/*-check-*.img; do
               b=$(basename $i .img); n=${b##*-}
-              case $n in nb) continue ;; tl|tn|ckbad) o=ck ;; sujlog|sujf) o=suj ;; *) o=$n ;; esac
+              case $n in nb) continue ;; tl|tn|ckbad) o=ck ;; sujlog|sujf) o=suj ;; ckfy) o=ck ;; *) o=$n ;; esac
               ./sbf img/$o.img | grep -v '^clean' > a.txt; ./sbf $i > b.txt; grep -v '^clean' b.txt > c.txt
               if cmp -s a.txt c.txt; then s="fields same as $o"; else s="FIELDS DIFFER from $o: $(diff a.txt c.txt | grep '^[<>]' | tr '\n' ';')"; fi
               echo "F == $b $s ($(grep '^clean' b.txt))"

@@ -50,7 +50,7 @@ clean)
 	$B/tunefs -l 2m /dev/rld6d > $F 2>&1; echo "T tn tunefs -l exit $? $(tail -1 $F)"
 	mnt ld6d "" /mnt tn && { work /mnt; um /mnt tn; }
 	show ld6d tn; fsckn ld6d tn
-	newfs -O2 /dev/rld7d > $F 2>&1; echo "T nb newfs exit $? $(tail -1 $F)"
+	newfs -I -O2 /dev/rld7d > $F 2>&1; echo "T nb newfs exit $? $(tail -1 $F)"
 	for k in 1 2; do
 		mnt ld7d "-o log" /mnt nb$k && { mkdir /mnt/$k; work /mnt/$k; um /mnt nb$k; }
 		show ld7d nb$k
@@ -67,7 +67,7 @@ clean)
 	show ld9d sujf; fsckn ld9d sujf
 	;;
 kill)
-	newfs -O2 /dev/rld3d > $F 2>&1; echo "T nb newfs exit $? $(tail -1 $F)"
+	newfs -I -O2 /dev/rld3d > $F 2>&1; echo "T nb newfs exit $? $(tail -1 $F)"
 	n=0
 	for x in "ld1 ck" "ld2 suj" "ld3 nb"; do
 		set -- $x; n=$((n + 1))
@@ -86,6 +86,13 @@ check)
 		mkdir /mnt/after; work /mnt/after; um /mnt sujlog
 	fi
 	show ld5d sujlog; fsckn ld5d sujlog
+	# crash 後の ck を fsck -f -y (fsck が replay して全部検査する)
+	for x in "ld6 ckfy" "ld7 nbfy"; do
+		set -- $x
+		$B/fsck_ffs -f -y /dev/r${1}d > $F 2>&1; r=$?
+		grep -vE '^\*\*|files,|^$' $F | head -12 | sed "s/^/T $2 -fy | /"; echo "T $2 fsck -fy exit $r"
+		fsckn ${1}d $2
+	done
 	for x in "ld1 ck" "ld2 suj" "ld3 nb" "ld4 ckbad"; do
 		set -- $x
 		show ${1}d $2-crashed
