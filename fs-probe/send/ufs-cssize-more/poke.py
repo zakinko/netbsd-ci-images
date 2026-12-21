@@ -4,6 +4,7 @@
 #   ino <img> <path>          path の inode 番号
 #   dirino <img> <path> <n>   path の項目の inode 番号を n にし、元の inode を n の場所へ写す
 #   db0 <img> <path> <n>      path の inode の di_db[0] を n に
+#   size <img> <n>            UFS2 の fs_size (ncg*fpg と同じ値の所) を n に
 import struct, sys
 cmd, img = sys.argv[1:3]
 f = open(img, 'r+b')
@@ -58,4 +59,9 @@ elif cmd == 'dirino':
 elif cmd == 'db0':
     o, fmt = db(lookup(sys.argv[3])[0], 0)
     f.seek(o); f.write(struct.pack(fmt, int(sys.argv[4])))
+elif cmd == 'size':
+    at = [o for o in range(sb + 1000, sb + 1360, 8)
+          if struct.unpack('<q', rd(o, 8))[0] == ncg * fpg]
+    assert ufs2 and len(at) == 1, at
+    f.seek(at[0]); f.write(struct.pack('<q', int(sys.argv[3])))
 f.close()

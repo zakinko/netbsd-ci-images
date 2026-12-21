@@ -40,6 +40,14 @@ for n in fbsd-ufs2-f512 fbsd-ufs1-f512; do
 	# A: 最後の fragment が fs_ncg 番目の cg を指す file を伸ばす
 	new; poke db0 $w/i.img /f $((ncg * fpg))
 	run "A f db0 $((ncg * fpg))" "head -c 1000 /dev/zero >> $w/m/f; echo append \$?; sync"
+	if [  = ufs2 ]; then
+		# G: fs_size を cg より 2 つ大きくし、伸ばす fragment は cg ncg+1 に (goal の経路)
+		new; poke size $w/i.img $(((ncg + 2) * fpg)); poke db0 $w/i.img /f $(((ncg + 1) * fpg))
+		run "G fs_size +2 cg, f db0 $(((ncg + 1) * fpg))" "head -c 1000 /dev/zero >> $w/m/f; echo append \$?; sync"
+		# W: 2^32 個先の cg を指す (unsigned の cgno では 0 に戻る)
+		new; poke db0 $w/i.img /f $((4294967296 * fpg + 8))
+		run "W f db0 2^32*fpg+8" "head -c 1000 /dev/zero >> $w/m/f; echo append \$?; sync"
+	fi
 	# 対照: 細工なしで同じ操作
 	new; run "0 untouched" "mkdir $w/m/d/x/y && head -c 1000 /dev/zero >> $w/m/f && sync && echo ok"
 done
