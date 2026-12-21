@@ -3,8 +3,12 @@ name: ntfs3 の volume label (かな 128 文字) を disk と kernel で突き�
 # 核: base、v1 (12-10 に送った 1-label-len、2-nocase-ads、3-getfslabel)、
 # v2 (1、2 と ntfs3-kana の 3-utf8-last-byte、4-label-from-disk)、
 # v2-no3 (v2 から 3-utf8-last-byte を抜いたもの)。KASAN 付き。
+# 入力 v2 に fs-probe/send/ から見た directory (4 本、0001〜0004) を渡すと、v2 の 4 本をそれに
+# 差し替える (2026-12-21、sashiko の後で 1/4 と 2/4 を変えた組を測り直すため)。
 on:
   workflow_dispatch:
+    inputs:
+      v2: { type: string, default: '' }
 
 concurrency: { group: ntfs3-kana, cancel-in-progress: true }
 
@@ -31,6 +35,13 @@ jobs:
           set -e
           R=$GITHUB_WORKSPACE/fs-probe/send/ntfs3-rest
           K=$GITHUB_WORKSPACE/fs-probe/send/ntfs3-kana
+          R1=$R
+          if [ -n "${{ inputs.v2 }}" ]; then
+            V=$GITHUB_WORKSPACE/fs-probe/send/${{ inputs.v2 }}; mkdir -p $HOME/k
+            cp $V/*0001-*.patch $HOME/k/1-label-len.patch; cp $V/*0002-*.patch $HOME/k/2-nocase-ads.patch
+            cp $V/*0003-*.patch $HOME/k/3-utf8-last-byte.patch; cp $V/*0004-*.patch $HOME/k/4-label-from-disk.patch
+            R=$HOME/k K=$HOME/k
+          fi
           cd $HOME/linux
           make -s x86_64_defconfig kvm_guest.config
           scripts/config -e BLK_DEV_LOOP -e NLS_UTF8 -e NLS_ISO8859_1 -e VIRTIO_FS -e FUSE_FS -e OVERLAY_FS -e NET_9P -e NET_9P_VIRTIO -e 9P_FS -e TMPFS \
@@ -42,7 +53,7 @@ jobs:
           w() { touch fs/ntfs3/*.c; make W=1 C=1 fs/ntfs3/ 2>&1 | grep -E 'warning:|error:' | sed -E 's/:[0-9]+(:[0-9]+)?:/:/' | sort -u > $HOME/ws-$1 || true; }
           ap() { patch -p1 -F0 -f -i $1 < /dev/null > $HOME/pl; cat $HOME/pl; echo "$(basename $1): $(grep -ci offset $HOME/pl) offset lines"; if grep -qiE 'fuzz|FAILED|reject' $HOME/pl; then echo "$1: not clean"; exit 1; fi; }
           # v1
-          for p in 1-label-len 2-nocase-ads 3-getfslabel; do ap $R/$p.patch; done
+          for p in 1-label-len 2-nocase-ads 3-getfslabel; do ap $R1/$p.patch; done
           make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-v1
           git checkout -q fs
           # v2: 1、2 の上で 3、4 を一本ずつ。ずれ無く当たり、checkpatch --strict、W=1 と sparse の警告が増えず、建つこと
