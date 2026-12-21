@@ -37,10 +37,10 @@ try() {	# label: $W/m is already mounted with the filesystem to test
 	echo local > $W/m/f
 	setfattr -n user.local -v onlocal $W/m/f; echo "local setfattr rc=$?"
 	getfattr -d $W/m/f
-	exportfs -o rw,no_root_squash,fsid=$fid,no_subtree_check,sync "127.0.0.1:$W/m"
+	exportfs -o rw,no_root_squash,fsid=0,no_subtree_check,sync "127.0.0.1:$W/m"
 	exportfs -v
 	ops
-	mount -t nfs -o vers=4.2,sec=sys 127.0.0.1:$W/m $W/c; echo "mount rc=$?"
+	mount -t nfs -o vers=4.2,sec=sys 127.0.0.1:/ $W/c; echo "mount rc=$?"
 	getfattr -n user.local $W/c/f; echo "RESULT $L $n nfs-get rc=$?"
 	setfattr -n user.nfs -v fromclient $W/c/f; echo "RESULT $L $n nfs-set rc=$?"
 	getfattr -d $W/c/f; echo "RESULT $L $n nfs-list rc=$?"
