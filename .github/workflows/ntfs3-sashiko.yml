@@ -65,7 +65,9 @@ jobs:
           grep -q '^CONFIG_NTFS3_FS=y' .config; grep -q '^CONFIG_KASAN=y' .config
           w() { touch fs/ntfs3/*.c; make W=1 C=2 fs/ntfs3/ > $HOME/wl-$1 2>&1 || true; echo "$1: sparse CHECK lines $(grep -c ' CHECK ' $HOME/wl-$1), CC lines $(grep -c ' CC ' $HOME/wl-$1)"; grep -E 'warning:|error:' $HOME/wl-$1 | sed -E 's/:[0-9]+(:[0-9]+)?:/:/' | sort -u > $HOME/ws-$1 || true; }
           ap() { patch -p1 -F0 -f -i $1 < /dev/null > $HOME/pl; cat $HOME/pl; echo "$(basename $1): $(grep -ci offset $HOME/pl) offset lines"; if grep -qiE 'fuzz|FAILED|reject' $HOME/pl; then echo "$1: not clean"; exit 1; fi; }
+          command -v sparse; sparse --version || true
           w base
+          grep -m3 -E 'CHECK|sparse' $HOME/wl-base || true
           echo "base warnings $(wc -l < $HOME/ws-base)"
           for p in ${{ matrix.v1 }}; do ap $P/$p; done
           make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-v1

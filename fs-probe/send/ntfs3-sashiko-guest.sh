@@ -59,6 +59,15 @@ longname)
 	run "mv $w/m/n $w/m/n2; sync"
 	run "rm $w/m/n2; sync; ls $w/m"
 	um; kdmesg 60
+	poke $p dump m
+	losetup -d $p
+	note "## the same record, unlink of n alone"
+	img; nm
+	echo x > $w/m/n; ln $w/m/n $w/m/m; um
+	poke $p longname n m
+	nm
+	run "rm $w/m/n; sync; ls $w/m"
+	um; kdmesg 60
 	losetup -d $p
 	;;
 link)
