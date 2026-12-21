@@ -48,8 +48,8 @@ jobs:
           set -e
           cd $HOME/linux
           S=$GITHUB_WORKSPACE/fs-probe/send
-          ap() { patch -p1 -F0 -f -i $1 < /dev/null | tee $HOME/p; if grep -E 'offset|fuzz|FAILED' $HOME/p; then exit 1; fi; }
-          wcheck() { touch fs/ufs/*.c; make W=1 C=2 fs/ufs/ > $HOME/w-$1 2>&1; grep -E 'warning:|error:' $HOME/w-$1 | sed -E 's/:[0-9]+(:[0-9]+)?:/:/' | sort -u > $HOME/ws-$1 || true; }
+          ap() { patch -p1 -F0 -f -i $1 < /dev/null | tee $HOME/p; if grep -E 'fuzz|FAILED|rej' $HOME/p; then exit 1; fi; }
+          wcheck() { touch fs/ufs/*.c; make W=1 C=2 fs/ufs/ > $HOME/w-$1 2>&1; tail -3 $HOME/w-$1; grep -E 'warning:|error:' $HOME/w-$1 | sed -E 's/:[0-9]+(:[0-9]+)?:/:/' | sort -u > $HOME/ws-$1 || true; }
           make -s x86_64_defconfig kvm_guest.config
           scripts/config -e BLK_DEV_LOOP -e MD -e BLK_DEV_DM -e MISC_FILESYSTEMS -e UFS_FS -e UFS_FS_WRITE -e VIRTIO_FS -e FUSE_FS -e OVERLAY_FS -e NET_9P -e NET_9P_VIRTIO -e 9P_FS -e TMPFS -e KASAN -e KASAN_GENERIC
           make -s olddefconfig

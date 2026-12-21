@@ -1,5 +1,5 @@
 diff --git a/fs/ufs/super.c b/fs/ufs/super.c
-index ecf422e418..f21b05457a 100644
+index ecf422e418..97033ffbdd 100644
 --- a/fs/ufs/super.c
 +++ b/fs/ufs/super.c
 @@ -497,8 +497,20 @@ static int ufs_read_cylinder_structures(struct super_block *sb)
@@ -20,7 +20,7 @@ index ecf422e418..f21b05457a 100644
 +	 * fs_fshift agrees with it, so count the fragments with s_fsize and
 +	 * allocate all of them.
 +	 */
-+	blks = DIV_ROUND_UP(size, uspi->s_fsize);
++	blks = DIV_ROUND_UP_ULL(size, uspi->s_fsize);
 +	space = kmalloc_array(blks, uspi->s_fsize, GFP_NOFS);
  	if (!space)
  		goto failed;
@@ -30,7 +30,7 @@ index ecf422e418..f21b05457a 100644
  	ufs_put_cstotal(sb);
  	size = uspi->s_cssize;
 -	blks = (size + uspi->s_fsize - 1) >> uspi->s_fshift;
-+	blks = DIV_ROUND_UP(size, uspi->s_fsize);
++	blks = DIV_ROUND_UP_ULL(size, uspi->s_fsize);
  	space = (char *)sbi->s_csp;
  	for (i = 0; i < blks; i++, space += uspi->s_fsize) {
  		struct buffer_head *bh = sb_bread(sb, uspi->s_csaddr + i);

@@ -31,7 +31,7 @@ for n in freebsd-ufs2-suj freebsd-ufs1-suj; do
 	rm $w/m/f; umount $w/m
 	note "U umount: clean $(spoke get $w/i.img); $(dbg)"
 	# C: fs_cssize
-	for v in asis $((ncg * 16)) $((ncg * 16 - 16)) 0; do
+	for v in asis $((ncg * 16)) $((ncg * 16 - 16)) 0 4294967295; do
 		new $n; [ $v = asis ] || cpoke cssize $w/i.img $v
 		dmesg -C
 		if mount -t ufs -o rw,ufstype=$t $w/i.img $w/m 2>/dev/null; then
