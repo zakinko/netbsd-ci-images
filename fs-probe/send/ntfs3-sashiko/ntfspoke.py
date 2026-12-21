@@ -177,31 +177,33 @@ def cmd_longname(v, name, other):
 	seq = struct.unpack_from('<H', b, 0x10)[0]
 	ref = n | (seq << 48)
 	al = [a for a in attrs(b)]
-	std = [a for a in al if a['type'] == 0x10][0]
-	names = [a for a in al if a['type'] == 0x30]
-	mine = [a for a in names if fname(a)[0] == name][0]
-	bad = [a for a in names if fname(a)[0] == other][0]
-	data = [a for a in al if a['type'] == 0x80][0]
-	if data['nonres'] or any(a['type'] not in (0x10, 0x30, 0x80) for a in al):
-		raise SystemExit('unexpected attributes in %s' % name)
+	if any(a['type'] == 0x20 for a in al):
+		raise SystemExit('%s already has a list' % name)
+	bad = [a for a in al if a['type'] == 0x30 and fname(a)[0] == other][0]
+	before = [a for a in al if a['type'] <= 0x30 and a is not bad]
+	after = [a for a in al if a['type'] > 0x30]
 	def ent(a, vcn):
 		return struct.pack('<IHBBQQH', a['type'], 0x20, 0, 0x1a, vcn, ref, a['id']) + bytes(6)
-	lst = ent(std, 0) + ent(mine, 0) + ent(bad, 1) + ent(data, 0)
+	lst = b''.join(ent(a, 0) for a in before) + ent(bad, 1) + b''.join(ent(a, 0) for a in after)
 	nid = struct.unpack_from('<H', b, 0x28)[0]
 	braw = bytearray(bad['raw'])
 	doff = bad['doff']
 	braw[doff + 0x40] = 255
 	first = struct.unpack_from('<H', b, 0x14)[0]
-	# Put the bad $FILE_NAME so that it ends 0x70 before the end.
-	head = len(std['raw']) + len(mine['raw'])
-	want = v.rs - 0x70 - len(data['raw']) - 8 - len(braw)
-	pad = want - first - head - (0x18 + len(lst))
+	std = [a for a in before if a['type'] == 0x10]
+	names = [a for a in before if a['type'] == 0x30]
+	tail = sum(len(a['raw']) for a in after) + 8
+	head = sum(len(a['raw']) for a in std + names)
+	# The bad $FILE_NAME as late as it fits, 0x10 before what follows it.
+	bo = v.rs - 0x10 - tail - len(braw)
+	pad = bo - first - head - (0x18 + len(lst))
 	if pad < 0:
 		raise SystemExit('no room')
 	la = resident(0x20, nid, lst, pad)
+	bo = first + len(std[0]['raw']) + len(la) + sum(len(a['raw']) for a in names)
 	struct.pack_into('<H', b, 0x28, nid + 1)
-	b = build(b, [std['raw'], la, mine['raw'], bytes(braw), data['raw']])
-	bo = first + head + len(la)
+	b = build(b, [a['raw'] for a in std] + [la] + [a['raw'] for a in names] +
+		  [bytes(braw)] + [a['raw'] for a in after])
 	print('%s: bad $FILE_NAME at %#x, name at %#x, 510 bytes reach %#x of %#x' %
 	      (other, bo, bo + doff + 0x42, bo + doff + 0x42 + 510, v.rs))
 	v.put(n, b)

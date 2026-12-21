@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          sudo apt-get -q update; sudo apt-get -qy install ntfs-3g attr linux-modules-extra-$(uname -r) || true
+          sudo apt-get -q update; sudo apt-get -qy install ntfs-3g attr; sudo apt-get -qy install linux-modules-extra-$(uname -r) || true
           sudo modprobe ntfs3 || true
           for s in runoff longname link label dirlink; do
             sudo sh fs-probe/send/ntfs3-sashiko-guest.sh $PWD/out runner $s < /dev/null || echo "exit $?"

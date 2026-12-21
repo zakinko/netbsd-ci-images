@@ -78,7 +78,7 @@ link)
 	poke $p reparse s3 $(rp sym 'dir\f' 'dir\f')
 	nm
 	for l in s1 s2 j1 j2 s3; do
-		run "stat -c '%n %F size %s' $w/m/$l; readlink $w/m/$l; echo len \$(readlink $w/m/$l | wc -c)"
+		run "stat -c '%n %F size %s' $w/m/$l; readlink $w/m/$l; echo readlink rc \$?; echo len \$(readlink $w/m/$l | wc -c)"
 		run "ls -d $w/m/$l/"
 	done
 	um; kdmesg
@@ -153,14 +153,14 @@ dirlink)
 	nb $w/m/top/w ../w o7
 	umount $w/b $w/m/top/w/mp
 	note "## rename and link of a symlink to a directory after a remount"
-	ln -s sub $w/m/t/dl; ln -s sub $w/m/t/dk
-	um; poke $p dump dl; poke $p index t; nm
-	run "getfattr -h -e hex -n system.ntfs_attrib --only-values $w/m/t/dl | od -An -tx4"
-	run "mv $w/m/t/dl $w/m/t/dl2; ln $w/m/t/dk $w/m/t/dk2; setfattr -h -n system.ntfs_attrib -v 0x00000420 $w/m/t/dk; sync"
-	run "getfattr -h -e hex -n system.ntfs_attrib --only-values $w/m/t/dk | od -An -tx4"
-	um; poke $p dump dl2; poke $p dump dk; poke $p index t
+	mkdir -p $w/m/r/sub; ln -s sub $w/m/r/dl; ln -s sub $w/m/r/dk
+	um; poke $p dump dl; poke $p index r; nm
+	run "getfattr -h -e hex -n system.ntfs_attrib --only-values $w/m/r/dl | od -An -tx4"
+	run "mv $w/m/r/dl $w/m/r/dl2; ln $w/m/r/dk $w/m/r/dk2; sync"
+	run "setfattr -h -n system.ntfs_attrib -v 0x20040000 $w/m/r/dk; sync; getfattr -h -e hex -n system.ntfs_attrib --only-values $w/m/r/dk | od -An -tx4"
+	um; poke $p dump dl2; poke $p dump dk; poke $p index r
 	run "ntfsfix -n $p"
-	nm; run "ls -l $w/m/t; ls $w/m/t/dl2/ $w/m/t/dk2/"; um
+	nm; run "ls -l $w/m/r; ls $w/m/r/dl2/ $w/m/r/dk2/"; um
 	kdmesg
 	losetup -d $p
 	;;
