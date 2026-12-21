@@ -8,7 +8,9 @@ awk '$2 == "L0" && $4 ~ /L\/[0-9a-fA-F]+P$/ {
 	split($3, v, ":"); s = $4; sub(/^.*\//, "", s); sub(/P$/, "", s)
 	print v[1] ":" v[2] ":" s
 }' "$out/zdb-mdn-$label.txt" | sort -u | while read -r spec; do
-	zdb -R "$pool" "$spec:dr" > "$out/blk.bin" 2>/dev/null
+	zdb -R "$pool" "$spec:dr" > "$out/blk.bin" 2>> "$out/zdbR-$label.err"
+	[ -s "$out/blk.bin" ] ||
+	    zdb -R "$pool" "$spec:r" > "$out/blk.bin" 2>> "$out/zdbR-$label.err"
 	./findace "$out/blk.bin" "$label $spec"
 	wc -c < "$out/blk.bin" | sed "s/^/$spec bytes /"
 done

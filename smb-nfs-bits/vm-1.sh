@@ -9,11 +9,12 @@ gcc -Wall -o om_ace om_ace.c && gcc -Wall -o findace findace.c || exit 1
 uname -a; cat /etc/release; pkg list -H entire system/file-system/zfs service/file-system/smb service/file-system/nfs
 MASKS="0 0x00200000 0x00400000 0x00800000 0x00E00000 0x01000000"
 mkfile 256m $D/vdev
-zpool create -O aclmode=passthrough -O aclinherit=passthrough \
+# -d: no feature flags, so that FreeBSD's OpenZFS imports the pool later.
+zpool create -d -O aclmode=passthrough -O aclinherit=passthrough \
     -O mountpoint=/t t $D/vdev || exit 1
 zfs create -o casesensitivity=mixed -o nbmand=on t/fs
-zfs get -H acltype,aclmode,aclinherit,version,xattr,casesensitivity t/fs 2>&1
-zpool get -H all t | grep -E 'version|feature@(sa|large_dnode)'
+zfs get -H aclmode,aclinherit,version,xattr,casesensitivity t/fs
+zpool get -H version t
 
 # 1. local acl(2)
 for m in $MASKS; do

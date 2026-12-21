@@ -1,14 +1,14 @@
 #!/bin/sh
 # Linux clients on the runner: NFSv4 (system.nfs4_acl, raw XDR) and SMB
-# (smbcacls, the Samba client) against the OmniOS VM, through an ssh
-# tunnel.  $1 is the share's SMB server name in the logs: smbsrv | samba.
+# (smbcacls, the Samba client) against the VM, through an ssh tunnel.
+# $1: smbsrv (OmniOS kernel SMB server, plus NFS) | samba;  $2: the VM.
 set -x
 PW=Sb-3cr3t9x
-srv=$1
+srv=$1 vm=${2:-omnios}
 MASKS="0 0x00200000 0x00400000 0x00800000 0x00E00000 0x01000000"
 gcc -Wall -o lx_ace smb-nfs-bits/lx_ace.c || exit 1
-pgrep -f 'ssh -f -N .*omnios' > /dev/null ||
-    ssh -f -N -o ExitOnForwardFailure=yes -L 2049:127.0.0.1:2049 -L 445:127.0.0.1:445 omnios || exit 1
+pgrep -f "ssh -f -N .*$vm" > /dev/null ||
+    ssh -f -N -o ExitOnForwardFailure=yes -L 2049:127.0.0.1:2049 -L 445:127.0.0.1:445 $vm || exit 1
 U="smbu%$PW"
 if [ $srv = smbsrv ]; then
 	sudo mkdir -p /mnt/n
@@ -39,7 +39,4 @@ for m in $MASKS; do
 done
 echo "== SMB read of rd-*"
 for m in $MASKS; do smbcacls //127.0.0.1/t rd-$m -U "$U" --numeric; done
-echo "== SACL open as smbv (not owner, no privilege)"
-python3 smb-nfs-bits/sacl.py 127.0.0.1 t smbv "$PW" rd-0 rd-0x00800000 rd-0x01000000
-echo "== SACL open as smbu (owner, no privilege)"
-python3 smb-nfs-bits/sacl.py 127.0.0.1 t smbu "$PW" rd-0 rd-0x01000000
+sh smb-nfs-bits/sacl.sh 127.0.0.1

@@ -6,6 +6,9 @@
  *   lx_ace zfs get path
  *   lx_ace nfs set path mask   system.nfs4_acl (Linux NFSv4 client format,
  *   lx_ace nfs get path        sent to the server as is)
+ *
+ * LX_XATTR in the environment names another xattr for the nfs format
+ * (Samba vfs_nfs4acl_xattr with encoding = nfs, version = 40).
  */
 #include <sys/types.h>
 #include <sys/xattr.h>
@@ -44,6 +47,8 @@ main(int argc, char **argv)
 		return (2);
 	zfs = strcmp(argv[1], "zfs") == 0;
 	name = zfs ? "system.nfs4_acl_xdr" : "system.nfs4_acl";
+	if (!zfs && getenv("LX_XATTR") != NULL)
+		name = getenv("LX_XATTR");
 	if (strcmp(argv[2], "get") == 0) {
 		n = getxattr(argv[3], name, buf, sizeof (buf));
 		if (n < 0) {

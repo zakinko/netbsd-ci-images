@@ -14,7 +14,7 @@ concurrency:
 jobs:
   omnios:
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: vmactions/omnios-vm@v1
@@ -35,36 +35,20 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nfs-common smbclient python3-samba tshark tcpdump
           # The tunnel listens on 2049 and 445 as the runner user.
           sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0
-          sh smb-nfs-bits/host-1.sh smbsrv 2>&1 | tee host-smbsrv.log
-      - name: Read back and disk after smbsrv and NFS
+          sh smb-nfs-bits/host-1.sh smbsrv omnios 2>&1 | tee host-smbsrv.log
+      - name: Read back and disk
         if: always()
         shell: omnios {0}
         run: |
           cd $GITHUB_WORKSPACE
           sh smb-nfs-bits/vm-2.sh smbsrv > /var/tmp/vm-2.log 2>&1; rc=$?
-          cat /var/tmp/vm-2.log; exit $rc
-      - name: Samba with vfs_zfsacl on the same dataset
-        if: always()
-        shell: omnios {0}
-        run: |
-          cd $GITHUB_WORKSPACE
-          sh smb-nfs-bits/vm-3.sh > /var/tmp/vm-3.log 2>&1; rc=$?
-          cat /var/tmp/vm-3.log; exit $rc
-      - name: smbcacls against Samba
-        if: always()
-        run: sh smb-nfs-bits/host-1.sh samba 2>&1 | tee host-samba.log
-      - name: Read back and disk after Samba
-        if: always()
-        shell: omnios {0}
-        run: |
-          cd $GITHUB_WORKSPACE
-          sh smb-nfs-bits/vm-2.sh samba > /var/tmp/vm-4.log 2>&1; rc=$?
-          cat /var/tmp/vm-4.log; cp /var/tmp/vm-*.log /var/tmp/sb/out/; exit $rc
+          cat /var/tmp/vm-2.log; cp /var/tmp/vm-*.log /var/tmp/sb/out/; exit $rc
       - name: Fetch results
         if: always()
         run: |
-          mkdir -p out
+          mkdir -p out pool
           scp -r omnios:/var/tmp/sb/out/. out/ || true
+          scp omnios:/var/tmp/sb/pool/pool.vdev.gz pool/ || true
           rm -f out/blk.bin
           cp host-*.log nfs-decode.txt nfs.pcap out/ || true
       - uses: actions/upload-artifact@v4
@@ -72,3 +56,72 @@ jobs:
         with:
           name: omnios
           path: out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omnios-pool
+          path: pool
+
+  freebsd-samba:
+    needs: omnios
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: omnios-pool
+          path: pool
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15.2"
+          usesh: true
+          sync: rsync
+          copyback: false
+      - name: Import the OmniOS pool, start Samba (vfs_zfsacl)
+        shell: freebsd {0}
+        run: |
+          cd $GITHUB_WORKSPACE
+          sh smb-nfs-bits/fb-1.sh > /var/tmp/fb-1.log 2>&1; rc=$?
+          cat /var/tmp/fb-1.log; exit $rc
+      - name: smbcacls against Samba
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq smbclient python3-samba
+          sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0
+          sh smb-nfs-bits/host-1.sh samba freebsd 2>&1 | tee host-fbsd-samba.log
+      - name: Read back and disk
+        if: always()
+        shell: freebsd {0}
+        run: |
+          cd $GITHUB_WORKSPACE
+          sh smb-nfs-bits/fb-2.sh > /var/tmp/fb-2.log 2>&1; rc=$?
+          cat /var/tmp/fb-2.log; cp /var/tmp/fb-*.log /var/tmp/sb/out/; exit $rc
+      - name: Fetch results
+        if: always()
+        run: |
+          mkdir -p out
+          scp -r freebsd:/var/tmp/sb/out/. out/ || true
+          rm -f out/blk.bin
+          cp host-*.log out/ || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: freebsd-samba
+          path: out
+
+  linux-samba:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Samba with vfs_nfs4acl_xattr on OpenZFS
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq samba samba-vfs-modules smbclient python3-samba zfsutils-linux
+          sh smb-nfs-bits/linux-samba.sh 2>&1 | tee linux-samba.log
+          cp linux-samba.log out-linux/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-samba
+          path: out-linux

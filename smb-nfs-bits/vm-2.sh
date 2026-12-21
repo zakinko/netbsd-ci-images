@@ -16,4 +16,5 @@ sh ./zdbscan.sh t t/fs $L $O 2>&1 | tee $O/zdbscan-$L.txt
 zpool export t
 ./findace $D/vdev vdev > $O/vdevscan-$L.txt
 awk '{print $NF}' $O/vdevscan-$L.txt | sort | uniq -c
-zpool import -d $D t || exit 1
+# The pool goes to the FreeBSD job, exported.
+mkdir -p $D/pool; gzip -c $D/vdev > $D/pool/pool.vdev.gz; ls -l $D/pool

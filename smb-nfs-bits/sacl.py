@@ -7,11 +7,13 @@ from samba.samba3 import libsmb_samba_internal as libsmb
 host, share, user, pw = sys.argv[1:5]
 lp = param.LoadParm()
 lp.set("client min protocol", "SMB2")
+lp.set("workgroup", "WORKGROUP")
 creds = credentials.Credentials()
 creds.guess(lp)
 creds.set_username(user)
 creds.set_password(pw)
-creds.set_domain("")
+creds.set_domain("WORKGROUP")
+creds.set_kerberos_state(credentials.DONT_USE_KERBEROS)
 c = libsmb.Conn(host, share, lp, creds)
 for name in sys.argv[5:]:
     for acc in (0x00020000, 0x01020000):
