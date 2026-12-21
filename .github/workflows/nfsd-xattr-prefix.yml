@@ -54,10 +54,18 @@ jobs:
           git diff --stat
           vng --build $(cat ../cfg) 2>&1 | tail -5
           cp arch/x86/boot/bzImage ../bzImage-patched
+      - name: build fuse-user (alternative, FUSE only)
+        working-directory: linux
+        run: |
+          git checkout fs/xattr.c
+          git apply -v ../fs-probe/nfsd-xattr-prefix/alt-fuse-user-handler.patch
+          git diff --stat
+          vng --build $(cat ../cfg) 2>&1 | tail -5
+          cp arch/x86/boot/bzImage ../bzImage-fuse-user
       - name: run
         run: |
           mkdir -p out; chmod 777 out
-          for k in master patched; do
+          for k in master patched fuse-user; do
             timeout 600 sudo vng -r bzImage-$k --memory 2G --cpus 2 --rwdir $PWD/out \
               -- bash $PWD/fs-probe/nfsd-xattr-prefix/guest.sh $k $PWD/out || echo "vng $k rc=$?"
           done

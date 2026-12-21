@@ -36,7 +36,7 @@ try() {	# label: $W/m is already mounted with the filesystem to test
 	grep " $W/m " /proc/mounts
 	echo local > $W/m/f
 	setfattr -n user.local -v onlocal $W/m/f; echo "local setfattr rc=$?"
-	getfattr -d $W/m/f
+	getfattr -d $W/m/f; [ $n = bindfs ] && getfattr -d $W/under/f
 	exportfs -o rw,no_root_squash,fsid=0,no_subtree_check,sync "127.0.0.1:$W/m"
 	exportfs -v
 	ops
@@ -45,7 +45,7 @@ try() {	# label: $W/m is already mounted with the filesystem to test
 	setfattr -n user.nfs -v fromclient $W/c/f; echo "RESULT $L $n nfs-set rc=$?"
 	getfattr -d $W/c/f; echo "RESULT $L $n nfs-list rc=$?"
 	setfattr -x user.nfs $W/c/f; echo "RESULT $L $n nfs-remove rc=$?"
-	getfattr -d $W/m/f
+	getfattr -d $W/m/f; [ $n = bindfs ] && getfattr -d $W/under/f
 	ops
 	umount $W/c
 	exportfs -u "127.0.0.1:$W/m"; exportfs -f
