@@ -27,7 +27,7 @@ Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
  1 file changed, 102 insertions(+), 26 deletions(-)
 
 diff --git a/fs/ntfs3/inode.c b/fs/ntfs3/inode.c
-index eb77342..bba52f2 100644
+index eb77342..799ec70 100644
 --- a/fs/ntfs3/inode.c
 +++ b/fs/ntfs3/inode.c
 @@ -1391,6 +1391,96 @@ out:
@@ -49,8 +49,8 @@ index eb77342..bba52f2 100644
 + * Anything else - an absolute target, one that is missing, or a stream -
 + * is taken to be a file, as before.
 + */
-+static bool ntfs_symlink_to_dir(struct mnt_idmap *idmap, struct inode *dir,
-+				const char *symname)
++static bool ntfs_symlink_to_dir(const struct mnt_idmap *idmap,
++				struct inode *dir, const char *symname)
 +{
 +	struct ntfs_sb_info *sbi = dir->i_sb->s_fs_info;
 +	const char *base = kbasename(symname);

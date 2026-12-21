@@ -8,6 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       smoke: { type: boolean, default: false }
+      only: { type: string, default: '' }
 
 concurrency: { group: ntfs3-sashiko, cancel-in-progress: true }
 
@@ -39,15 +40,20 @@ jobs:
           - { sec: dirlink, v1: 'v1/dirlink.patch', v2: 'v2/sdir/*.patch' }
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      GO: ${{ inputs.only == '' || contains(format(' {0} ', inputs.only), format(' {0} ', matrix.sec)) }}
     steps:
       - uses: actions/checkout@v4
-      - run: |
+        if: env.GO == 'true'
+      - if: env.GO == 'true'
+        run: |
           sudo apt-get -q update
           sudo apt-get -qy install virtme-ng qemu-system-x86 qemu-utils flex bison bc libelf-dev libssl-dev dwarves sparse ntfs-3g attr
           sudo chmod 666 /dev/kvm
           for i in 1 2 3 4; do git clone -q --depth 1 -b master https://github.com/Paragon-Software-Group/linux-ntfs3.git $HOME/linux && break; sleep 30; done
           git -C $HOME/linux log -1 --format='tree %H %ad %s'
       - name: 建てる
+        if: env.GO == 'true'
         run: |
           set -e
           P=$GITHUB_WORKSPACE/fs-probe/send/ntfs3-sashiko
@@ -76,6 +82,7 @@ jobs:
           done
           cp arch/x86/boot/bzImage $HOME/bz-v2
       - name: 測る
+        if: env.GO == 'true'
         run: |
           mkdir -p out
           for x in v1 v2; do
@@ -84,5 +91,5 @@ jobs:
           tail -n +1 out/*.txt
           for x in v1 v2; do grep -q '^END' out/${{ matrix.sec }}-$x.txt; done
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && env.GO == 'true'
         with: { name: 'sashiko-${{ matrix.sec }}', path: out, retention-days: 14 }
