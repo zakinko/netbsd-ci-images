@@ -127,8 +127,9 @@ except OSError as e:
 	done
 	nm $w/m nocase,ads
 	run "echo 6 > '$w/m/f:Ä'; cat '$w/m/f:ä'"
-	run "mount -o remount,noads $w/m; cat '$w/m/f:ä'; ls $w/m"
-	run "mount -o remount,ads $w/m; cat '$w/m/f:ä' '$w/m/f:Ä'"
+	# the dentry of f:Ä was hashed with "ads" set; look it up with it clear
+	run "mount -o remount,nocase,ads=0 $w/m; grep ' $w/m ' /proc/mounts; cat '$w/m/f:Ä'; cat '$w/m/f:ä'"
+	run "mount -o remount,nocase,ads $w/m; cat '$w/m/f:Ä'; cat '$w/m/f:ä'"
 	um; kdmesg
 	losetup -d $p
 	;;
