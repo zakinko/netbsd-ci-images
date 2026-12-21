@@ -20,7 +20,7 @@ jobs:
           ap() { patch -p1 -F0 -f -i $1 < /dev/null | tee $HOME/p; if grep -E 'fuzz|FAILED|rej' $HOME/p; then exit 1; fi; }
           w() { touch fs/ufs/*.c; make W=1 C=2 fs/ufs/ > $HOME/w-$1 2>&1; echo "$1: CHECK lines $(grep -c ' CHECK ' $HOME/w-$1), CC lines $(grep -c ' CC ' $HOME/w-$1)"; grep -E 'warning:|error:' $HOME/w-$1 | sed -E 's/:[0-9]+(:[0-9]+)?:/:/' | sort -u > $HOME/ws-$1 || true; }
           make -s x86_64_defconfig; scripts/config -e MISC_FILESYSTEMS -e UFS_FS -e UFS_FS_WRITE; make -s olddefconfig; make -s -j$(nproc) prepare
-          w base
+          sparse --version || true; w base; cat $HOME/w-base | head -40
           for x in a b c d; do ap $S/ufs-suj-$x.diff; done; w v1
           git checkout -q -- .; for x in 1 2 3 4 5; do ap $S/ufs-sashiko/v2-$x.diff; done; ap $S/ufs-sashiko/cssize.diff; w v2
           git checkout -q -- .; ap $S/ufs-sashiko/cssize.diff; w cs
