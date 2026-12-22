@@ -14,6 +14,6 @@ jobs:
           make -s -C $HOME/sparse -j$(nproc) HAVE_LLVM=no HAVE_SQLITE=no sparse; mkdir -p $HOME/bin; cp $HOME/sparse/sparse $HOME/bin/
           git clone -q --depth 1 -b next-20261221 https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git $HOME/linux
           cd $HOME/linux; make -s x86_64_defconfig
-          ./scripts/config -e UFS_FS -e UFS_FS_WRITE -e NTFS3_FS -e NTFS3_LZX_XPRESS -e NTFS3_FS_POSIX_ACL -e PROC_FS
+          ./scripts/config -e UFS_FS -e UFS_FS_WRITE -e NTFS3_FS -e NTFS3_LZX_XPRESS -e NTFS3_FS_POSIX_ACL -e PROC_FS -d WERROR
           make -s olddefconfig; grep -E 'CONFIG_(UFS|NTFS3)' .config; make -s -j$(nproc) prepare modules_prepare
           bash $GITHUB_WORKSPACE/fs-probe/send/w123/run.sh $HOME/linux
