@@ -7,11 +7,13 @@ on:
     inputs:
       kernels: { description: '起こす kernel (base fix4 fix)', default: 'fix4 fix' }
       big: { description: '2 TiB 余りの UFS2 (Ubuntu の makefs で疎に作る) も試す', default: 'yes' }
+      small: { description: '小さい image の細工 (35 通り) も試す', default: 'no' }
 
 concurrency: { group: ufs-third, cancel-in-progress: true }
 
 jobs:
   images:
+    if: inputs.small == 'yes'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -40,18 +42,21 @@ jobs:
 
   linux:
     needs: images
+    if: ${{ !cancelled() && (needs.images.result == 'success' || needs.images.result == 'skipped') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
+        if: inputs.small == 'yes'
         with: { name: ufs-third-img, path: in }
       - uses: actions/cache@v4
-        with: { path: ~/.cache/ccache, key: 'ufs-third-ccache-${{ github.run_id }}', restore-keys: 'ufs-more-ccache-' }
+        with: { path: ~/.cache/ccache, key: 'ufs-third-ccache-${{ github.run_id }}', restore-keys: "ufs-third-ccache-\nufs-more-ccache-" }
       - run: |
           sudo apt-get -q update
           sudo apt-get -qy install virtme-ng qemu-system-x86 flex bison bc libelf-dev libssl-dev dwarves ccache zstd
           sudo chmod 666 /dev/kvm
+          vng --help | grep -iE -A3 -- '--disk' || { echo 'vng has no --disk'; exit 1; }
           git clone -q --depth 1 https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git $HOME/linux
           git -C $HOME/linux log -1 --format='%H %ad %s'
           git clone -q --depth 1 https://git.kernel.org/pub/scm/devel/sparse/sparse.git $HOME/sp && make -s -C $HOME/sp && sudo make -s -C $HOME/sp PREFIX=/usr/local install
@@ -115,6 +120,7 @@ jobs:
           cat $HOME/ws-base
           ccache -s | head -8
       - name: 起こす
+        if: inputs.small == 'yes'
         timeout-minutes: 60
         run: |
           mkdir -p out/img out/log && cp in/*.img out/img/
@@ -126,7 +132,7 @@ jobs:
           u2t="0 T"
           u2k="0 sb2:sbsize:1536:fmask:4294966784"
           ub="B0 H"
-          ts="ufs2 ufs1 ufs2t ufs2k"; [ "${{ inputs.big }}" = yes ] && ts="$ts big"
+          ts="ufs2 ufs1 ufs2t ufs2k"
           for k in ${{ inputs.kernels }}; do
             s=out/$k.txt; : > $s
             for t in $ts; do
@@ -146,6 +152,30 @@ jobs:
                 if [ $t = big ]; then rm -f out/img/big.img; fi
               done
             done
+          done
+      - name: 2 TiB を disk として起こす
+        if: inputs.big == 'yes'
+        timeout-minutes: 30
+        run: |
+          set -e
+          P=$GITHUB_WORKSPACE/fs-probe/send/ufs-third
+          vng --help | grep -iE -A3 '^ *--disk' || { echo "vng has no --disk"; exit 1; }
+          mkdir -p out/log out/img
+          set -- $(python3 $P/poke.py get $HOME/big0.img); ncg=$1 ipg=$2 fpg=$3; l=$((ncg - 1))
+          { echo "hsize=$(stat -c %s $HOME/big0.img)"; echo "hsb='$1 $2 $3'"; echo "hcgl=$(python3 $P/poke.py cgmagic $HOME/big0.img $l)"
+            echo "l=$l ncg=$ncg ipg=$ipg fpg=$fpg fsum=$(sha256sum $HOME/tree/f | cut -c1-16)"; } > out/hostvals
+          cat out/hostvals
+          for k in ${{ inputs.kernels }}; do
+            cp --sparse=always $HOME/big0.img $HOME/big.img
+            cp --sparse=always $HOME/big0.img out/img/big9.img
+            r=0
+            timeout 600 vng -v --run $HOME/bz-$k --user root --memory 2G --cpus 2 --append kasan_multi_shot --rwdir=$PWD/out \
+              --disk big=$HOME/big.img -- sh $P/big.sh $PWD/out/hostvals $PWD/out/img/big9.img < /dev/null > out/log/$k-big.log 2>&1 || r=$?
+            { echo "## $k big (exit $r)"; grep -a '^R: ' out/log/$k-big.log | cut -c1-220
+              echo "   KASAN $(grep -ac 'BUG: KASAN' out/log/$k-big.log) UBSAN $(grep -ac 'UBSAN:' out/log/$k-big.log) Oops $(grep -acE 'Oops:|general protection|BUG: unable|BUG: kernel NULL' out/log/$k-big.log)"
+              grep -aE 'ufs|UFS|BUG|Oops|RIP:|I/O error|beyond end' out/log/$k-big.log | grep -av '^R: ' | grep -avE 'Linux version|Command line' | head -12 | cut -c1-200 | sed 's/^/    | /'
+            } | tee -a out/$k.txt
+            rm -f $HOME/big.img out/img/big9.img
           done
       - uses: actions/upload-artifact@v4
         if: always()
