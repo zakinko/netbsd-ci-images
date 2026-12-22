@@ -162,6 +162,11 @@ more)
 	$B/fsck_ffs -p /dev/rld4d > $F 2>&1; echo "T altb fsck -p exit $? $(tail -2 $F | tr '\n' ';')"
 	mnt ld4d "" /mnt altb && um /mnt altb
 	show ld4d altb; fsckn ld4d altb
+	# ld5: the same crashed suj, fsck -p as at boot (soft updates kept)
+	show ld5d sujp-crashed
+	$B/fsck_ffs -p /dev/rld5d > $F 2>&1; r=$?
+	grep -vE '^$' $F | head -10 | sed "s/^/T sujp -p | /"; echo "T sujp fsck -p exit $r"
+	fsckn ld5d sujp
 	# ld3: crashed ck with a bad superblock check hash, as the root:
 	# mounted read-only (the kernel takes a root with a bad check hash),
 	# fsck -p from inside it as at boot, then mount -u rw as rc does
