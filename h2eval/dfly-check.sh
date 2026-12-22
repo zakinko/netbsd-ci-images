@@ -29,7 +29,8 @@ for z in *.img.zst; do
 	fi
 	mkdir /mnt/a/from-dfly; dd if=/dev/random of=/mnt/a/from-dfly/x bs=1m count=60 2>/dev/null || echo "write refused: $(df -k /mnt/a | tail -1)"
 	hammer2 bulkfree /mnt/a > $W/bf 2>&1 || bad "$n bulkfree"
-	tail -12 $W/bf
+	# A block in use that the freemap said was free: ERR(00) and ERR(01).
+	dmesg | tail -30 | grep -E 'ERR\(0[01]\)' | tail -2 | sed 's/^/   freemap: /'
 	hammer2 bulkfree /mnt/a > $W/bf 2>&1 || bad "$n bulkfree"
 	man /mnt/a $W/m2; df -k /mnt/a | tail -1
 	umount /mnt/a || bad "$n umount"
