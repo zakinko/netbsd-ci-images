@@ -302,11 +302,11 @@ jobs:
               mkdir x; tar -C x -xzf $t
               for i in x/*.img; do
                 n=${t%-after.tgz}/$(basename $i)
-                # old.img は 4.3BSD の配置の UFS1 で、FreeBSD は読まない
-                case $n in */*-q.img|*/*-q-le.img|*/*-old.img) continue ;; esac
+                # old.img は 4.3BSD の配置の UFS1、xe.img は NetBSD の UFS2ea で、FreeBSD は読まない
+                case $n in */*-q.img|*/*-q-le.img|*/*-old.img|*/*-xe.img) continue ;; esac
                 echo "== $n"; md=$(mdconfig -a -t vnode -f $i)
                 dumpfs /dev/$md | grep -E '^(magic|flags|check hashes)' | head -3 || true
-                fsck_ffs -n -f /dev/$md > f.txt 2>&1; echo "fsck exit $?"; grep -v '^\*\*' f.txt | head -14
+                e=0; fsck_ffs -n -f /dev/$md > f.txt 2>&1 || e=$?; echo "fsck exit $e"; grep -v '^\*\*' f.txt | head -14 || true
                 mount -o ro /dev/$md /mnt && { ls /mnt | tr '\n' ' '; echo; umount /mnt; }
                 mdconfig -d -u $md
               done
