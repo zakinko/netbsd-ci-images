@@ -200,6 +200,7 @@ for o in nolog log; do
 			cat /mnt/s/hello; echo "$o: cat from the snapshot rc=$?"
 			umount /mnt/s
 		}
+		echo "$o: the snapshot says: $(dumpfs /dev/rfss0 2>&1 | grep -E '^flags' | head -1)"
 		echo "--- $o: fsck_ffs -f -n of the snapshot"
 		fsck_ffs -f -n /dev/rfss0 2>&1 | q | head -8
 		fssconfig -u fss0; echo "$o: fssconfig -u rc=$?"
@@ -297,6 +298,150 @@ fk -f -n x.img
 # The control's fsck_ffs does not count the blocks of extended
 # attributes (bin/60824); look with the v6 one too.
 [ -x $P/v6/fsck_ffs ] && { echo "--- v6 fsck_ffs -f -n"; $P/v6/fsck_ffs -f -n x.img 2>&1 | q; }
+
+}
+# R1.. は査読の指摘の再現。対照は直す前の branch (workflow の ctl)。
+case $T in *" R"*) cc -O2 -I$P/v5/include -I$P/v5/src -o $P/sbp $P/sbp.c || echo "sbp did not build";; esac
+bad() { fsck_ffs -f -n $1 > k.out 2>&1; echo "fsck_ffs -f -n $1 rc=$? check-hash lines: $(grep -c 'CHECK HASH' k.out) other: $(q < k.out | grep -vE 'CHECK HASH|files,|^\*\*' | head -6 | tr '\n' ';')"; }
+want R1 && {
+echo "===== R1 resize_ffs shrinks it, then the inode check-hashes"
+xz -dc $PLAIN > z.img
+dd if=/dev/zero bs=1m count=64 2>/dev/null >> z.img
+resize_ffs -y z.img; echo "grow rc=$?"
+mnt z.img && {
+	i=0; while [ $i -lt 300 ]; do mkdir $M/d$i && dd if=/dev/urandom of=$M/d$i/f bs=20k count=1 2>/dev/null; i=$((i+1)); done
+	echo "made $(ls $M | wc -l) entries"
+}; un
+dumpfs -F z.img 2>/dev/null | grep -E '^ncg|^cg [0-9]+:' | awk '{print $1, $2, $3}' | tr '\n' ' '; echo
+dumpfs -F z.img 2>/dev/null | grep -E '^cg |nifree' | awk '/^cg /{c=$2} /nifree/{for(i=1;i<NF;i++) if($i=="nifree") print "cg", c, "nifree", $(i+1)}' | tr '\n' ' '; echo
+bad z.img
+resize_ffs -y -s 131072 z.img; echo "shrink rc=$?"
+bad z.img
+grep 'BAD INODE CHECK HASH' k.out | head -3
+mnt z.img && { echo "after shrink: $(ls $M | wc -l) entries, sum $(cat $M/d*/f | cksum)"; }; un
+
+}
+want R2 && {
+echo "===== R2 fsck_ffs rewrites the first alternate superblock (wrong fs_maxsymlinklen)"
+xz -dc $PLAIN > m.img
+$P/sbp m.img maxsymlinklen=100
+../poke m.img flags
+fk -f -y m.img
+../poke m.img flags
+dumpfs -F m.img 2>&1 | grep -E '^flags' | head -1
+bad m.img
+b=$(dumpfs -F m.img 2>/dev/null | awk '{ for (i = 1; i < NF; i++) { if ($i == "sblkno" && !s) s = $(i+1); if ($i == "fsize" && !f) f = $(i+1); if ($i == "fpg" && !g) g = $(i+1); if ($i == "ncg" && !n) n = $(i+1) } } END { if (s > 0 && f > 0 && g > 0 && n > 0) print (g * (n - 1) + s) * f / 512 }')
+[ -n "$b" ] && {
+	{ dd if=/dev/zero bs=64k count=1; dd if=m.img bs=512 skip=$b count=16; } 2>/dev/null > alt.img
+	echo "alternate at sector $b: $(../poke alt.img flags)"; rm -f alt.img
+	fk -b $b -f -n m.img | head -6
+}
+mnt m.img && { cat $M/hello; echo "cat rc=$?"; }; un
+
+}
+want R3 && {
+echo "===== R3 fs_sbsize out of range, as each utility takes it"
+for s in 100 1000000 -1; do
+	for u in tunefs resize fsck; do
+		xz -dc $PLAIN > y.img
+		$P/sbp -r y.img sbsize=$s > /dev/null
+		case $u in
+		tunefs)	tunefs -F -e 2048 y.img > y.out 2>&1; r=$? ;;
+		resize)	dd if=/dev/zero bs=1m count=8 2>/dev/null >> y.img; resize_ffs -y y.img > y.out 2>&1; r=$? ;;
+		fsck)	fsck_ffs -f -y y.img > y.out 2>&1; r=$? ;;
+		esac
+		echo "sbsize=$s $u rc=$r: $(q < y.out | grep -vE '^\*\*' | head -3 | tr '\n' ';' | cut -c1-200)"
+		ls *.core 2>/dev/null | tr '\n' ' '; rm -f *.core
+	done
+done
+rm -f y.img
+
+}
+want R4 && {
+echo "===== R4 an old UFS1 superblock with 0x200 in the spare word where fs_flags now is"
+dd if=/dev/zero of=old.img bs=1m count=16 2>/dev/null
+newfs -F -s 16m -O0 old.img > /dev/null; echo "newfs -O0 rc=$?"
+mnt old.img && { echo before > $M/hello; }; un
+$P/sbp -r old.img flags=0x200 metackhash=1 noquota=1
+dd if=old.img bs=1 skip=$((8192 + 860)) count=512 2>/dev/null | cksum
+mnt old.img && { cat $M/hello; echo y > $M/new; echo "write rc=$?"; }; un
+dmesg | grep -i 'check-hash' | tail -1
+dd if=old.img bs=1 skip=$((8192 + 860)) count=512 2>/dev/null | cksum
+fk -f -n old.img
+dumpfs -F old.img 2>&1 | grep -E '^flags|check-hash' | head -2
+tunefs -F -N old.img 2>&1 | grep -iE 'check-hash|quota'
+
+}
+want R5 && {
+echo "===== R5 mount -u -o reload over a superblock, then an inode, with a bad check-hash"
+for w in sb ino; do
+	xz -dc $PLAIN > l-$w.img
+	if mnt l-$w.img -o ro; then
+		cd $M
+		$P/poke $P/$L/l-$w.img $w 2
+		sync; sleep 1
+		mount -t ffs -u -o ro,reload /dev/${V}a $M; echo "$w: reload rc=$?"
+		ls > /dev/null 2>&1; echo "$w: ls rc=$?"
+		cd $P/$L
+		dmesg | grep -iE 'check-hash' | tail -1
+	fi
+	un
+done
+
+}
+want R6 && {
+echo "===== R6 a free inode whose stale contents have a bad check-hash is allocated"
+xz -dc $PLAIN > i.img
+n=
+mnt i.img && { echo v > $M/victim; n=$(ls -i $M/victim | awk '{print $1}'); rm $M/victim; echo "victim was inode $n"; }; un
+[ -n "$n" ] && $P/sbp -r i.img inomode=$n:0100644
+mnt i.img && {
+	for k in 1 2 3; do echo $k > $M/n$k; echo "create n$k rc=$? inode $(ls -i $M/n$k 2>/dev/null | awk '{print $1}')"; done
+	dmesg | grep -iE 'check-hash|dup alloc' | tail -2
+}; un
+bad i.img
+
+}
+want R7 && {
+echo "===== R7 fsck_ffs: a check-hash the operator declines to correct stays wrong"
+xz -dc $PLAIN > n.img
+mnt n.img && { echo b > $M/b; echo "b is inode $(ls -i $M/b | awk '{print $1}'), hello $(ls -i $M/hello | awk '{print $1}')"; }; un
+printf 'rm b\nquit\n' | fsdb -F -f n.img > x.out 2>&1; echo "fsdb rc=$?"
+../poke n.img sb; ../poke n.img ino 4
+bad n.img
+(echo n; echo n; yes y) | fsck_ffs -F -f n.img > n.out 2>&1; echo "fsck_ffs (no, no, then yes) rc=$?"
+grep -E 'CHECK HASH|UNREF|RECONNECT|lost\+found|SALVAGE|CORRECT|MARK' n.out | head -12
+bad n.img
+echo "--- -B with a bad inode and cylinder group, every correction declined"
+xz -dc $PLAIN > nb.img
+../poke nb.img ino 4; ../poke nb.img cg
+(echo y; yes n) | fsck_ffs -F -B be -f nb.img > nb.out 2>&1; echo "fsck_ffs -B be rc=$?"
+grep -E 'CHECK HASH|CONVERT|CORRECT' nb.out | head -6
+bad nb.img
+fsck_ffs -B le -f -y nb.img > nb.out 2>&1; echo "fsck_ffs -B le -y rc=$?"; grep -E 'CHECK HASH' nb.out | head -4
+bad nb.img
+
+}
+want R8 && {
+echo "===== R8 fsck_ffs clears a file that has extended attribute blocks"
+xz -dc $EAONLY > xa.img
+printf 'rm f2\ninode 5\nlinkcount 0\nquit\n' | fsdb -F -f xa.img > x.out 2>&1
+echo "fsdb rc=$?"; grep -E 'ino=|nlink|error' x.out | head -3
+fsck_ffs -f -y xa.img > x.out 2>&1; echo "fsck_ffs -f -y rc=$?"; grep -E 'UNREF|CLEAR|EXTATTR|BLK|SUMMARY' x.out | head -6
+bad xa.img
+echo "--- the same on UFS2ea"
+dd if=/dev/zero of=xe.img bs=1m count=32 2>/dev/null
+newfs -F -s 32m -O2ea xe.img > /dev/null; echo "newfs -O2ea rc=$?"
+n=
+mnt xe.img && {
+	echo f > $M/f; n=$(ls -i $M/f | awk '{print $1}')
+	dd if=/dev/urandom bs=3000 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n' > v.txt
+	setextattr user k "$(cat v.txt)" $M/f; echo "setextattr rc=$?"
+	lsextattr user $M/f
+}; un
+[ -n "$n" ] && printf 'rm f\ninode %s\nlinkcount 0\nquit\n' $n | fsdb -F -f xe.img > x.out 2>&1
+fsck_ffs -f -y xe.img > x.out 2>&1; echo "fsck_ffs -f -y rc=$?"; grep -E 'UNREF|CLEAR|EXTATTR|BLK|SUMMARY' x.out | head -6
+bad xe.img
 
 }
 echo "=== $L done"
