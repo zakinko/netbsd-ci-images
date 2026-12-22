@@ -259,7 +259,7 @@ jobs:
               [ -f $i ] || continue
               b=$(basename $i .img); n=${b##*-}
               case $n in nb|nbfy) continue ;; tl|tn|ckbad|ckfy|snap|fsdb|ckroot|nwck) o=ck ;; sujlog|sujf|altb) o=suj ;; *) o=$n ;; esac
-              if [ $n = stale ]; then o="ck, with metaspace and flags as FreeBSD's tunefs left them"; ./sbf img/ck.img | grep -vE '^(clean|metaspace|flags)' > a.txt; grep -E '^(metaspace|flags)' st/${b%%-*}-stale.ref >> a.txt; else ./sbf img/$o.img | grep -v '^clean' > a.txt; fi
+              if [ $n = stale ]; then o="ck, with metaspace as FreeBSD's tunefs left it"; ./sbf img/ck.img | grep -vE '^(clean|metaspace)' > a.txt; grep -E '^metaspace' st/${b%%-*}-stale.ref >> a.txt; else ./sbf img/$o.img | grep -v '^clean' > a.txt; fi
               ./sbf $i > b.txt; grep -vE '^(clean|metaspace|flags)' b.txt > c.txt; grep -E '^(metaspace|flags)' b.txt >> c.txt
               sort -o a.txt a.txt; sort -o c.txt c.txt
               if cmp -s a.txt c.txt; then s="fields same as $o"; else s="FIELDS DIFFER from $o: $(diff a.txt c.txt | grep '^[<>]' | tr '\n' ';')"; fi
