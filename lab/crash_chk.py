@@ -1,7 +1,7 @@
 # phase 2: build the members as they were at chosen points of the log, let Linux assemble them, compare
 import base64
 exec(open('/lib.py').read())
-C=json.load(open('/case.json')); L=[]; nd=C['disks']; ver=C['ver']
+C=json.load(open(__import__('glob').glob('/*.json')[0])); L=[]; nd=C['disks']; ver=C['ver']
 with open('/dev/vda','rb',buffering=1<<20) as f:
     N=int(f.read(16)); p=0
     while p<N: h=f.read(18); s,d,t,o,l=struct.unpack('<IBcQI',h); L.append((s,d,t,o,f.read(l))); p+=18+l

@@ -1,6 +1,6 @@
 # phase 1: run a workload on virtio disks behind recsrv.py
 exec(open('/lib.py').read())
-C=json.load(open('/case.json')); n=C['n']; disks=['/dev/vd'+chr(97+i) for i in range(C['disks'])]; mark=Dio('/dev/vd'+chr(97+C['disks']),512,os.O_WRONLY); ml=threading.Lock()
+C=json.load(open(__import__('glob').glob('/*.json')[0])); n=C['n']; disks=['/dev/vd'+chr(97+i) for i in range(C['disks'])]; mark=Dio('/dev/vd'+chr(97+C['disks']),512,os.O_WRONLY); ml=threading.Lock()
 def M(t):
     with ml: mark.w(t.encode().ljust(512,b'\0'),0)
 wr('/proc/sys/dev/raid/speed_limit_max',str(C.get('speed',200000))); wr('/proc/sys/dev/raid/speed_limit_min',str(min(1000,C.get('speed',1000))))
