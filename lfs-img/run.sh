@@ -12,7 +12,7 @@ boot() { # mode image_opts
 	P=$!
 	while kill -0 $P 2>/dev/null; do
 		if grep -q CRASHNOW c.log; then sleep 2; pkill -9 -f 'qemu-system-x86_64 -M q35'; break; fi
-		if grep -qE 'db\{|panic:' c.log; then sleep 5; pkill -9 -f 'qemu-system-x86_64 -M q35'; echo "T PANIC"; break; fi
+		if grep -qE 'db\{|panic:|db_more' c.log; then sleep 5; pkill -9 -f 'qemu-system-x86_64 -M q35'; echo "T PANIC"; break; fi
 		sleep 1
 	done
 	wait $P 2>/dev/null
@@ -20,6 +20,7 @@ boot() { # mode image_opts
 	mkdir -p res/$N.$1; dd if=x.raw bs=1M skip=1 2>/dev/null | tar -xf - -C res/$N.$1 2>/dev/null
 }
 ARGS="$*"
+if [ "$K" = refonly ]; then K=plain; boot ref snapshot=on; exit; fi
 truncate -s ${MB}M res/$N.img
 echo "$ARGS" > res/$N.args
 boot make snapshot=off

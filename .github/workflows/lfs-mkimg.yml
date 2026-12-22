@@ -5,7 +5,8 @@ on:
   workflow_dispatch:
     inputs:
       only: { description: 'amd64 / sparc / all', default: all }
-concurrency: { group: "lfs-mkimg-${{ inputs.only }}", cancel-in-progress: true }
+      ref_run: { description: '一覧だけ取り直す run の番号 (amd64)', default: '' }
+concurrency: { group: "lfs-mkimg-${{ inputs.only }}-${{ inputs.ref_run }}", cancel-in-progress: true }
 jobs:
   amd64:
     if: inputs.only != 'sparc'
@@ -28,7 +29,18 @@ jobs:
           curl -sSfL $B/sets/kern-GENERIC.tar.xz | tar -xJf - -C k
           sudo cp -R lfs-img root/lfs-img; sudo cp lfs-img/rc root/etc/rc
           truncate -s 2500M root.raw; sudo mke2fs -q -t ext2 -O none,filetype,sparse_super -I 128 -b 4096 -d root -F root.raw; sudo chmod 666 root.raw
+      - name: 一覧だけ
+        if: inputs.ref_run != ''
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh run download ${{ inputs.ref_run }} -n lfs-${{ matrix.v }} -D old
+          for z in old/*.img.gz; do
+            n=$(basename $z .img.gz); gunzip -c $z > res/$n.img
+            sh lfs-img/run.sh $n 0 refonly $(cat old/$n.args) 2>&1 | tee -a res/log; rm res/$n.img
+          done
+          wc res/*.ref/list
       - name: image
+        if: inputs.ref_run == ''
         run: |
           r() { sh lfs-img/run.sh "$@" 2>&1 | tee -a res/log; }
           r l32 128 plain -w 32
@@ -47,7 +59,7 @@ jobs:
           ls -ls res; gzip -1 res/*.img
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: 'lfs-${{ matrix.v }}', path: res, retention-days: 14, compression-level: 0 }
+        with: { name: "${{ inputs.ref_run && 'ref' || 'lfs' }}-${{ matrix.v }}", path: res, retention-days: 14, compression-level: 0 }
   sparc:
     if: inputs.only != 'amd64'
     runs-on: ubuntu-24.04
