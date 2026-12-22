@@ -1,0 +1,97 @@
+name: ntfs3 の v2 を送る前の確認 (volume mount point の readlink、Borowski の系列との重なり)
+
+# ntfs3 master に次の kernel を建てて (KASAN 付き) 試す。
+#   base   何も当てない
+#   p1     01-v2 の 1/3 だけ
+#   s01    01-v2 の 3 本
+#   his    Ernest Borowski の "accept later attribute segments written by
+#          ntfs-3g and ntfs" v3 (2026-12-22、fs-probe/send/ntfs3-presend/borowski-v3)
+#   ours   v2 の 13 本 (fs-probe/send/ntfs3-sashiko/v2)
+#   both   his と ours。当てる順を両方試し、同じ木になることを見る
+# smoke は runner の kernel で guest の手順だけを通す。
+on:
+  workflow_dispatch:
+    inputs:
+      smoke: { type: boolean, default: false }
+
+concurrency: { group: ntfs3-presend, cancel-in-progress: true }
+
+jobs:
+  smoke:
+    if: inputs.smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get -q update; sudo apt-get -qy install ntfs-3g attr; sudo apt-get -qy install linux-modules-extra-$(uname -r) || true
+          sudo modprobe ntfs3 || true
+          for s in volmp segs; do
+            sudo sh fs-probe/send/ntfs3-presend-guest.sh $PWD/out runner $s < /dev/null || echo "exit $?"
+          done
+
+  linux:
+    if: ${{ !inputs.smoke }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get -q update
+          sudo apt-get -qy install virtme-ng qemu-system-x86 qemu-utils flex bison bc libelf-dev libssl-dev dwarves ntfs-3g attr autoconf automake libtool uuid-dev xfslibs-dev libaio-dev libacl1-dev libattr1-dev
+          sudo chmod 666 /dev/kvm
+          for i in 1 2 3 4; do git clone -q --depth 1 -b master https://github.com/Paragon-Software-Group/linux-ntfs3.git $HOME/linux && break; sleep 30; done
+          git -C $HOME/linux log -1 --format='tree %H %ad %s'
+          for i in 1 2 3 4; do git clone -q --depth 1 --branch v2026.10.15 https://git.kernel.org/pub/scm/fs/xfs/xfstests-dev.git $HOME/xt && break; sleep 30; done
+          cd $HOME/xt && (make configure && ./configure && make -C lib && make -C ltp fsstress) > $HOME/xt.log 2>&1 || { tail -20 $HOME/xt.log; exit 1; }
+          ls -l ltp/fsstress
+      - name: 建てる
+        run: |
+          set -e
+          O=$GITHUB_WORKSPACE/fs-probe/send/ntfs3-sashiko/v2
+          H=$GITHUB_WORKSPACE/fs-probe/send/ntfs3-presend/borowski-v3
+          OURS="$O/s03/*.patch $O/s02/*.patch $O/s01/*.patch $O/slabel/*.patch $O/sdir/*.patch"
+          cd $HOME/linux
+          make -s x86_64_defconfig kvm_guest.config
+          scripts/config -e BLK_DEV_LOOP -e NLS_UTF8 -e NLS_ISO8859_1 -e VIRTIO_FS -e FUSE_FS -e OVERLAY_FS -e NET_9P -e NET_9P_VIRTIO -e 9P_FS -e TMPFS \
+            -d NTFS_FS -e NTFS3_FS -e NTFS3_LZX_XPRESS -e KASAN -e KASAN_GENERIC -d KASAN_INLINE -e KASAN_OUTLINE
+          make -s olddefconfig
+          grep -q '^CONFIG_NTFS3_FS=y' .config; grep -q '^CONFIG_KASAN=y' .config; grep -q '^CONFIG_FUSE_FS=y' .config
+          ap() { for f in "$@"; do patch -p1 -F0 -f -i $f < /dev/null > $HOME/pl || { cat $HOME/pl; echo "$f: patch failed"; exit 1; }; if grep -qiE 'fuzz|FAILED|reject' $HOME/pl; then cat $HOME/pl; echo "$f: not clean"; exit 1; fi; echo "applied $(basename $f): $(grep -i offset $HOME/pl | tr '\n' ' ')"; done; }
+          bz() { make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-$1; echo "built $1"; }
+          rst() { git checkout -q fs Documentation; git status --short; }
+          bz base
+          echo "== 01-v2"; ap $O/s01/0001*; bz p1; ap $O/s01/0002* $O/s01/0003*; bz s01; rst
+          echo "== his"; ap $H/*.patch; bz his
+          echo "== his, then ours"; ap $OURS; git diff > $HOME/B.diff; bz both; rst
+          echo "== ours"; ap $OURS; bz ours
+          echo "== ours, then his"; ap $H/*.patch; git diff > $HOME/A.diff; rst
+          cmp $HOME/A.diff $HOME/B.diff; echo "ours+his and his+ours give the same tree ($(sha256sum < $HOME/A.diff | cut -c1-16), $(wc -l < $HOME/A.diff) lines of diff)"
+          echo "== only the two that touch the same functions (03-v2 1/2, attr-vcn), then his"; ap $O/s03/0001* $O/s02/0001* $H/*.patch; git diff > $HOME/C.diff; rst
+          echo "== his, then the two"; ap $H/*.patch $O/s02/0001* $O/s03/0001*; git diff > $HOME/D.diff; rst
+          cmp $HOME/C.diff $HOME/D.diff; echo "same tree in both orders"
+          mkdir -p $GITHUB_WORKSPACE/out; cp $HOME/A.diff $GITHUB_WORKSPACE/out/ours-and-his.diff
+      - name: 測る
+        run: |
+          mkdir -p out
+          R=$PWD/fs-probe/send/ntfs3-presend/run.sh
+          v() { k=$1 t=$2; shift 2; timeout $t vng --run $HOME/bz-$k --user root --memory 6G --cpus 4 --rwdir=$PWD/out -- sh $R $PWD/out $k $HOME/xt/ltp/fsstress "$@" < /dev/null > out/console-$k.log 2>&1 || echo "vng $k exit $?"; tail -3 out/console-$k.log; }
+          v base 1200 volmp segs
+          v p1 600 volmp
+          v s01 600 volmp
+          v his 1500 segs runoff longname
+          v ours 3000 volmp segs runoff link label dirlink stress longname
+          v both 3000 volmp segs runoff link label dirlink stress longname
+          tail -n +1 out/*.txt
+          echo "== ours against both"
+          for s in volmp segs runoff link label dirlink stress longname; do
+            if diff <(sed 1d out/$s-ours.txt) <(sed 1d out/$s-both.txt) > out/diff-$s.txt; then echo "$s: same output"; else echo "$s: DIFFERS"; cat out/diff-$s.txt; fi
+          done
+          echo "== volmp: s01 against ours and both"
+          for k in ours both; do diff <(sed 1d out/volmp-s01.txt) <(sed 1d out/volmp-$k.txt) > /dev/null && echo "volmp s01 = $k" || echo "volmp s01 != $k"; done
+          n=0; for f in volmp-base volmp-p1 volmp-s01 segs-base segs-his runoff-his longname-his; do grep -q '^END' out/$f.txt || { echo "$f: no END"; n=1; }; done
+          for k in ours both; do for s in volmp segs runoff link label dirlink stress longname; do grep -q '^END' out/$s-$k.txt || { echo "$s-$k: no END"; n=1; }; done; done
+          exit $n
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: presend, path: out, retention-days: 30 }
