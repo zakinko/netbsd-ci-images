@@ -19,7 +19,7 @@ for i in $(seq 0 $n); do
 	cp $s/console.log $o/console.$i
 	grep -q CHECKED-OK $s/job.log || { echo "!! round $i: the check after the cut did not pass"; rc=1; }
 	dd if=kill.disk of=k$i.img bs=1M skip=1 count=8192 conv=sparse status=none
-	$e/bin/fsck_hammer2 -b k$i.img > $o/fsck.$i 2>&1 && echo "kusumi fsck ok" || { echo "!! kusumi fsck k$i"; tail -4 $o/fsck.$i; rc=1; }
+	$e/bin/fsck_hammer2 -b k$i.img > $o/fsck.$i 2>&1 && echo "kusumi fsck ok" || { echo "!! kusumi fsck k$i"; tr '\r' '\n' < $o/fsck.$i | grep -v 'blockref (' | tail -4 | cut -c1-200; rc=1; }
 	if [ $((i % 2)) = 0 ] || [ $rc != 0 ]; then
 		zstd -q -T0 k$i.img -o $o/k$i.img.zst; cp $s/acks $o/k$i.acks
 	fi

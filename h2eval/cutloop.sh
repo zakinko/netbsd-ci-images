@@ -16,7 +16,7 @@ cp $s/keep.ref $o/
 echo "== the cuts, by kusumi's fsck"
 nb=0
 for i in cuts/r*.img; do
-	$e/bin/fsck_hammer2 -b $i > fsck.out 2>&1 || { nb=$((nb + 1)); echo "!! $i"; tail -3 fsck.out; }
+	$e/bin/fsck_hammer2 -b $i > fsck.out 2>&1 || { nb=$((nb + 1)); echo "!! $i"; tr '\r' '\n' < fsck.out | grep -v 'blockref (' | tail -3 | cut -c1-200; }
 done
 echo "fsck: $(ls cuts/r*.img | wc -l) volumes, $nb bad"; [ $nb = 0 ] || rc=1
 echo "== the cuts, by the module"
