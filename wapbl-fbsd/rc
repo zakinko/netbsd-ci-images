@@ -33,7 +33,7 @@ fsckn() {	# dev label
 dmsg() {	# pattern label
 	dmesg | grep -E "$1" | tail -3 | sed "s/^/T $2 dmesg | /"
 }
-mkdir -p /mnt /k1 /k2 /k3 /k4 /r /s || echo "T ROOT NOT WRITABLE"
+mkdir -p /mnt /k1 /k2 /k3 /k4 /k5 /r /s || echo "T ROOT NOT WRITABLE"
 case $M in
 clean)
 	for x in "ld1 ck" "ld2 suj" "ld3 acl" "ld4 eop"; do
@@ -90,6 +90,11 @@ kill)
 	if mnt ld4d "" /k4 suj0; then
 		work /k4; sync
 		(j=0; while :; do mkdir -p /k4/w/$j; echo $j > /k4/w/$j/f; j=$((j + 1)); done) &
+	fi
+	# ld5: soft updates alone (UFS1), plain mount, for FreeBSD after the crash
+	if mnt ld5d "" /k5 su1k; then
+		work /k5; sync
+		(j=0; while :; do mkdir -p /k5/w/$j; echo $j > /k5/w/$j/f; [ $((j % 3)) = 0 ] && rm -rf /k5/w/$((j / 2)); j=$((j + 1)); done) &
 	fi
 	sleep 8; echo "T KILLME"; sleep 600
 	;;
@@ -201,9 +206,67 @@ nw2)	# then back with WAPBL
 	;;
 stale)	# FreeBSD has fsck'd and tunefs'd a crashed ck that had our journal
 	show ld1d stale-before
-	if mnt ld1d "" /mnt stale; then mkdir /mnt/st; work /mnt/st; um /mnt stale; fi
+	# as at boot; FreeBSD's fsck moved the log inode to lost+found
+	$B/fsck_ffs -p /dev/rld1d > $F 2>&1; r=$?
+	sed "s/^/T stale -p | /" $F | head -8; echo "T stale fsck -p exit $r"
+	if mnt ld1d "" /mnt stale; then
+		echo "T stale lost+found: $(ls -l /mnt/lost+found | grep -v '^total' | awk '{print $5, $NF}' | tr '\n' ';')"
+		mkdir /mnt/st; work /mnt/st; um /mnt stale
+	fi
 	dmsg 'written since|replaying' stale
 	show ld1d stale; fsckn ld1d stale
+	;;
+low)
+	# ld1 (behind nbdkit, which logs the order of writes): a fresh ck with
+	# -o log; the reads of sectors 77, 79 and 81 mark mount, umount, end.
+	g() { grep -oE "(^|[[:space:]])$1[[:space:]]+[0-9]+" $F | head -1 | awk '{print $2}'; }
+	dd if=/dev/rld1d of=/dev/null bs=512 skip=77 count=3 2> /dev/null
+	if mnt ld1d "-o log" /mnt order; then
+		work /mnt; sync
+		$B/dumpfs -s /dev/rld1d > $F 2>&1
+		ino=$(grep -oE 'loc3[[:space:]]+[0-9]+' $F | awk '{print $2}')
+		lo=$(grep -oE 'loc0[[:space:]]+[0-9]+' $F | awk '{print $2}')
+		ll=$(grep -oE 'loc1[[:space:]]+[0-9]+' $F | awk '{print $2}')
+		fs=$(g fsize); bs=$(g bsize); ib=$(g iblkno); ipb=$(g inopb); ipg=$(g ipg); fpg=$(g fpg)
+		cg=$((ino / ipg)); blk=$(( (cg * fpg + ib) * fs + (ino % ipg) / ipb * bs ))
+		echo "T order geo $((65536)) $blk $bs $((lo * 512)) $((ll * 512)) ino $ino"
+		dd if=/dev/rld1d of=/dev/null bs=512 skip=79 count=3 2> /dev/null
+		um /mnt order
+	fi
+	dd if=/dev/rld1d of=/dev/null bs=512 skip=81 count=3 2> /dev/null
+	show ld1d order; fsckn ld1d order
+	# ld2: tunefs -l, then a mount without a log, then one with
+	$B/tunefs -l 2m /dev/rld2d > $F 2>&1; echo "T tn2 tunefs -l exit $? $(tail -1 $F)"
+	mnt ld2d "" /mnt tn2-plain && { work /mnt; um /mnt tn2-plain; }
+	show ld2d tn2-plain
+	if mnt ld2d "-o log" /mnt tn2; then
+		show ld2d tn2-mounted; mkdir /mnt/2; work /mnt/2; um /mnt tn2
+	fi
+	show ld2d tn2; fsckn ld2d tn2
+	# ld3: crashed ck as the root, fsck -f -p from inside it, then rw
+	show ld3d hotf-crashed
+	if mnt ld3d "-r -f" /r hotf-ro; then
+		chroot /r /v/fsck_ffs -f -p /dev/ld3d > $F 2>&1; r=$?
+		sed "s/^/T hotf -p | /" $F | head -10; echo "T hotf fsck -f -p exit $r"
+		mount -t ffs -u -o rw /dev/ld3d /r > $F 2>&1; echo "T hotf mount -u rw exit $? $(tail -1 $F)"
+		dmsg '/r: (replaying|log)' hotf-rw
+		echo "T hotf files $(ls /r/nb | wc -l) w=$(ls /r/w 2>/dev/null | wc -l)"
+		mkdir -p /r/after && work /r/after
+		um /r hotf
+	fi
+	show ld3d hotf; fsckn ld3d hotf
+	# ld4: ck crashed with -o log under the control kernel, then mounted here
+	show ld4d old-crashed
+	if mnt ld4d "" /mnt old; then
+		echo "T old files $(ls /mnt/nb 2>/dev/null | wc -l) w=$(ls /mnt/w 2>/dev/null | wc -l)"
+		um /mnt old
+	fi
+	dmsg '/mnt: (replaying|log)' old
+	show ld4d old; fsckn ld4d old
+	# ld5: ck mounted -o log and unmounted under the control kernel
+	show ld5d oldc-before
+	mnt ld5d "" /mnt oldc && um /mnt oldc
+	show ld5d oldc; fsckn ld5d oldc
 	;;
 esac
 echo "T END"; sync; halt -p
