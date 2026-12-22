@@ -169,6 +169,7 @@ k_plain() { mnt $D "$O" $K $N && { work $K; sync; churn $K; }; }
 k_su2() { k_plain; }; k_su1() { k_plain; }; k_pl2() { k_plain; }; k_pl1() { k_plain; }; k_nd() { k_plain; }
 k_ld() { O="-o log"; k_plain; show $D $N; O=; }
 k_le() { k_ld; }
+k_lx() { k_ld; dmsg "too small" lx; [ -e $K/seed ] || O= k_plain; }
 k_lt() { run lt $B/tunefs -l 8m /dev/r$D; k_ld; }
 k_sn() { k_plain; }
 

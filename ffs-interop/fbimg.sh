@@ -67,9 +67,10 @@ mk pl2 96m -O2; cp -R /etc /mnt/seed; fin pl2
 mk pl1 96m -O1; cp -R /etc /mnt/seed; fin pl1
 mk nd 128m -O2 -U -j; cp -R /etc /mnt/seed; fin nd
 # 8. cylinder group の小さい fs と、大きい log
-for x in "ld 2g" "lt 256m" "le 256m -s 131072"; do
+# (cg の半分の sector 数が 1MB を少し超える組と、それに足りない lx)
+for x in "ld 2g -c 4608" "lt 256m -c 4608" "le 256m -c 4608 -s 131072" "lx 256m -c 512"; do
 	set -- $x; n=$1; s=$2; shift 2
-	mk $n $s -O2 -c 512 "$@"; cp -R /etc /mnt/seed
+	mk $n $s -O2 "$@"; cp -R /etc /mnt/seed
 	dumpfs /dev/$m | grep -E 'fpg|^ncg' | head -2 | sed "s/^/I $n /"; fin $n
 done
 # 11. FreeBSD の snapshot (sn: 素の UFS2、sj: SU+J では作れなければ飛ばす)

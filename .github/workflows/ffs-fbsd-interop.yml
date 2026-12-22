@@ -117,7 +117,7 @@ jobs:
           T=a $H $v run $(names r- $A); echo "T $v tr image KB after $(du -k res/$v-r-tr.img | cut -f1)" | tee -a c-$v-run-a.log
           A="un un2 be sn s1 su sn:snl"; put r- $A; T=b $H $v run $(names r- $A)
           truncate -s 96m img/dv.img; put r- dv; T=d LIM=120 $H $v run $(names r- dv); rm -f res/$v-r-dv.img
-          A="su2 su1 pl2 pl1 nd ld lt le sn"; put k- $A; T=c $H $v kill $(names k- $A)
+          A="su2 su1 pl2 pl1 nd ld lt le lx sn"; put k- $A; T=c $H $v kill $(names k- $A)
           rm -f res/$v-r-nx.img res/$v-r-be.img img/*.img; gzip -1 res/*.img; ls -ls res
       - uses: actions/upload-artifact@v4
         if: always()
