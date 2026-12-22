@@ -71,7 +71,7 @@ jobs:
             git clean -fdxq sbin usr.sbin lib distrib sys/rump sys/modules
             cp -f sys/ufs/ufs/*.h $DEST/usr/include/ufs/ufs/; cp -f sys/ufs/ffs/*.h $DEST/usr/include/ufs/ffs/
             touch $HOME/stamp.$v; sleep 1
-            L="lib/libquota sbin/fsck_ffs sbin/fsdb sbin/tunefs usr.sbin/dumpfs usr.sbin/quotacheck usr.sbin/quotaon"
+            L="lib/librpcsvc lib/libquota sbin/fsck_ffs sbin/fsdb sbin/tunefs usr.sbin/dumpfs usr.sbin/quotacheck usr.sbin/quotaon"
             [ $v = v1 ] && L="$L sbin/resize_ffs sbin/fsirand sbin/dump sbin/restore sbin/newfs usr.sbin/makefs usr.sbin/edquota usr.sbin/repquota usr.sbin/pstat usr.sbin/quot sys/rump/fs/lib/libffs sys/modules/ffs distrib/utils/x_fsck_ffs"
             for d in $L; do
               r=0; (cd $d && $HOME/tools/bin/nbmake-amd64 -j4 MKMAN=no dependall) > $HOME/l 2>&1 || r=$?
