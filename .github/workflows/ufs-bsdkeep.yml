@@ -89,6 +89,8 @@ jobs:
           ap $P/snap; w snap
           echo "W=123 C=2, new in snap:"; comm -13 $HOME/ws-fix $HOME/ws-snap
           make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-snap
+          # as a module it can only use what is exported
+          scripts/config -m UFS_FS; make -s olddefconfig; make -s -j$(nproc) fs/ufs/ufs.ko; ls -l fs/ufs/ufs.ko
           ccache -s | head -5
       - name: 起こす
         timeout-minutes: 110
@@ -101,6 +103,10 @@ jobs:
               for w in sb cg:0 cg:1 ino:/f1 ino:/; do n=$(echo $w | tr -d :/); cp --sparse=always in/f2.img out/bad/$n.img; python3 $P/ufsinfo.py flip out/bad/$n.img $w; done
               if [ -e ck/base-f2.img ]; then cp --sparse=always ck/base-f2.img out/bad/frombase.img; fi
             fi
+            if [ $k = snap ]; then
+              for i in badsnap swap; do cp --sparse=always in/s2.img out/$i.img; done; cp --sparse=always in/f2.img out/swapno.img
+              python3 $P/ufsinfo.py set out/badsnap.img 1116 10
+            fi
             r=0; timeout 2400 vng -v --run $HOME/bz-$k --user root --memory 3G --cpus 4 --append kasan_multi_shot --rwdir=$PWD/out \
               -- env WORK=${{ inputs.work }} SEED=${{ inputs.seed }} sh $P/guest.sh $PWD/out $k < /dev/null > out/log/$k.log 2>&1 || r=$?
             echo "exit $r" >> out/$k.txt; cat out/$k.txt
@@ -109,6 +115,14 @@ jobs:
             for i in out/img/*.img; do mv $i ck/$k-$(basename $i); done; mv out/$k-*.sha ck/ || true
           done
           for k in ${{ inputs.kernels }}; do grep -q "^R done $k" out/$k.txt; done
+          # stop the machine while it writes; the copies have to be on the disk by then
+          n=0; for i in s2 s2s s1 ns2 ns2s ns1; do for t in 7 13; do
+            n=$((n + 1)); c=ck/crash$t-$i.img; cp --sparse=always in/$i.img $c
+            case $i in *1*) ty=44bsd ;; *) ty=ufs2 ;; esac
+            timeout 120 vng -v --run $HOME/bz-snap --user root --memory 3G --cpus 4 --append kasan_multi_shot --disk $PWD/$c \
+              -- sh $P/crash.sh $ty $t $n < /dev/null > out/log/crash$t-$i.log 2>&1 || true
+            echo "R crash$t-$i: $(grep -ac '^stopping' out/log/crash$t-$i.log) stopped, $(cmp -l in/$i.img $c | wc -l) bytes changed, $(grep -acE 'BUG|ufs: error' out/log/crash$t-$i.log) errors; $(python3 $P/ufsinfo.py sb $c)"
+          done; done
           mkdir -p ckf ckn; mv ck/*-n* ckn/; mv ck/* ckf/; cp in/*sha ckf/; cp in/*sha ckn/; gzip -1 ckf/*.img ckn/*.img
       - uses: actions/upload-artifact@v4
         if: always()

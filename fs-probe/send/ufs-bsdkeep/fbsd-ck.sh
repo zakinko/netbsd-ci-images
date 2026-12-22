@@ -9,6 +9,7 @@ for i in ck/*.img; do
 	echo "R   dumpfs: $(grep -E 'metadata|check|clean' d.txt | head -3 | tr -s '\n\t ' ' ' | cut -c1-200)"
 	fsck_ffs -fn /dev/$md > o.txt 2>&1; echo "R   fsck -fn $? lines $(wc -l < o.txt)"
 	grep -vE '^\*\*|files, |^$' o.txt | sed 's/[0-9][0-9]*/N/g' | sort | uniq -c | sort -rn | head -6 | sed 's/^/R     /'
+	case $b in crash*) fsck_ffs -fy /dev/$md > o.txt 2>&1; echo "R   fsck -fy $?"; fsck_ffs -fn /dev/$md > o.txt 2>&1; echo "R   again fsck -fn $? lines $(wc -l < o.txt)" ;; esac
 	if mount /dev/$md m 2> e.txt; then
 		if [ -e ck/$b.sha ]; then (cd m; sed 's/  */ /' ../ck/$b.sha | while read h f; do [ "$(sha256 -q "$f" 2>/dev/null)" = $h ] || echo "$f"; done) > df.txt; echo "R   mounted, live files that differ: $(wc -l < df.txt) of $(wc -l < ck/$b.sha)"; fi
 		if [ -e $o.snapsha ]; then

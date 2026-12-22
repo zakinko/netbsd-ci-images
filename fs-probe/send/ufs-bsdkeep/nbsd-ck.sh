@@ -12,6 +12,7 @@ for i in ck/*.img; do
 	fsck_ffs -fn /dev/rvnd0d > o.txt 2>&1; echo "R   fsck -fn $? lines $(wc -l < o.txt)"; lines
 	case $o in nq*)	fsck_ffs -fy /dev/rvnd0d > o.txt 2>&1; echo "R   fsck -fy $?"; lines
 		fsck_ffs -fn /dev/rvnd0d > o.txt 2>&1; echo "R   again fsck -fn $?"; lines ;; esac
+	case $b in crash*) fsck_ffs -fy /dev/rvnd0d > o.txt 2>&1; echo "R   fsck -fy $?"; fsck_ffs -fn /dev/rvnd0d > o.txt 2>&1; echo "R   again fsck -fn $? lines $(wc -l < o.txt)" ;; esac
 	if mount /dev/vnd0d m 2> e.txt; then
 		if [ -e ck/$b.sha ]; then (cd m; while read x f; do [ "$(h "$f")" = $x ] || echo "$f"; done < ../ck/$b.sha) > df.txt; echo "R   mounted, live files that differ: $(wc -l < df.txt) of $(wc -l < ck/$b.sha)"; fi
 		[ $o = n0 ] && (cd m; ls -lnd f3 meta1 meta2 new1 new2 nd1) 2>/dev/null | sed "s/^/R   /"

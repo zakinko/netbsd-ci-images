@@ -55,4 +55,14 @@ if [ -d $O/bad ] && [ $k != base ]; then
 		info hash $i
 	done
 fi
+# a snapshot that cannot be used: the fs has to stay read-only
+if [ $k = snap ] && [ -e $O/badsnap.img ]; then
+	r "== snap badsnap"; ty=ufs2; dmesg -C; mnt $O/badsnap.img; r "  mounted $(st)"
+	mount -o remount,rw $M 2>/dev/null; r "  remount rw exit $? $(st)"; umount $M
+	dmesg | grep -i ufs | head -4 | while read l; do r "    | $l"; done
+	for i in swap swapno; do	# with snapshots and without
+		mnt $O/$i.img; dd if=/dev/zero of=$M/sw bs=1M count=8 2>/dev/null; chmod 600 $M/sw; sync; mkswap $M/sw > /dev/null
+		e=$(swapon $M/sw 2>&1); r "  $i: swapon exit $? $e"; swapoff $M/sw 2>/dev/null; umount $M
+	done
+fi
 r "done $k"
