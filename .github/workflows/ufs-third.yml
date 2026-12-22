@@ -1,14 +1,13 @@
 name: UFS の superblock と cg の値、三つ目の組
 
 # 手で回すだけ。base = linux-next + cssize-more 1〜4 + ufs-more 1〜4、
-# fix4 = base + ufs-third 1〜4、fix = fix4 + 5 (64bit の cg の先頭)。細工ごとに VM を起こし直す。
+# fix4 = base + ufs-third 1〜6、fix = fix4 + 7 (64bit の cg の先頭)。細工ごとに VM を起こし直す。
 on:
   workflow_dispatch:
     inputs:
       kernels: { description: '起こす kernel (base fix4 fix)', default: 'fix4 fix' }
       big: { description: '2 TiB 余りの UFS2 (Ubuntu の makefs で疎に作る) も試す', default: 'yes' }
       small: { description: '小さい image の細工 (35 通り) も試す', default: 'no' }
-      far: { description: 'cg の奥の block まで書く場合だけ試す (small=yes と一緒に)', default: 'no' }
 
 concurrency: { group: ufs-third, cancel-in-progress: true }
 
@@ -45,7 +44,7 @@ jobs:
     needs: images
     if: ${{ !cancelled() && (needs.images.result == 'success' || needs.images.result == 'skipped') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 80
+    timeout-minutes: 130
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -113,22 +112,19 @@ jobs:
           w next
           for x in 1 2 3 4 5 6 7 8; do ap $P/base/$x.patch; done; w base
           make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-base
-          for x in 1 2 3 4; do ap $P/$x.patch; done; w fix4
+          for x in 1 2 3 4 5 6; do ap $P/$x.patch; done; w fix4
           make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-fix4
-          ap $P/5.patch; w fix
+          ap $P/7.patch; w fix
           make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-fix
           for x in next base fix4 fix; do echo "== $x: $(wc -l < $HOME/ws-$x) warnings"; done
           echo "new in fix4 against base:"; comm -13 $HOME/ws-base $HOME/ws-fix4
           echo "new in fix against fix4:"; comm -13 $HOME/ws-fix4 $HOME/ws-fix
           echo "new in base against next:"; comm -13 $HOME/ws-next $HOME/ws-base
           cat $HOME/ws-base
-          ap $P/6.patch; ap $P/7.patch; ap $P/8.patch; w fix2
-          make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-fix2
-          echo "new in fix2 against fix:"; comm -13 $HOME/ws-fix $HOME/ws-fix2
           ccache -s | head -8
       - name: 起こす
         if: inputs.small == 'yes'
-        timeout-minutes: 60
+        timeout-minutes: 85
         run: |
           mkdir -p out/img out/log && cp in/*.img out/img/
           u2="0 sb:sbsize:512 sb:sbsize:1024 sb:fpg:0 sb:ipg:0 sb:spc:0 sb:nsect:0
@@ -140,11 +136,8 @@ jobs:
           u2k="0 sb2:sbsize:1536:fmask:4294966784"
           ub="B0 H"
           ts="ufs2 ufs1 ufs2t ufs2k"
-          if [ "${{ inputs.far }}" = yes ]; then
-            ts="ufs2 ufs1"
-            u2="far0 farcg:nclusterblks:0 app:sb:fpg:0"
-            u1="far0 farcg:nclusterblks:0 farsb2:nsect:16384:spc:16384:npsect:1"
-          fi
+          u2="$u2 far0 farcg:nclusterblks:0 app:sb:fpg:0"
+          u1="$u1 far0 farcg:nclusterblks:0 farsb2:nsect:16384:spc:16384:npsect:1"
           for k in ${{ inputs.kernels }}; do
             s=out/$k.txt; : > $s
             for t in $ts; do

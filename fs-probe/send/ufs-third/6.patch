@@ -1,45 +1,39 @@
-From a447f54658968ca8a5843f6f6a35fa2a2c034b4e Mon Sep 17 00:00:00 2001
+From 515da13c27aa3cd47aca473f66bc8c7ad133d42c Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Tue, 22 Dec 2026 08:35:48 +0900
-Subject: [PATCH] ufs: refuse a block past cg_nclusterblks in ufs_clusteracct()
+Date: Tue, 22 Dec 2026 19:51:49 +0900
+Subject: [PATCH 6/7] ufs: refuse a UFS2 cg_niblk larger than fs_ipg
 
-ufs_clusteracct() caps its forward search at cg_nclusterblks and takes
-the distance from the block as the length of the cluster after it.
-When the block is not below cg_nclusterblks that length is negative,
-and the cluster summary is updated at a negative index from
-cg_clustersumoff, which ubh_get_addr() turns into an index far past
-the buffer heads of the group.  cg_nclusterblks comes from the disk,
-and even when it is right, nothing keeps a block past fs_size in the
-last group from being freed: the free paths check only that the group
-exists.
+When ufs_new_inode() takes an inode at or past cg_initediblk on UFS2,
+and cg_initediblk is below cg_niblk, ufs2_init_inodes_chunk() zeroes
+the block of inodes at cg_initediblk and moves cg_initediblk on.  Both
+come from the cylinder group.  With cg_niblk above fs_ipg and
+cg_initediblk at fs_ipg, taking one of the last inodes of a group
+zeroes the first inode block of the next group, and for the last
+group a block past the end of the filesystem.
 
-Report the block and leave the cluster accounting alone when it is not
-below cg_nclusterblks.  Checking cg_nclusterblks at mount would not be
-enough, for the second reason.
+newfs sets cg_niblk to fs_ipg.  Refuse a larger one at mount, with the
+other checks of the cylinder group header.
 
 Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
 ---
- fs/ufs/balloc.c | 7 +++++++
- 1 file changed, 7 insertions(+)
+ fs/ufs/super.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
 
-diff --git a/fs/ufs/balloc.c b/fs/ufs/balloc.c
-index 29ce8a9fc8..91ba1c2df4 100644
---- a/fs/ufs/balloc.c
-+++ b/fs/ufs/balloc.c
-@@ -859,6 +859,13 @@ static void ufs_clusteracct(struct super_block * sb,
- 	
- 	if (uspi->s_contigsumsize <= 0)
- 		return;
-+	/* the cluster lengths below are counted up to c_nclusterblks */
-+	if (blkno >= ucpi->c_nclusterblks) {
-+		ufs_error(sb, "ufs_clusteracct",
-+			  "block %u past the %u clusters of cg %u\n",
-+			  blkno, ucpi->c_nclusterblks, ucpi->c_cgx);
-+		return;
-+	}
+diff --git a/fs/ufs/super.c b/fs/ufs/super.c
+index 6d075c6918..470fc8a077 100644
+--- a/fs/ufs/super.c
++++ b/fs/ufs/super.c
+@@ -510,8 +510,9 @@ static bool ufs_cg_maps_fit(struct super_block *sb,
+ 	     !ufs_cg_map_fits(fs32_to_cpu(sb, ucg->cg_u.cg_44.cg_clustersumoff),
+ 			      ((u64)uspi->s_contigsumsize + 1) * 4, end)))
+ 		return false;
++	/* ufs2_init_inodes_chunk() zeroes inode blocks up to cg_niblk */
+ 	if (uspi->fs_magic == UFS2_MAGIC)
+-		return true;
++		return fs32_to_cpu(sb, ucg->cg_u.cg_u2.cg_niblk) <= uspi->s_ipg;
  
- 	if (cnt > 0)
- 		ubh_setbit(UCPI_UBH(ucpi), ucpi->c_clusteroff, blkno);
+ 	/* adjust_free_blocks() indexes these by ufs_cbtocylno() */
+ 	if (!uspi->s_spc)
 -- 
 2.54.0 (Apple Git-157)
 

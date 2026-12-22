@@ -1,39 +1,47 @@
-From 3c7b35d772236c44b7fdfce39f37d40b95c1e2cc Mon Sep 17 00:00:00 2001
+From 64dc31f1bfa73a63e32197fa897118a13596c663 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Tue, 22 Dec 2026 10:59:17 +0900
-Subject: [PATCH 4/4] ufs: refuse a UFS2 cg_niblk larger than fs_ipg
+Date: Tue, 22 Dec 2026 19:51:49 +0900
+Subject: [PATCH 4/7] ufs: check the rotational layout of UFS1 before writing
 
-When ufs_new_inode() takes an inode at or past cg_initediblk on UFS2,
-and cg_initediblk is below cg_niblk, ufs2_init_inodes_chunk() zeroes
-the block of inodes at cg_initediblk and moves cg_initediblk on.  Both
-come from the cylinder group.  With cg_niblk above fs_ipg and
-cg_initediblk at fs_ipg, taking one of the last inodes of a group
-zeroes the first inode block of the next group, and for the last
-group a block past the end of the filesystem.
+When a block is freed or allocated on UFS1, adjust_free_blocks() finds
+its rotational position with ufs_cbtorpos() and updates the count at
+that position in the cylinder group.  The macro divides by fs_nsect,
+and outside the Sun layout by fs_npsect as well, and none of fs_nsect,
+fs_npsect and fs_nrpos is checked.  A zero divides by zero on the
+first write.  Outside the Sun layout the position is below fs_nrpos
+only while fs_npsect is at least fs_nsect; a smaller fs_npsect, or an
+fs_nrpos of zero or less, puts the count past the map that
+ufs_cg_maps_fit() checked, and past the buffer heads of the group.
 
-newfs sets cg_niblk to fs_ipg.  Refuse a larger one at mount, with the
-other checks of the cylinder group header.
+ufs_cg_maps_fit() already refuses an fs_spc of 0 for the same macros.
+Refuse these there too.  newfs sets fs_npsect equal to fs_nsect or,
+with spare sectors, larger, and fsck_ffs of NetBSD refuses a smaller
+one.
 
 Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
 ---
- fs/ufs/super.c | 3 ++-
- 1 file changed, 2 insertions(+), 1 deletion(-)
+ fs/ufs/super.c | 8 ++++++++
+ 1 file changed, 8 insertions(+)
 
 diff --git a/fs/ufs/super.c b/fs/ufs/super.c
-index 871863c240..692e165e76 100644
+index df4eab4d7f..6d075c6918 100644
 --- a/fs/ufs/super.c
 +++ b/fs/ufs/super.c
-@@ -510,8 +510,9 @@ static bool ufs_cg_maps_fit(struct super_block *sb,
- 	     !ufs_cg_map_fits(fs32_to_cpu(sb, ucg->cg_u.cg_44.cg_clustersumoff),
- 			      ((u64)uspi->s_contigsumsize + 1) * 4, end)))
- 		return false;
-+	/* ufs2_init_inodes_chunk() zeroes inode blocks up to cg_niblk */
- 	if (uspi->fs_magic == UFS2_MAGIC)
--		return true;
-+		return fs32_to_cpu(sb, ucg->cg_u.cg_u2.cg_niblk) <= uspi->s_ipg;
- 
+@@ -516,6 +516,14 @@ static bool ufs_cg_maps_fit(struct super_block *sb,
  	/* adjust_free_blocks() indexes these by ufs_cbtocylno() */
  	if (!uspi->s_spc)
+ 		return false;
++	/*
++	 * and ufs_cbtorpos() divides by these; outside the Sun layout its
++	 * result is below fs_nrpos only while fs_npsect >= fs_nsect
++	 */
++	if (uspi->s_nrpos <= 0 || !uspi->s_nsect ||
++	    (!(UFS_SB(sb)->s_flags & UFS_CG_SUN) &&
++	     uspi->s_npsect < uspi->s_nsect))
++		return false;
+ 	ncyl = (u64)(uspi->s_fpg - 1) * uspi->s_nspf / uspi->s_spc + 1;
+ 	return ufs_cg_map_fits(fs32_to_cpu(sb, ucg->cg_btotoff),
+ 			       ncyl * 4, end) &&
 -- 
 2.54.0 (Apple Git-157)
 

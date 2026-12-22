@@ -1,7 +1,7 @@
-From ddb7164d8c6f8bcdca2a279b667fe64b7593f42e Mon Sep 17 00:00:00 2001
+From 08f67edb5d0cce3ddc88b18734e1c75de34f0456 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
 Date: Tue, 22 Dec 2026 08:25:07 +0900
-Subject: [PATCH 2/4] ufs: refuse an fs_sbsize smaller than three sectors
+Subject: [PATCH 2/7] ufs: refuse an fs_sbsize smaller than three sectors
 
 ufs_fill_super() reads the superblock again with the size fs_sbsize
 gives, and then finds its second and third parts through
