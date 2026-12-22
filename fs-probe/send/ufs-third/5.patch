@@ -1,20 +1,20 @@
-From fb1279c66824ec5fcff22bd38d1a1f3a67bce7bd Mon Sep 17 00:00:00 2001
+From ffa3efdff0fc9f9ddaba283cadfb68138dbae1f3 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
 Date: Tue, 22 Dec 2026 08:25:41 +0900
-Subject: [PATCH] ufs: compute the start of a cylinder group in 64 bits
+Subject: [PATCH 5/5] ufs: compute the start of a cylinder group in 64 bits
 
-ufs_cgbase() multiplies fs_fpg by the group number in 32 bits, and so
-does ufs_alloc_fragments() when it turns the bit it found back into a
-fragment number.  On a UFS2 filesystem of 2^32 fragments or more,
-2 TiB with 512-byte fragments, the groups past that point wrap to
-fragments near the start.  ufs_inotofsba() widens ufs_cgimin() only
-after the wrap, so ufs_iget() and ufs_update_inode() read and write
-the inodes of those groups at the wrong place, read-only mounts
-included; the mount reads their headers from the wrong place, and a
-fragment allocated in one of them is written over another group.
+ufs_cgbase() multiplies fs_fpg by the group number in 32 bits.  On a
+UFS2 filesystem of 2^32 fragments or more, 2 TiB with 512-byte
+fragments, the groups past that point wrap to fragments near the
+start.  ufs_inotofsba() widens ufs_cgimin() only after the wrap, so
+ufs_iget() reads the inodes of those groups from the wrong place on a
+read-only mount, and a read-write mount fails because the group
+headers it reads from the wrapped place are not cylinder groups.
 
-Do both multiplications in 64 bits, as the fragment numbers already
-are.
+Do the multiplication in 64 bits, as the fragment numbers already are,
+and the one in ufs_alloc_fragments() that turns the bit it found back
+into a fragment number; once those groups load, that one would wrap
+in the same way.
 
 Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
 ---
