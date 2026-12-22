@@ -12,7 +12,7 @@ M=$(cat /testmode); V=$(cat /testver); B=/$V; F=/var/shm/o
 echo "T# $V $M $(uname -v | cut -c1-70)"
 show() {	# dev label
 	$B/dumpfs -s /dev/r$1 > $F 2>&1
-	grep -iE '^flags|clean|journal|wapbl|log' $F | head -6 | sed "s/^/T $2 dumpfs | /"
+	grep -iE '^flags|clean|journal|wapbl|log|^unrefs' $F | head -9 | sed "s/^/T $2 dumpfs | /"
 }
 work() {	# dir
 	mkdir -p $1/nb/a/b && cp /bin/ls $1/nb/a/b/
@@ -209,6 +209,59 @@ nw2)	# then back with WAPBL
 	fi && { echo "T nw2 files nw=$(ls /mnt/nw/nb 2>/dev/null | wc -l)"; um /mnt nw2; }
 	dmsg 'replaying|written since' nw2
 	show ld1d nw2; fsckn ld1d nw2
+	# whatever the kernel without WAPBL left of the log, a full check frees
+	$B/fsck_ffs -f -y /dev/rld1d > $F 2>&1; r=$?
+	grep -vE '^\*\*|files,|^$' $F | head -6 | sed "s/^/T nw2 -fy | /"; echo "T nw2 fsck -fy exit $r"
+	show ld1d nw2-fy; fsckn ld1d nw2-fy
+	;;
+stale2)	# FreeBSD wrote after our journal, and we mount without fsck_ffs first
+	# ld1: FreeBSD's fsck moved the log inode to lost+found, and it is clean
+	# ld2: FreeBSD mounted it with -f and wrote; the log inode has no name
+	for x in "ld1 std" "ld2 stf"; do
+		set -- $x
+		show ${1}d $2-before
+		if mnt ${1}d "" /mnt $2; then
+			echo "T $2 lost+found: $(ls -l /mnt/lost+found 2> /dev/null | grep -v '^total' | awk '{print $5, $NF}' | tr '\n' ';')"
+			mkdir /mnt/st; work /mnt/st; um /mnt $2
+		fi
+		dmsg 'written since|old log|replaying' $2
+		show ${1}d $2-mounted
+		$B/fsck_ffs -f -y /dev/r${1}d > $F 2>&1; r=$?
+		grep -vE '^\*\*|files,|^$' $F | head -6 | sed "s/^/T $2 -fy | /"; echo "T $2 fsck -fy exit $r"
+		if mnt ${1}d "" /mnt $2-after; then
+			echo "T $2 lost+found after: $(ls -l /mnt/lost+found 2> /dev/null | grep -v '^total' | awk '{print $5, $NF}' | tr '\n' ';') st=$(ls /mnt/st/nb 2> /dev/null | wc -l)"
+			um /mnt $2-after
+		fi
+		show ${1}d $2; fsckn ${1}d $2
+	done
+	;;
+rev)	# cases from the review
+	# ld1: FreeBSD's ck and a log too small for wapbl_start()
+	$B/tunefs -l 32k /dev/rld1d > $F 2>&1; echo "T lf tunefs -l 32k exit $? $(tail -1 $F)"
+	show ld1d lf-tunefs
+	mnt ld1d "-o log" /mnt lf && um /mnt lf
+	dmsg 'wapbl|log' lf
+	show ld1d lf-failed; fsckn ld1d lf-failed
+	mnt ld1d "" /mnt lf-plain && { work /mnt; um /mnt lf-plain; }
+	show ld1d lf; fsckn ld1d lf
+	# ld2: our own UFS2 with the soft updates bit that NetBSD 5 left
+	newfs -I -O2 /dev/rld2d > $F 2>&1; echo "T nsd newfs exit $? $(tail -1 $F)"
+	dd if=/dev/rld2d of=/var/shm/sb bs=512 skip=130 count=1 2> /dev/null
+	printf '\002' | dd of=/var/shm/sb bs=1 seek=288 conv=notrunc 2> /dev/null
+	dd if=/var/shm/sb of=/dev/rld2d bs=512 seek=130 count=1 2> /dev/null
+	show ld2d nsd-poked
+	mnt ld2d "-o log" /mnt nsd && { work /mnt; um /mnt nsd; }
+	dmsg 'FreeBSD' nsd
+	show ld2d nsd; fsckn ld2d nsd
+	mnt ld2d "-o log" /mnt nsd2 && { echo "T nsd2 files $(ls /mnt/nb | wc -l)"; um /mnt nsd2; }
+	show ld2d nsd2
+	# ld3: our own UFS2: a log, then tunefs -l 0 and a mount removes it
+	newfs -I -O2 /dev/rld3d > $F 2>&1; echo "T nrm newfs exit $? $(tail -1 $F)"
+	mnt ld3d "-o log" /mnt nrm-log && { work /mnt; um /mnt nrm-log; }
+	show ld3d nrm-log
+	$B/tunefs -l 0 /dev/rld3d > $F 2>&1; echo "T nrm tunefs -l 0 exit $? $(tail -1 $F)"
+	mnt ld3d "" /mnt nrm && { echo "T nrm files $(ls /mnt/nb | wc -l)"; um /mnt nrm; }
+	show ld3d nrm; fsckn ld3d nrm
 	;;
 stale)	# FreeBSD has fsck'd and tunefs'd a crashed ck that had our journal
 	show ld1d stale-before

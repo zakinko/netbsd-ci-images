@@ -9,6 +9,8 @@ on:
       branch: { description: '試す branch (ctl 個前が対照)', type: string, default: 'ffs-wapbl-fbsd-v14' }
       ctl: { description: '対照は branch の何個前か', type: string, default: '1' }
       base: { description: '道具を建てる土台は何個前か (cache の鍵)', type: string, default: '8' }
+      toolskey: { description: '道具の cache の鍵にする commit (空なら土台)', type: string, default: '' }
+      prev: { description: '直す前の branch。在れば建てて、査読の指摘の再現 (vm2) を両方で走らせる', type: string, default: '' }
       build_run: { description: '建てた run (空なら建てる)', type: string, default: '' }
       atf: { description: 'atf も回す', type: boolean, default: true }
       old: { description: '前からの試験 (vm fbw vm2 freebsd) も回す', type: boolean, default: true }
@@ -53,11 +55,12 @@ jobs:
           sudo apt-get -q update; sudo apt-get -qy install zlib1g-dev
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
           git clone -q --filter=blob:none -b ${{ inputs.branch }} https://github.com/zakinko/NetBSD-src.git $HOME/src
+          [ -z "${{ inputs.prev }}" ] || git -C $HOME/src fetch -q --filter=blob:none origin ${{ inputs.prev }}:refs/heads/prev-ref
           git -C $HOME/src log -3 --format='%H %s'
           echo "BASE=$(git -C $HOME/src rev-parse ${{ inputs.branch }}~${{ inputs.base }})" >> $GITHUB_ENV
       - uses: actions/cache/restore@v4
         id: tools
-        with: { path: ~/tools, key: 'netbsd-tools-gcc-amd64-ck-${{ env.BASE }}' }
+        with: { path: ~/tools, key: 'netbsd-tools-gcc-amd64-ck-${{ inputs.toolskey || env.BASE }}' }
       - name: 道具
         if: steps.tools.outputs.cache-hit != 'true'
         run: |
@@ -66,7 +69,7 @@ jobs:
           git checkout -q ${{ inputs.branch }}
       - uses: actions/cache/save@v4
         if: steps.tools.outputs.cache-hit != 'true'
-        with: { path: ~/tools, key: 'netbsd-tools-gcc-amd64-ck-${{ env.BASE }}' }
+        with: { path: ~/tools, key: 'netbsd-tools-gcc-amd64-ck-${{ inputs.toolskey || env.BASE }}' }
       - name: ctl と v1
         run: |
           cd $HOME/src
@@ -76,20 +79,22 @@ jobs:
           for s in base comp; do curl --retry 8 --retry-all-errors --retry-delay 30 -sSfL https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/$SNAP/amd64/binary/sets/$s.tar.xz | tar -xJf - -C $DEST; done
           chmod -R u+w $DEST/usr/include
           rc=0
-          for v in ctl v1; do
-            case $v in ctl) git checkout -q ${{ inputs.branch }}~${{ inputs.ctl }} ;; v1) git checkout -q ${{ inputs.branch }} ;; esac
+          PREV='${{ inputs.prev }}'
+          for v in ctl ${PREV:+prev} v1; do
+            case $v in ctl) git checkout -q ${{ inputs.branch }}~${{ inputs.ctl }} ;; prev) git checkout -q prev-ref ;; v1) git checkout -q ${{ inputs.branch }} ;; esac
             git log -1 --format="$v %H %s"
             D=$GITHUB_WORKSPACE/out/$v; mkdir -p $D
             ./build.sh -U -u -V BUILDID= -m amd64 -j4 -O $HOME/obj.$v -T $HOME/tools -D $HOME/dest kernel=GENERIC > $HOME/k.log 2>&1 || { grep -E 'error' $HOME/k.log | head -20; tail -30 $HOME/k.log; exit 1; }
             grep -E 'warning:' $HOME/k.log | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort -u > $HOME/kw.$v
-            [ $v = ctl ] || { echo "new kernel warnings: $(comm -13 $HOME/kw.ctl $HOME/kw.$v | wc -l)"; comm -13 $HOME/kw.ctl $HOME/kw.$v; }
+            [ $v != v1 ] || { echo "new kernel warnings: $(comm -13 $HOME/kw.ctl $HOME/kw.$v | wc -l)"; comm -13 $HOME/kw.ctl $HOME/kw.$v; }
             cp $HOME/obj.$v/sys/arch/amd64/compile/GENERIC/netbsd $D/
             # WAPBL の無い kernel (journal の在る disk に出会う試験)
             printf 'include "arch/amd64/conf/GENERIC"\nno options WAPBL\n' > sys/arch/amd64/conf/NOWAPBL
             ./build.sh -U -u -V BUILDID= -m amd64 -j4 -O $HOME/obj.$v -T $HOME/tools -D $HOME/dest -V NOGCCERROR=yes kernel=NOWAPBL > $HOME/k2.log 2>&1 || { grep -E 'error:' $HOME/k2.log | head -20; tail -30 $HOME/k2.log; exit 1; }
             grep -E 'warning:' $HOME/k2.log | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort -u > $HOME/kw2.$v
-            [ $v = ctl ] || { echo "new NOWAPBL kernel warnings: $(comm -13 $HOME/kw2.ctl $HOME/kw2.$v | wc -l)"; comm -13 $HOME/kw2.ctl $HOME/kw2.$v; }
+            [ $v != v1 ] || { echo "new NOWAPBL kernel warnings: $(comm -13 $HOME/kw2.ctl $HOME/kw2.$v | wc -l)"; comm -13 $HOME/kw2.ctl $HOME/kw2.$v; }
             cp $HOME/obj.$v/sys/arch/amd64/compile/NOWAPBL/netbsd $D/netbsd.nowapbl
+            rm -rf $HOME/obj.$v/sys/arch/amd64/compile
             git clean -fdxq sbin usr.sbin distrib sys/rump sys/modules
             cp -f sys/ufs/ufs/*.h $DEST/usr/include/ufs/ufs/; cp -f sys/ufs/ffs/*.h $DEST/usr/include/ufs/ffs/
             touch $HOME/stamp.$v; sleep 1
@@ -216,6 +221,17 @@ jobs:
               echo "W $v after $(dumpfs /dev/$m | grep -E '^flags|metaspace' | tr '\n' ' ')"
               mdconfig -d -u $m
               ./sbf st/$v-stale-stale.img > st/$v-stale.ref
+              if [ $v = v1 ]; then
+                # 査読の指摘の再現 (vm2) に使う: fsck_ffs を通さずに mount する形と、WAPBL の無い kernel に渡す形
+                cp st/v1-stale-stale.img st/v1-rev-stdirect.img
+                gunzip -c r/res/v1-killed-ck.img.gz > st/v1-rev-killed.img
+                cp st/v1-rev-killed.img st/v1-rev-stforced.img
+                m=$(mdconfig -a -t vnode -f st/v1-rev-stforced.img)
+                r=0; mount -f /dev/$m /mnt 2> n.txt || r=$?; echo "W stforced mount -f exit $r $(cat n.txt)"
+                if [ $r = 0 ]; then echo fbsd > /mnt/fbsd-wrote; umount /mnt; fi
+                echo "W stforced after $(dumpfs /dev/$m | grep -E '^flags|metaspace' | tr '\n' ' ') $(dumpfs /dev/$m | grep -oE 'clean[[:space:]]+[0-9]+' | head -1)"
+                mdconfig -d -u $m
+              fi
               # soft updates alone, crashed under NetBSD without a log (su1k) and with one (su1l)
               for k in su1k su1l; do
               gunzip -c r/res/$v-fsu-$k.img.gz > st/$v-fsu-$k.img
@@ -235,7 +251,7 @@ jobs:
     needs: fbw
     if: ${{ !cancelled() && needs.fbw.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -246,14 +262,35 @@ jobs:
         with: { name: wapbl-fbsd-build, path: in, run-id: '${{ inputs.build_run }}', github-token: '${{ github.token }}' }
       - uses: actions/download-artifact@v4
         with: { name: wapbl-fbsd-fbw, path: st }
+      - uses: actions/download-artifact@v4
+        with: { name: wapbl-fbsd-img, path: img }
       - run: |
           sudo apt-get -q update; sudo apt-get -qy install qemu-system-x86 e2fsprogs; sudo chmod 666 /dev/kvm
-          gunzip st/*.img.gz
+          gunzip st/*.img.gz img/ck.img.gz
+          PV=$([ -d in/prev ] && echo prev || true)
           mkdir root; B=https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/$(cat in/snap)/amd64/binary
           for s in base etc; do curl --retry 8 --retry-all-errors --retry-delay 30 -sSfL $B/sets/$s.tar.xz | sudo tar -xJpf - -C root; done
-          for v in ctl v1; do sudo mkdir -p root/$v; for p in fsck_ffs tunefs dumpfs fsdb; do sudo cp in/$v/$p root/$v/; done; sudo chmod 755 root/$v/*; done
+          for v in ctl $PV v1; do sudo mkdir -p root/$v; for p in fsck_ffs tunefs dumpfs fsdb; do sudo cp in/$v/$p root/$v/; done; sudo chmod 755 root/$v/*; done
           sudo cp wapbl-fbsd/rc root/etc/rc
-          for v in ctl v1; do sh wapbl-fbsd/host.sh $v stale st/$v-stale-stale.img; done
+          H="sh wapbl-fbsd/host.sh"
+          for v in ctl v1; do $H $v stale st/$v-stale-stale.img; done
+          # 査読の指摘の再現。直す前 (prev) と直した後 (v1) で同じ image から。
+          for v in $PV v1; do
+            echo "::group::$v stale2"
+            cp st/v1-rev-stdirect.img st/$v-s2-stdirect.img; cp st/v1-rev-stforced.img st/$v-s2-stforced.img
+            $H $v stale2 st/$v-s2-stdirect.img st/$v-s2-stforced.img
+            echo "::endgroup::"
+            echo "::group::$v nw"
+            cp st/v1-rev-killed.img st/$v-s2-nw.img
+            K=netbsd.nowapbl $H $v nw1 st/$v-s2-nw.img
+            $H $v nw2 st/$v-s2-nw.img
+            echo "::endgroup::"
+            echo "::group::$v rev"
+            cp img/ck.img st/$v-s2-lf.img; truncate -s 96m st/$v-s2-nsd.img st/$v-s2-nrm.img
+            $H $v rev st/$v-s2-lf.img st/$v-s2-nsd.img st/$v-s2-nrm.img
+            echo "::endgroup::"
+          done
+          rm -f st/v1-rev-*.img
           gzip -1 st/*.img
       - uses: actions/upload-artifact@v4
         with: { name: wapbl-fbsd-stale, path: st, if-no-files-found: error, retention-days: 14 }
@@ -280,11 +317,11 @@ jobs:
           run: |
             cc -o sbf wapbl-fbsd/sbf.c
             gunzip -f img/*.img.gz r/res/*.img.gz st/*.img.gz 2> /dev/null
-            for i in r/res/*-clean-*.img r/res/*-check-*.img r/res/*-more-*.img r/res/*-nw-*.img r/res/*-low-*.img st/*-stale-*.img st/*-fsu-*.img; do
+            for i in r/res/*-clean-*.img r/res/*-check-*.img r/res/*-more-*.img r/res/*-nw-*.img r/res/*-low-*.img st/*-stale-*.img st/*-fsu-*.img st/*-s2-*.img; do
               [ -f $i ] || continue
               b=$(basename $i .img); n=${b##*-}
-              case $n in nb|nbfy) continue ;; tl|tn|ckbad|ckfy|snap|fsdb|ckroot|nwck|order|tn2|hotf|old|oldc|nospc) o=ck ;; sujlog|sujf|altb|sujp) o=suj ;; su1k|su1l) o=su1 ;; *) o=$n ;; esac
-              if [ $n = stale ]; then o="ck, with metaspace as FreeBSD's tunefs left it"; ./sbf img/ck.img | grep -vE '^(clean|metaspace)' > a.txt; grep -E '^metaspace' st/${b%%-*}-stale.ref >> a.txt; else ./sbf img/$o.img | grep -v '^clean' > a.txt; fi
+              case $n in nb|nbfy|nsd|nrm) continue ;; tl|tn|ckbad|ckfy|snap|fsdb|ckroot|nwck|order|tn2|hotf|old|oldc|nospc|lf|nw|stforced) o=ck ;; sujlog|sujf|altb|sujp) o=suj ;; su1k|su1l) o=su1 ;; *) o=$n ;; esac
+              if [ $n = stale ] || [ $n = stdirect ]; then o="ck, with metaspace as FreeBSD's tunefs left it"; ref=st/${b%%-*}-stale.ref; [ $n = stale ] || ref=st/v1-stale.ref; ./sbf img/ck.img | grep -vE '^(clean|metaspace)' > a.txt; grep -E '^metaspace' $ref >> a.txt; else ./sbf img/$o.img | grep -v '^clean' > a.txt; fi
               ./sbf $i > b.txt; grep -vE '^(clean|metaspace|flags)' b.txt > c.txt; grep -E '^(metaspace|flags)' b.txt >> c.txt
               sort -o a.txt a.txt; sort -o c.txt c.txt
               if cmp -s a.txt c.txt; then s="fields same as $o"; else s="FIELDS DIFFER from $o: $(diff a.txt c.txt | grep '^[<>]' | tr '\n' ';')"; fi
