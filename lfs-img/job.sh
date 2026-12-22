@@ -1,0 +1,53 @@
+#!/bin/sh
+# job.sh make|ref BLOCKDEV RAWDEV KIND OUTDIR NEWFSARGS...
+# make は newfs から作り、ref は read-only で mount して list.sh を取る。
+M=$1; B=$2; R=$3; K=$4; O=$5; shift 5
+HERE=$(cd "$(dirname "$0")" && pwd)
+mkdir -p "$O" /mnt
+say() { echo "T $*"; }
+if [ $M = ref ]; then
+	mount -t lfs -r $B /mnt; r=$?; say ref mount exit $r
+	[ $r = 0 ] || exit 1
+	sh $HERE/list.sh /mnt > $O/list 2> $O/list.err; say ref list $? $(wc -l < $O/list) lines, $(wc -l < $O/list.err) errors
+	head -3 $O/list.err
+	umount /mnt; say ref umount $?
+	exit 0
+fi
+newfs_lfs -F "$@" $R > $O/newfs 2>&1; say newfs exit $?
+tail -4 $O/newfs
+mount -t lfs $B /mnt; r=$?; say mount exit $r
+[ $r = 0 ] || exit 1
+case $K in
+churn)
+	# 満杯近くまで書いては消し、cleaner に segment を回させる
+	n=0
+	while [ $n -lt ${ROUNDS:-14} ]; do
+		mkdir /mnt/r$n; i=0
+		while [ $i -lt 40 ]; do
+			dd if=/dev/zero bs=4096 count=80 2>/dev/null | openssl enc -aes-128-ctr -nosalt \
+			    -K 000102030405060708090a0b0c0d0e0f -iv $(printf %032x $((n * 100 + i))) > /mnt/r$n/f$i 2>> $O/churn.err
+			i=$((i + 1))
+		done
+		sync; sleep 1
+		i=0; while [ $i -lt 40 ]; do [ $((i % 8)) = 0 ] || rm /mnt/r$n/f$i; i=$((i + 1)); done
+		sync; sleep 2; n=$((n + 1))
+	done
+	say churn errors $(wc -l < $O/churn.err); head -2 $O/churn.err
+	sleep 5; df -k /mnt | tail -1
+	;;
+*)	sh $HERE/content.sh /mnt > $O/content.err 2>&1; say content $? $(wc -l < $O/content.err) lines; head -5 $O/content.err ;;
+esac
+sysctl vfs.lfs 2>/dev/null | grep -E 'stats' > $O/stats
+grep -E 'segs_reclaimed|cleanblocks|segsused|ncheckpoints' $O/stats
+ps -axo command | grep -E 'lfs_clean' | grep -v grep
+if [ $K = crash ]; then
+	sync; sleep 2; sync; sleep 2
+	(i=0; while :; do mkdir /mnt/late$i; dd if=/dev/zero of=/mnt/late$i/f bs=8192 count=30 2>/dev/null
+	    [ $((i % 7)) = 6 ] && mv /mnt/late$((i - 1)) /mnt/moved$i; i=$((i + 1)); done) &
+	sleep 7
+	echo "T CRASHNOW"
+	sleep 600
+fi
+umount /mnt; say umount $?
+fsck_lfs -n -f $R > $O/fsck 2>&1; say fsck exit $?; grep -vE '^\*\*|^$' $O/fsck | head -8
+dumplfs $R > $O/dumplfs 2>&1

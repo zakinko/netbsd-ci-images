@@ -1,0 +1,15 @@
+#!/bin/sh
+# /etc/rc の代わり。ld1 が image、ld2 が受け渡し。ld2 の先頭 1 block に
+# "make|ref 種類 newfs の引数"、結果の tar を 1 MB から書く。
+PATH=/sbin:/bin:/usr/sbin:/usr/bin; export PATH
+mount -u -o rw /; mount -t tmpfs tmpfs /var/shm
+(cd /dev && sh MAKEDEV ld1 ld2 > /dev/null 2>&1)
+echo "T# $(uname -srv | cut -c1-90)"
+set -- $(dd if=/dev/rld2d bs=512 count=1 2>/dev/null | tr -d '\0')
+M=$1; K=$2; shift 2
+sh /lfs-img/job.sh $M /dev/ld1d /dev/rld1d $K /var/shm/out "$@" 2>&1
+modstat 2>/dev/null | grep -w lfs
+dmesg | grep -iE 'lfs' | grep -v WARNING | tail -5
+tar -cf - -C /var/shm/out . | dd of=/dev/rld2d bs=1048576 seek=1 conv=sync 2>/dev/null
+echo "T END"
+halt -p

@@ -1,0 +1,76 @@
+name: NetBSD の LFS の image を作る
+# 手で回すだけ。NetBSD 11.1 と trunk の amd64、11.1 の sparc で newfs_lfs して
+# file を書き、同じ kernel で読み直した一覧と hash を添えて artifact に置く。
+on:
+  workflow_dispatch:
+    inputs:
+      only: { description: 'amd64 / sparc / all', default: all }
+concurrency: { group: lfs-mkimg, cancel-in-progress: true }
+jobs:
+  amd64:
+    if: inputs.only != 'sparc'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        v: ['11.1', 'trunk']
+    steps:
+      - uses: actions/checkout@v4
+      - name: root
+        run: |
+          sudo apt-get -q update; sudo apt-get -qy install qemu-system-x86 e2fsprogs; sudo chmod 666 /dev/kvm
+          mkdir root k res
+          if [ ${{ matrix.v }} = trunk ]; then B=https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/latest/amd64/binary
+          else B=https://cdn.netbsd.org/pub/NetBSD/NetBSD-${{ matrix.v }}/amd64/binary; fi
+          curl -sSIL $B/sets/base.tar.xz | grep -i '^location' | tee res/SOURCE || true
+          for s in base rescue etc modules; do curl -sSfL $B/sets/$s.tar.xz | sudo tar -xJpf - -C root; done
+          curl -sSfL $B/sets/kern-GENERIC.tar.xz | tar -xJf - -C k
+          sudo cp -R lfs-img root/lfs-img; sudo cp lfs-img/rc root/etc/rc
+          truncate -s 2500M root.raw; sudo mke2fs -q -t ext2 -O none,filetype,sparse_super -I 128 -b 4096 -d root -F root.raw; sudo chmod 666 root.raw
+      - name: image
+        run: |
+          r() { sh lfs-img/run.sh "$@" 2>&1 | tee -a res/log; }
+          r l32 128 plain -w 32
+          r l64 128 plain -w 64
+          r l32b4f512 96 plain -w 32 -b 4096 -f 512
+          r l32b512 96 plain -w 32 -b 512 -f 512
+          r l64b64f8 192 plain -w 64 -b 65536 -f 8192
+          r l64i4 128 plain -w 64 -b 16384 -f 2048 -i 4096
+          r l32off 128 plain -w 32 -O 64
+          r l32churn 64 churn -w 32 -B 131072
+          r l64churn 64 churn -w 64 -B 131072
+          r l32crash 128 crash -w 32
+          r l64crash 128 crash -w 64
+          r l32v1 64 plain -w 32 -v 1
+          r l32f16 128 plain -w 32 -b 65536 -f 16384
+          ls -ls res; gzip -1 res/*.img
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'lfs-${{ matrix.v }}', path: res, retention-days: 14, compression-level: 0 }
+  sparc:
+    if: inputs.only != 'amd64'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env: { GH_TOKEN: '${{ github.token }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - name: guest
+        run: |
+          sudo apt-get -q update; sudo apt-get -qy install qemu-system-sparc
+          gh release download images -p 'sparc-11.1.*'; cat sparc-11.1.qemu; ls -l sparc*
+          MEM=256 KEEP=1 sh runvm.sh sparc-11.1
+          S=$(cat sparc-11.1.ssh); $S 'uname -a; df -h; sysctl hw.pagesize kern.rawpartition'
+          tar -cf - lfs-img | $S 'tar -xf - -C /root'
+      - name: image
+        run: |
+          S=$(cat sparc-11.1.ssh); mkdir res
+          r() { $S "MANY=400 DEPTH=20 BIGSIZES='9000001' FARSEEK=300 sh /root/lfs-img/be.sh $*" 2>&1 | sed "s/^/$1| /" | tee -a res/log
+            $S "gzip -1 -c /root/$1.img" > res/$1.img.gz; $S "tar -cf - -C /root $1.make $1.ref" | tar -xf - -C res; $S "rm -rf /root/$1.*"; }
+          r l32 48 plain -w 32
+          r l64 48 plain -w 64
+          r l32b4f512 48 plain -w 32 -b 4096 -f 512
+          ls -l res
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: lfs-sparc, path: res, retention-days: 14, compression-level: 0 }
