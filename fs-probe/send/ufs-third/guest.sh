@@ -82,6 +82,9 @@ H)	# 2^32 fragment より先の cg に /.snap を置き、その下に書いて�
 B0)	# 2 TiB 余りの fs をそのまま
 	run "ls -lia $m; mkdir $m/a; echo mkdir \$?; head -c 9000 /dev/urandom > $m/a/n; echo write \$?; sync; rm $m/a/n; echo rm \$?; sync" ;;
 far0)	run "$far" ;;
+app:*)	# superblock の一つの値を変えて、既に在る file に追記する (新しい inode を取らない)
+	set -- $(echo $c | tr ':' ' '); poke sb $i $(sbo $3) $4
+	run "head -c 9000 /dev/urandom >> $m/g; echo append \$?; sync" ;;
 farsb2:*)	# sb2 と同じ細工で、奥の block まで書く
 	set -- $(echo $c | tr ':' ' '); shift
 	while [ $# -ge 2 ]; do poke sb $i $(sbo $1) $2; shift 2; done
