@@ -1,0 +1,2 @@
+bash lab/crash.sh r5-plain-nobm '{"name": "r5-plain-nobm", "args": "--metadata=1.2 --level=5 --chunk=16 --bitmap=none", "n": 4, "disks": 4, "ver": "1.2", "size": 8388608, "steps": [["burst", 10, 0.35]], "meta": [1048576, 1152921504606846976]}' || true
+bash lab/crash.sh r5-plain-bm '{"name": "r5-plain-bm", "args": "--metadata=1.2 --level=5 --chunk=16 --bitmap=internal --bitmap-chunk=64K", "n": 4, "disks": 4, "ver": "1.2", "size": 8388608, "steps": [["burst", 10, 0.35]], "meta": [1048576, 1152921504606846976], "bm": 8}' || true

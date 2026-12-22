@@ -1,0 +1,46 @@
+name: MD の on-disk の観察
+# kernel.org の Linux をそのまま建て、mdadm で array を作って byte を見る。手を入れた source は入らない。
+on: { push: { branches: [mdlab] } }
+concurrency: { group: mdlab, cancel-in-progress: false }
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs: { jobs: "${{ steps.j.outputs.jobs }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - id: j
+        run: echo "jobs=$(jq -Rsc 'split("\n")|map(select(length>0))' lab/now)" >> $GITHUB_OUTPUT
+      - uses: actions/cache@v4
+        id: c
+        with: { path: work/bzImage, key: "bz-7.4-rc6-${{ hashFiles('lab/frag') }}" }
+      - if: steps.c.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get -q update >/dev/null; sudo apt-get -qy install libelf-dev bc bison flex >/dev/null
+          mkdir -p work k; curl -sSfL https://github.com/torvalds/linux/archive/refs/tags/v7.4-rc6.tar.gz | tar xz --strip-components=1 -C k; cd k
+          export KBUILD_BUILD_USER=ci KBUILD_BUILD_HOST=ci; make -s x86_64_defconfig kvm_guest.config
+          ./scripts/kconfig/merge_config.sh -m .config ../lab/frag >/dev/null; make -s olddefconfig; grep -E 'CONFIG_(MD_|DLM|DM_LOG|BLK_DEV_(LOOP|IO_TR))' .config
+          make -s -j$(nproc) bzImage 2>&1 | tail -30; cp arch/x86/boot/bzImage ../work/
+      - uses: actions/upload-artifact@v4
+        with: { name: bzImage, path: work/bzImage, retention-days: 5 }
+  run:
+    needs: kernel
+    if: needs.kernel.outputs.jobs != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: { job: "${{ fromJSON(needs.kernel.outputs.jobs) }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: bzImage, path: work }
+      - run: |
+          sudo chmod 666 /dev/kvm; sudo apt-get -q update >/dev/null; sudo apt-get -qy install qemu-system-x86 cpio jq xz-utils >/dev/null
+          bash lab/rootfs.sh x86_64 work/x86
+          bash lab/jobs/${{ matrix.job }}.sh
+      - if: always()
+        run: ls -la out; tail -n 60 out/*.console | cut -c1-220
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "out-${{ matrix.job }}", path: out, retention-days: 7 }

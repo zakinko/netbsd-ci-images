@@ -1,0 +1,12 @@
+#!/bin/sh
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root PYTHONDONTWRITEBYTECODE=1
+mount -t devtmpfs dev /dev; mount -t proc proc /proc; mount -t sysfs sys /sys
+exec </dev/console >/dev/console 2>&1
+mkdir -p /run /w; mount -t tmpfs -o size=90% tmpfs /w; mount -t tracefs t /sys/kernel/tracing
+if [ -d /lib/modules ]; then depmod -a 2>/dev/null; for m in virtio_blk virtio_ccw loop dm-mod raid0 raid1 raid10 raid456 linear md-linear; do modprobe $m 2>/dev/null; done; fi
+echo 0 > /sys/module/md_mod/parameters/start_ro
+mkdir -p /w/out; cd /w && python3 -u /main.py 2>&1 | tee /w/out/log.txt | tail -c 6000
+cd /w/out && tar czf /w/o.tgz . && python3 -c '
+d=open("/w/o.tgz","rb").read(); h=b"%016d"%len(d); d=h+d; d+=bytes(-len(d)%4096)
+open("/dev/"+open("/outdev").read().strip(),"wb").write(d)'
+sync; echo GUESTDONE; poweroff -f
