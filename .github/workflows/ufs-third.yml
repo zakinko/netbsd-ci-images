@@ -8,6 +8,7 @@ on:
       kernels: { description: '起こす kernel (base fix4 fix)', default: 'fix4 fix' }
       big: { description: '2 TiB 余りの UFS2 (Ubuntu の makefs で疎に作る) も試す', default: 'yes' }
       small: { description: '小さい image の細工 (35 通り) も試す', default: 'no' }
+      far: { description: 'cg の奥の block まで書く場合だけ試す (small=yes と一緒に)', default: 'no' }
 
 concurrency: { group: ufs-third, cancel-in-progress: true }
 
@@ -121,6 +122,9 @@ jobs:
           echo "new in fix against fix4:"; comm -13 $HOME/ws-fix4 $HOME/ws-fix
           echo "new in base against next:"; comm -13 $HOME/ws-next $HOME/ws-base
           cat $HOME/ws-base
+          ap $P/6.patch; ap $P/7.patch; w fix2
+          make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-fix2
+          echo "new in fix2 against fix:"; comm -13 $HOME/ws-fix $HOME/ws-fix2
           ccache -s | head -8
       - name: 起こす
         if: inputs.small == 'yes'
@@ -136,6 +140,11 @@ jobs:
           u2k="0 sb2:sbsize:1536:fmask:4294966784"
           ub="B0 H"
           ts="ufs2 ufs1 ufs2t ufs2k"
+          if [ "${{ inputs.far }}" = yes ]; then
+            ts="ufs2 ufs1"
+            u2="far0 farcg:nclusterblks:0"
+            u1="far0 farcg:nclusterblks:0 farsb2:nsect:16384:spc:16384:npsect:1"
+          fi
           for k in ${{ inputs.kernels }}; do
             s=out/$k.txt; : > $s
             for t in $ts; do

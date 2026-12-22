@@ -31,6 +31,8 @@ run() {
 }
 # 普段の仕事: ls、mkdir、書いて消す
 work="ls -lR $m > /dev/null; echo ls \$?; mkdir $m/d/x/y; echo mkdir \$?; head -c 9000 /dev/urandom > $m/n; echo write \$?; sync; rm $m/n; echo rm \$?; sync"
+# cg の奥の block まで使う: 範囲外の添字が cg の buffer の外へ出るように
+far="head -c 6000000 /dev/urandom > $m/n; echo write \$?; sync; rm $m/n; echo rm \$?; sync"
 sbo() { case $1 in sbsize) echo 104 ;; inopb) echo 120 ;; npsect) echo 132 ;; nsect) echo 168 ;;
 	spc) echo 172 ;; ipg) echo 184 ;; fpg) echo 188 ;; fmask) echo 76 ;; nrpos) echo 1360 ;; esac; }
 cgo() { case $1 in nclusterblks) echo 112 ;; initediblk) echo 120 ;; esac; }
@@ -79,6 +81,14 @@ H)	# 2^32 fragment より先の cg に /.snap を置き、その下に書いて�
 	fi ;;
 B0)	# 2 TiB 余りの fs をそのまま
 	run "ls -lia $m; mkdir $m/a; echo mkdir \$?; head -c 9000 /dev/urandom > $m/a/n; echo write \$?; sync; rm $m/a/n; echo rm \$?; sync" ;;
+far0)	run "$far" ;;
+farsb2:*)	# sb2 と同じ細工で、奥の block まで書く
+	set -- $(echo $c | tr ':' ' '); shift
+	while [ $# -ge 2 ]; do poke sb $i $(sbo $1) $2; shift 2; done
+	run "$far" ;;
+farcg:*)	# cg と同じ細工で、奥の block まで書く
+	set -- $(echo $c | tr ':' ' '); poke cgall $i $(cgo $2) $3
+	run "$far" ;;
 0)	poke dirino $i /d/x $((ipg - 1))
 	run "$work; ls -lid $m/d/x; touch $m/d/x; echo touch \$?" ;;
 esac

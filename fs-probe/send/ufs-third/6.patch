@@ -1,0 +1,45 @@
+From a447f54658968ca8a5843f6f6a35fa2a2c034b4e Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Tue, 22 Dec 2026 08:35:48 +0900
+Subject: [PATCH] ufs: refuse a block past cg_nclusterblks in ufs_clusteracct()
+
+ufs_clusteracct() caps its forward search at cg_nclusterblks and takes
+the distance from the block as the length of the cluster after it.
+When the block is not below cg_nclusterblks that length is negative,
+and the cluster summary is updated at a negative index from
+cg_clustersumoff, which ubh_get_addr() turns into an index far past
+the buffer heads of the group.  cg_nclusterblks comes from the disk,
+and even when it is right, nothing keeps a block past fs_size in the
+last group from being freed: the free paths check only that the group
+exists.
+
+Report the block and leave the cluster accounting alone when it is not
+below cg_nclusterblks.  Checking cg_nclusterblks at mount would not be
+enough, for the second reason.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ufs/balloc.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/fs/ufs/balloc.c b/fs/ufs/balloc.c
+index 29ce8a9fc8..91ba1c2df4 100644
+--- a/fs/ufs/balloc.c
++++ b/fs/ufs/balloc.c
+@@ -859,6 +859,13 @@ static void ufs_clusteracct(struct super_block * sb,
+ 	
+ 	if (uspi->s_contigsumsize <= 0)
+ 		return;
++	/* the cluster lengths below are counted up to c_nclusterblks */
++	if (blkno >= ucpi->c_nclusterblks) {
++		ufs_error(sb, "ufs_clusteracct",
++			  "block %u past the %u clusters of cg %u\n",
++			  blkno, ucpi->c_nclusterblks, ucpi->c_cgx);
++		return;
++	}
+ 
+ 	if (cnt > 0)
+ 		ubh_setbit(UCPI_UBH(ucpi), ucpi->c_clusteroff, blkno);
+-- 
+2.54.0 (Apple Git-157)
+

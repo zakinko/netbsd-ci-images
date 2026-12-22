@@ -1,0 +1,19 @@
+--- a/fs/ufs/super.c
++++ b/fs/ufs/super.c
+@@ -517,9 +517,14 @@
+ 	/* adjust_free_blocks() indexes these by ufs_cbtocylno() */
+ 	if (!uspi->s_spc)
+ 		return false;
+-	/* ufs_cbtorpos() divides by these, and s_nrpos is signed */
++	/*
++	 * ufs_cbtorpos() divides by these, and s_nrpos is signed.  Outside
++	 * the Sun layout its result is below fs_nrpos only while fs_npsect
++	 * is not smaller than fs_nsect.
++	 */
+ 	if (uspi->s_nrpos <= 0 || !uspi->s_nsect ||
+-	    (!(UFS_SB(sb)->s_flags & UFS_CG_SUN) && !uspi->s_npsect))
++	    (!(UFS_SB(sb)->s_flags & UFS_CG_SUN) &&
++	     uspi->s_npsect < uspi->s_nsect))
+ 		return false;
+ 	ncyl = (u64)(uspi->s_fpg - 1) * uspi->s_nspf / uspi->s_spc + 1;
+ 	return ufs_cg_map_fits(fs32_to_cpu(sb, ucg->cg_btotoff),
