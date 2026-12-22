@@ -1,0 +1,83 @@
+From da6781c5fae180a3a5444598c2e20dfc3dd159b4 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Wed, 23 Dec 2026 04:23:48 +0900
+Subject: [PATCH 8/8] ufs: mount a filesystem with snapshots read-only
+
+---
+ fs/ufs/super.c  | 28 ++++++++++++++++++++++++++++
+ fs/ufs/ufs_fs.h |  6 +++++-
+ 2 files changed, 33 insertions(+), 1 deletion(-)
+
+diff --git a/fs/ufs/super.c b/fs/ufs/super.c
+index 75eb2b06f..2dadc1bfb 100644
+--- a/fs/ufs/super.c
++++ b/fs/ufs/super.c
+@@ -696,6 +696,26 @@ out:
+ 	UFSD("EXIT\n");
+ }
+ 
++/*
++ * FreeBSD and NetBSD keep the inode numbers of snapshots here, up to the first
++ * 0.  A block that has not changed since is not in the snapshot, but read from
++ * where it is in the filesystem, so it has to be copied before it is written.
++ */
++static bool ufs_has_snapshots(struct super_block *sb)
++{
++	struct ufs_sb_info *sbi = UFS_SB(sb);
++	struct ufs_super_block_first *usb1 = ubh_get_usb_first(sbi->s_uspi);
++	struct ufs_super_block_third *usb3 = ubh_get_usb_third(sbi->s_uspi);
++
++	if ((sbi->s_flags & UFS_ST_MASK) != UFS_ST_44BSD)
++		return false;
++	/* Without these the place belongs to fields of the old superblock. */
++	if (sbi->s_uspi->fs_magic != UFS2_MAGIC &&
++	    !(usb1->fs_flags & UFS_FLAGS_UPDATED))
++		return false;
++	return usb3->fs_un2.fs_44.fs_snapinum[0];
++}
++
+ /*
+  * FreeBSD's fsck takes the soft updates journal as current when the time
+  * kept with it is fs_mtime, and then skips the full check.  FreeBSD sets
+@@ -1279,6 +1299,14 @@ magic_found:
+ 		sb->s_flags |= SB_RDONLY;
+ 	}
+ 
++	if (ufs_has_snapshots(sb)) {
++		if (!sb_rdonly(sb))
++			pr_err("%s(): fs has snapshots, mounting it read-only\n",
++			       __func__);
++		sbi->s_only_ro = true;
++		sb->s_flags |= SB_RDONLY;
++	}
++
+ 	/*
+ 	 * Check, if file system was correctly unmounted.
+ 	 * If not, make it read only.
+diff --git a/fs/ufs/ufs_fs.h b/fs/ufs/ufs_fs.h
+index f8b0572d9..7a94293e3 100644
+--- a/fs/ufs/ufs_fs.h
++++ b/fs/ufs/ufs_fs.h
+@@ -336,6 +336,9 @@ struct ufs_csum_core {
+ #define UFS_FLAGS_UPDATED 0x80   /* flags have been moved to new location */
+ #define UFS_METACKHASH   0x200   /* FreeBSD: file system has check hashes */
+ 
++/* the number of snapshots FreeBSD and NetBSD can have */
++#define UFS_FSMAXSNAP 20
++
+ /* fs_metackhash of FreeBSD: what has a check hash */
+ #define UFS_CK_SUPERBLOCK 0x1
+ #define UFS_CK_CYLGRP    0x2
+@@ -954,7 +957,8 @@ struct ufs_super_block_third {
+ 			__fs32	fs_qfmask[2];	/* ~usb_fmask */
+ 		} fs_sunx86;
+ 		struct {
+-			__fs32	fs_sparecon[23];/* reserved for future constants */
++			__fs32	fs_snapinum[UFS_FSMAXSNAP];/* inodes of snapshots */
++			__fs32	fs_sparecon[3];	/* reserved for future constants */
+ 			__fs32	fs_mtime[2];	/* last mount or fsck time */
+ 			__fs32	fs_sparecon2[22];/* reserved for future constants */
+ 			__fs32	fs_ckhash;	/* FreeBSD: check hash of this */
+-- 
+2.54.0 (Apple Git-157)
+

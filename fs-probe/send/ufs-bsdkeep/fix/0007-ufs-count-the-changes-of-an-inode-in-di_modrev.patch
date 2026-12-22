@@ -1,0 +1,81 @@
+From e18d9a8db2bea3564230db5a8893f02c9ee204ec Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Wed, 23 Dec 2026 04:23:48 +0900
+Subject: [PATCH 7/8] ufs: count the changes of an inode in di_modrev
+
+---
+ fs/ufs/inode.c  | 19 +++++++++++++++++++
+ fs/ufs/ufs_fs.h |  2 +-
+ 2 files changed, 20 insertions(+), 1 deletion(-)
+
+diff --git a/fs/ufs/inode.c b/fs/ufs/inode.c
+index 705c249cb..59856d15f 100644
+--- a/fs/ufs/inode.c
++++ b/fs/ufs/inode.c
+@@ -739,10 +739,20 @@ bad_inode:
+ 	return ERR_PTR(err);
+ }
+ 
++/*
++ * FreeBSD and NetBSD count the times they set the ctime.  Here it is the times
++ * a new ctime is written, which also changes what they compare.
++ */
++static void ufs_inc_modrev(struct super_block *sb, __fs64 *modrev)
++{
++	*modrev = cpu_to_fs64(sb, fs64_to_cpu(sb, *modrev) + 1);
++}
++
+ static void ufs1_update_inode(struct inode *inode, struct ufs_inode *ufs_inode)
+ {
+ 	struct super_block *sb = inode->i_sb;
+  	struct ufs_inode_info *ufsi = UFS_I(inode);
++	struct ufs_timeval ctime = ufs_inode->ui_ctime;
+ 
+ 	ufs_inode->ui_mode = cpu_to_fs16(sb, inode->i_mode);
+ 	ufs_inode->ui_nlink = cpu_to_fs16(sb, inode->i_nlink);
+@@ -754,6 +764,9 @@ static void ufs1_update_inode(struct inode *inode, struct ufs_inode *ufs_inode)
+ 	ufs1_set_time(sb, &ufs_inode->ui_atime, inode_get_atime(inode));
+ 	ufs1_set_time(sb, &ufs_inode->ui_ctime, inode_get_ctime(inode));
+ 	ufs1_set_time(sb, &ufs_inode->ui_mtime, inode_get_mtime(inode));
++	if ((UFS_SB(sb)->s_flags & UFS_UID_MASK) == UFS_UID_44BSD &&
++	    memcmp(&ctime, &ufs_inode->ui_ctime, sizeof(ctime)))
++		ufs_inc_modrev(sb, &ufs_inode->ui_u3.ui_44.ui_modrev);
+ 	ufs_inode->ui_blocks = cpu_to_fs32(sb, inode->i_blocks);
+ 	ufs_inode->ui_flags = cpu_to_fs32(sb, ufsi->i_flags);
+ 	ufs_inode->ui_gen = cpu_to_fs32(sb, inode->i_generation);
+@@ -783,6 +796,8 @@ static void ufs2_update_inode(struct inode *inode, struct ufs2_inode *ufs_inode)
+ {
+ 	struct super_block *sb = inode->i_sb;
+  	struct ufs_inode_info *ufsi = UFS_I(inode);
++	__fs64 ctime = ufs_inode->ui_ctime;
++	__fs32 ctimensec = ufs_inode->ui_ctimensec;
+ 
+ 	UFSD("ENTER\n");
+ 	ufs_inode->ui_mode = cpu_to_fs16(sb, inode->i_mode);
+@@ -802,6 +817,10 @@ static void ufs2_update_inode(struct inode *inode, struct ufs2_inode *ufs_inode)
+ 	ufs_inode->ui_mtimensec = cpu_to_fs32(sb,
+ 					      inode_get_mtime_nsec(inode));
+ 
++	if (ctime != ufs_inode->ui_ctime ||
++	    ctimensec != ufs_inode->ui_ctimensec)
++		ufs_inc_modrev(sb, &ufs_inode->ui_modrev);
++
+ 	ufs_inode->ui_blocks = cpu_to_fs64(sb, inode->i_blocks);
+ 	ufs_inode->ui_flags = cpu_to_fs32(sb, ufsi->i_flags);
+ 	ufs_inode->ui_gen = cpu_to_fs32(sb, inode->i_generation);
+diff --git a/fs/ufs/ufs_fs.h b/fs/ufs/ufs_fs.h
+index 09aa6352d..f8b0572d9 100644
+--- a/fs/ufs/ufs_fs.h
++++ b/fs/ufs/ufs_fs.h
+@@ -646,7 +646,7 @@ struct ufs_inode {
+ 		struct {
+ 			__fs32	ui_uid;		/* 0x70 File owner */
+ 			__fs32	ui_gid;		/* 0x74 File group */
+-			__fs32	ui_spare[2];	/* 0x78 reserved */
++			__fs64	ui_modrev;	/* 0x78 changes since creation */
+ 		} ui_44;
+ 		struct {
+ 			__fs32	ui_uid;		/* 0x70 */
+-- 
+2.54.0 (Apple Git-157)
+

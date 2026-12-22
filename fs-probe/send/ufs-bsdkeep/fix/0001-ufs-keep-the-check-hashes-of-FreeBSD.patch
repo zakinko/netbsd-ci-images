@@ -1,0 +1,648 @@
+From d2d923e8afb4995eef4a47e0b1b3eddb238cce03 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Wed, 23 Dec 2026 04:20:34 +0900
+Subject: [PATCH 1/8] ufs: keep the check hashes of FreeBSD
+
+---
+ fs/ufs/Kconfig    |   1 +
+ fs/ufs/Makefile   |   2 +-
+ fs/ufs/balloc.c   |  26 ++++---
+ fs/ufs/ckhash.c   | 183 ++++++++++++++++++++++++++++++++++++++++++++++
+ fs/ufs/cylinder.c |   7 +-
+ fs/ufs/ialloc.c   |  11 +--
+ fs/ufs/inode.c    |  19 ++++-
+ fs/ufs/super.c    |  40 ++++++++--
+ fs/ufs/ufs.h      |  16 ++++
+ fs/ufs/ufs_fs.h   |  28 ++++++-
+ 10 files changed, 301 insertions(+), 32 deletions(-)
+ create mode 100644 fs/ufs/ckhash.c
+
+diff --git a/fs/ufs/Kconfig b/fs/ufs/Kconfig
+index 9301e7ecd..3b1ff6051 100644
+--- a/fs/ufs/Kconfig
++++ b/fs/ufs/Kconfig
+@@ -3,6 +3,7 @@ config UFS_FS
+ 	tristate "UFS file system support (read only)"
+ 	depends on BLOCK
+ 	select BUFFER_HEAD
++	select CRC32
+ 	help
+ 	  BSD and derivate versions of Unix (such as SunOS, FreeBSD, NetBSD,
+ 	  OpenBSD and NeXTstep) use a file system called UFS. Some System V
+diff --git a/fs/ufs/Makefile b/fs/ufs/Makefile
+index 042344c85..4c41b0825 100644
+--- a/fs/ufs/Makefile
++++ b/fs/ufs/Makefile
+@@ -5,6 +5,6 @@
+ 
+ obj-$(CONFIG_UFS_FS) += ufs.o
+ 
+-ufs-objs := balloc.o cylinder.o dir.o file.o ialloc.o inode.o \
++ufs-objs := balloc.o ckhash.o cylinder.o dir.o file.o ialloc.o inode.o \
+ 	    namei.o super.o util.o
+ ccflags-$(CONFIG_UFS_DEBUG)    += -DDEBUG
+diff --git a/fs/ufs/balloc.c b/fs/ufs/balloc.c
+index 050d0a065..384b13d7e 100644
+--- a/fs/ufs/balloc.c
++++ b/fs/ufs/balloc.c
+@@ -123,8 +123,8 @@ void ufs_free_fragments(struct inode *inode, u64 fragment, unsigned count)
+ 		adjust_free_blocks(sb, ucg, ucpi, bbase, 1);
+ 	}
+ 	
+-	ubh_mark_buffer_dirty (USPI_UBH(uspi));
+-	ubh_mark_buffer_dirty (UCPI_UBH(ucpi));
++	ufs_mark_usb_dirty(sb);
++	ufs_mark_cg_dirty(sb, ucpi);
+ 	if (sb->s_flags & SB_SYNCHRONOUS)
+ 		ubh_sync_block(UCPI_UBH(ucpi));
+ 	ufs_mark_sb_dirty(sb);
+@@ -198,8 +198,8 @@ do_more:
+ 		adjust_free_blocks(sb, ucg, ucpi, i, 1);
+ 	}
+ 
+-	ubh_mark_buffer_dirty (USPI_UBH(uspi));
+-	ubh_mark_buffer_dirty (UCPI_UBH(ucpi));
++	ufs_mark_usb_dirty(sb);
++	ufs_mark_cg_dirty(sb, ucpi);
+ 	if (sb->s_flags & SB_SYNCHRONOUS)
+ 		ubh_sync_block(UCPI_UBH(ucpi));
+ 
+@@ -468,12 +468,16 @@ u64 ufs_new_fragments(struct inode *inode, void *p, u64 fragment,
+ 	 */
+ 	if (fs32_to_cpu(sb, usb1->fs_optim) == UFS_OPTSPACE) {
+ 		request = newcount;
+-		if (uspi->cs_total.cs_nffree < uspi->s_space_to_time)
++		if (uspi->cs_total.cs_nffree < uspi->s_space_to_time) {
+ 			usb1->fs_optim = cpu_to_fs32(sb, UFS_OPTTIME);
++			ufs_mark_usb_dirty(sb);
++		}
+ 	} else {
+ 		request = uspi->s_fpb;
+-		if (uspi->cs_total.cs_nffree > uspi->s_time_to_space)
++		if (uspi->cs_total.cs_nffree > uspi->s_time_to_space) {
+ 			usb1->fs_optim = cpu_to_fs32(sb, UFS_OPTSPACE);
++			ufs_mark_usb_dirty(sb);
++		}
+ 	}
+ 	result = ufs_alloc_fragments (inode, cgno, goal, request, err);
+ 	if (result) {
+@@ -581,8 +585,8 @@ static u64 ufs_add_fragments(struct inode *inode, u64 fragment,
+ 	fs32_sub(sb, &UFS_SB(sb)->fs_cs(cgno).cs_nffree, count);
+ 	uspi->cs_total.cs_nffree -= count;
+ 	
+-	ubh_mark_buffer_dirty (USPI_UBH(uspi));
+-	ubh_mark_buffer_dirty (UCPI_UBH(ucpi));
++	ufs_mark_usb_dirty(sb);
++	ufs_mark_cg_dirty(sb, ucpi);
+ 	if (sb->s_flags & SB_SYNCHRONOUS)
+ 		ubh_sync_block(UCPI_UBH(ucpi));
+ 	ufs_mark_sb_dirty(sb);
+@@ -655,7 +659,6 @@ cg_found:
+ 	if (!ufs_cg_chkmagic(sb, ucg)) 
+ 		ufs_panic (sb, "ufs_alloc_fragments",
+ 			"internal error, bad magic number on cg %u", cgno);
+-	ucg->cg_time = ufs_get_seconds(sb);
+ 
+ 	if (count == uspi->s_fpb) {
+ 		result = ufs_alloccg_block (inode, ucpi, goal, err);
+@@ -702,8 +705,9 @@ cg_found:
+ 		fs32_add(sb, &ucg->cg_frsum[allocsize - count], 1);
+ 
+ succed:
+-	ubh_mark_buffer_dirty (USPI_UBH(uspi));
+-	ubh_mark_buffer_dirty (UCPI_UBH(ucpi));
++	ucg->cg_time = ufs_get_seconds(sb);
++	ufs_mark_usb_dirty(sb);
++	ufs_mark_cg_dirty(sb, ucpi);
+ 	if (sb->s_flags & SB_SYNCHRONOUS)
+ 		ubh_sync_block(UCPI_UBH(ucpi));
+ 	ufs_mark_sb_dirty(sb);
+diff --git a/fs/ufs/ckhash.c b/fs/ufs/ckhash.c
+new file mode 100644
+index 000000000..b3f38d578
+--- /dev/null
++++ b/fs/ufs/ckhash.c
+@@ -0,0 +1,183 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Check hashes of FreeBSD
++ *
++ * When FS_METACKHASH is set in fs_flags, FreeBSD keeps a CRC32C of the
++ * superblock, of each cylinder group and of each UFS2 inode, as far as
++ * fs_metackhash names them, and does not use one whose check hash is wrong.
++ * There is no document of the format.  This follows ffs_calc_sbhash() and
++ * ffs_update_dinode_ckhash() in ffs_subr.c, ffs_getcg() in ffs_alloc.c and
++ * the CK_ values in fs.h, all in sys/ufs/ffs of FreeBSD 15.0.
++ *
++ * Each one starts from ~0, is not inverted at the end, and covers all of the
++ * structure with the check hash itself taken as 0.
++ *
++ * NetBSD has FS_DOQUOTA2 in the place of FS_METACKHASH.
++ */
++
++#include <linux/crc32.h>
++#include <linux/fs.h>
++#include <linux/buffer_head.h>
++
++#include "ufs_fs.h"
++#include "ufs.h"
++#include "swab.h"
++#include "util.h"
++
++#define UFS_SB_CKHASH_OFFSET						\
++	(2 * UFS_SECTOR_SIZE +						\
++	 offsetof(struct ufs_super_block_third, fs_un2.fs_44.fs_ckhash))
++#define UFS_CG_CKHASH_OFFSET						\
++	offsetof(struct ufs_cylinder_group, cg_u.cg_u2.cg_ckhash)
++
++/* CRC32C of @len bytes, with the four at @skip, if they are here, as 0. */
++static u32 ufs_crc32c(u32 crc, const void *p, unsigned int len,
++		      unsigned int skip)
++{
++	static const __fs32 zero;
++
++	if (skip >= len)
++		return crc32c(crc, p, len);
++	crc = crc32c(crc, p, skip);
++	crc = crc32c(crc, &zero, sizeof(zero));
++	skip += sizeof(zero);
++	return crc32c(crc, p + skip, len - skip);
++}
++
++static u32 ufs_ubh_ckhash(struct ufs_sb_private_info *uspi,
++			  struct ufs_buffer_head *ubh, unsigned int offset)
++{
++	u32 crc = ~0U;
++	unsigned int i;
++
++	for (i = 0; i < ubh->count; i++)
++		crc = ufs_crc32c(crc, ubh->bh[i]->b_data, uspi->s_fsize,
++				 offset - i * uspi->s_fsize);
++	return crc;
++}
++
++static u32 ufs2_inode_ckhash(const struct ufs2_inode *ufs2_inode)
++{
++	return ufs_crc32c(~0U, ufs2_inode, sizeof(*ufs2_inode),
++			  offsetof(struct ufs2_inode, ui_ckhash));
++}
++
++/*
++ * Find out which check hashes this filesystem has.  Returns false if that of
++ * the superblock is wrong.
++ */
++bool ufs_ckhash_init(struct super_block *sb)
++{
++	struct ufs_sb_info *sbi = UFS_SB(sb);
++	struct ufs_sb_private_info *uspi = sbi->s_uspi;
++	struct ufs_super_block_first *usb1 = ubh_get_usb_first(uspi);
++	struct ufs_super_block_second *usb2 = ubh_get_usb_second(uspi);
++	struct ufs_super_block_third *usb3 = ubh_get_usb_third(uspi);
++
++	BUILD_BUG_ON(sizeof(struct ufs2_inode) != 256);
++
++	if ((sbi->s_flags & UFS_ST_MASK) != UFS_ST_44BSD)
++		return true;
++	/* Without these fs_flags belongs to the old superblock. */
++	if (uspi->fs_magic != UFS2_MAGIC &&
++	    !(usb1->fs_flags & UFS_FLAGS_UPDATED))
++		return true;
++	if (!(fs32_to_cpu(sb, usb3->fs_un2.fs_44.fs_flags) & UFS_METACKHASH))
++		return true;
++	/* NetBSD: the flag is FS_DOQUOTA2, and fs_metackhash is spare. */
++	if (fs32_to_cpu(sb, usb2->fs_un.fs_u2.fs_quota_magic) ==
++	    UFS_QUOTA2_MAGIC)
++		return true;
++
++	sbi->s_metackhash = fs32_to_cpu(sb, usb3->fs_un2.fs_44.fs_metackhash) &
++			    UFS_CK_SUPPORTED;
++	if ((sbi->s_metackhash & UFS_CK_SUPERBLOCK) &&
++	    fs32_to_cpu(sb, usb3->fs_un2.fs_44.fs_ckhash) !=
++	    ufs_ubh_ckhash(uspi, USPI_UBH(uspi), UFS_SB_CKHASH_OFFSET)) {
++		/* What wrote this cannot have kept the others either. */
++		sbi->s_metackhash = 0;
++		return false;
++	}
++	return true;
++}
++
++/*
++ * Like FreeBSD, do not leave a kind of check hash behind that is not updated
++ * from now on.
++ */
++void ufs_ckhash_set_active(struct super_block *sb)
++{
++	struct ufs_sb_info *sbi = UFS_SB(sb);
++	struct ufs_super_block_third *usb3 = ubh_get_usb_third(sbi->s_uspi);
++
++	if (sbi->s_metackhash)
++		usb3->fs_un2.fs_44.fs_metackhash =
++			cpu_to_fs32(sb, sbi->s_metackhash);
++}
++
++void ufs_update_usb_ckhash(struct super_block *sb)
++{
++	struct ufs_sb_info *sbi = UFS_SB(sb);
++	struct ufs_sb_private_info *uspi = sbi->s_uspi;
++	struct ufs_super_block_third *usb3 = ubh_get_usb_third(uspi);
++
++	if (!(sbi->s_metackhash & UFS_CK_SUPERBLOCK))
++		return;
++	/* ufs_error() comes here without s_lock */
++	spin_lock(&sbi->s_ckhash_lock);
++	usb3->fs_un2.fs_44.fs_ckhash =
++		cpu_to_fs32(sb, ufs_ubh_ckhash(uspi, USPI_UBH(uspi),
++					       UFS_SB_CKHASH_OFFSET));
++	spin_unlock(&sbi->s_ckhash_lock);
++}
++
++/* To be called after the last change, as the check hash covers all of it. */
++void ufs_mark_usb_dirty(struct super_block *sb)
++{
++	ufs_update_usb_ckhash(sb);
++	ubh_mark_buffer_dirty(USPI_UBH(UFS_SB(sb)->s_uspi));
++}
++
++bool ufs_cg_ckhash_ok(struct super_block *sb, struct ufs_cg_private_info *ucpi)
++{
++	struct ufs_sb_info *sbi = UFS_SB(sb);
++	struct ufs_cylinder_group *ucg = ubh_get_ucg(UCPI_UBH(ucpi));
++
++	if (!(sbi->s_metackhash & UFS_CK_CYLGRP))
++		return true;
++	return fs32_to_cpu(sb, ucg->cg_u.cg_u2.cg_ckhash) ==
++	       ufs_ubh_ckhash(sbi->s_uspi, UCPI_UBH(ucpi),
++			      UFS_CG_CKHASH_OFFSET);
++}
++
++/* To be called after the last change, as the check hash covers all of it. */
++void ufs_mark_cg_dirty(struct super_block *sb, struct ufs_cg_private_info *ucpi)
++{
++	struct ufs_sb_info *sbi = UFS_SB(sb);
++	struct ufs_cylinder_group *ucg = ubh_get_ucg(UCPI_UBH(ucpi));
++
++	if (sbi->s_metackhash & UFS_CK_CYLGRP)
++		ucg->cg_u.cg_u2.cg_ckhash =
++			cpu_to_fs32(sb, ufs_ubh_ckhash(sbi->s_uspi,
++						       UCPI_UBH(ucpi),
++						       UFS_CG_CKHASH_OFFSET));
++	ubh_mark_buffer_dirty(UCPI_UBH(ucpi));
++}
++
++/* An inode that is not in use has none. */
++bool ufs2_inode_ckhash_ok(struct super_block *sb,
++			  const struct ufs2_inode *ufs2_inode)
++{
++	if (!(UFS_SB(sb)->s_metackhash & UFS_CK_INODE) || !ufs2_inode->ui_mode)
++		return true;
++	return fs32_to_cpu(sb, ufs2_inode->ui_ckhash) ==
++	       ufs2_inode_ckhash(ufs2_inode);
++}
++
++void ufs2_update_inode_ckhash(struct super_block *sb,
++			      struct ufs2_inode *ufs2_inode)
++{
++	if ((UFS_SB(sb)->s_metackhash & UFS_CK_INODE) && ufs2_inode->ui_mode)
++		ufs2_inode->ui_ckhash =
++			cpu_to_fs32(sb, ufs2_inode_ckhash(ufs2_inode));
++}
+diff --git a/fs/ufs/cylinder.c b/fs/ufs/cylinder.c
+index e0360873a..ff1a18b0e 100644
+--- a/fs/ufs/cylinder.c
++++ b/fs/ufs/cylinder.c
+@@ -51,6 +51,11 @@ static bool ufs_read_cylinder(struct super_block *sb,
+ 		if (!UCPI_UBH(ucpi)->bh[i])
+ 			goto failed;
+ 	}
++	if (!ufs_cg_ckhash_ok(sb, ucpi)) {
++		ufs_error(sb, __func__,
++			  "wrong check hash of cylinder group %u\n", cgno);
++		goto failed;
++	}
+ 	sbi->s_cgno[bitmap_nr] = cgno;
+ 			
+ 	ucpi->c_cgx	= fs32_to_cpu(sb, ucg->cg_cgx);
+@@ -123,7 +128,7 @@ void ufs_put_cylinder (struct super_block * sb, unsigned bitmap_nr)
+ 		ucg->cg_rotor = cpu_to_fs32(sb, ucpi->c_rotor);
+ 		ucg->cg_frotor = cpu_to_fs32(sb, ucpi->c_frotor);
+ 		ucg->cg_irotor = cpu_to_fs32(sb, ucpi->c_irotor);
+-		ubh_mark_buffer_dirty (UCPI_UBH(ucpi));
++		ufs_mark_cg_dirty(sb, ucpi);
+ 	}
+ 	for (i = 1; i < UCPI_UBH(ucpi)->count; i++) {
+ 		brelse (UCPI_UBH(ucpi)->bh[i]);
+diff --git a/fs/ufs/ialloc.c b/fs/ufs/ialloc.c
+index 8e51f4630..b3f891297 100644
+--- a/fs/ufs/ialloc.c
++++ b/fs/ufs/ialloc.c
+@@ -110,8 +110,8 @@ void ufs_free_inode (struct inode * inode)
+ 		}
+ 	}
+ 
+-	ubh_mark_buffer_dirty (USPI_UBH(uspi));
+-	ubh_mark_buffer_dirty (UCPI_UBH(ucpi));
++	ufs_mark_usb_dirty(sb);
++	ufs_mark_cg_dirty(sb, ucpi);
+ 	if (sb->s_flags & SB_SYNCHRONOUS)
+ 		ubh_sync_block(UCPI_UBH(ucpi));
+ 	
+@@ -152,7 +152,7 @@ static void ufs2_init_inodes_chunk(struct super_block *sb,
+ 	}
+ 
+ 	fs32_add(sb, &ucg->cg_u.cg_u2.cg_initediblk, uspi->s_inopb);
+-	ubh_mark_buffer_dirty(UCPI_UBH(ucpi));
++	ufs_mark_cg_dirty(sb, ucpi);
+ 	if (sb->s_flags & SB_SYNCHRONOUS)
+ 		ubh_sync_block(UCPI_UBH(ucpi));
+ 
+@@ -282,8 +282,8 @@ cg_found:
+ 		uspi->cs_total.cs_ndir++;
+ 		fs32_add(sb, &sbi->fs_cs(cg).cs_ndir, 1);
+ 	}
+-	ubh_mark_buffer_dirty (USPI_UBH(uspi));
+-	ubh_mark_buffer_dirty (UCPI_UBH(ucpi));
++	ufs_mark_usb_dirty(sb);
++	ufs_mark_cg_dirty(sb, ucpi);
+ 	if (sb->s_flags & SB_SYNCHRONOUS)
+ 		ubh_sync_block(UCPI_UBH(ucpi));
+ 	ufs_mark_sb_dirty(sb);
+@@ -328,6 +328,7 @@ cg_found:
+ 		ktime_get_real_ts64(&ts);
+ 		ufs2_inode->ui_birthtime = cpu_to_fs64(sb, ts.tv_sec);
+ 		ufs2_inode->ui_birthnsec = cpu_to_fs32(sb, ts.tv_nsec);
++		ufs2_update_inode_ckhash(sb, ufs2_inode);
+ 		mark_buffer_dirty(bh);
+ 		unlock_buffer(bh);
+ 		if (sb->s_flags & SB_SYNCHRONOUS)
+diff --git a/fs/ufs/inode.c b/fs/ufs/inode.c
+index 31e02c2a6..ae0059717 100644
+--- a/fs/ufs/inode.c
++++ b/fs/ufs/inode.c
+@@ -669,8 +669,15 @@ struct inode *ufs_iget(struct super_block *sb, unsigned long ino)
+ 	if ((UFS_SB(sb)->s_flags & UFS_TYPE_MASK) == UFS_TYPE_UFS2) {
+ 		struct ufs2_inode *ufs2_inode = (struct ufs2_inode *)bh->b_data;
+ 
+-		err = ufs2_read_inode(inode,
+-				      ufs2_inode + ufs_inotofsbo(inode->i_ino));
++		ufs2_inode += ufs_inotofsbo(inode->i_ino);
++		if (!ufs2_inode_ckhash_ok(sb, ufs2_inode)) {
++			ufs_warning(sb, __func__,
++				    "wrong check hash of inode %llu\n",
++				    inode->i_ino);
++			brelse(bh);
++			goto bad_inode;
++		}
++		err = ufs2_read_inode(inode, ufs2_inode);
+ 	} else {
+ 		struct ufs_inode *ufs_inode = (struct ufs_inode *)bh->b_data;
+ 
+@@ -806,11 +813,14 @@ static int ufs_update_inode(struct inode * inode, int do_sync)
+ 		ufs_warning (sb, "ufs_read_inode", "unable to read inode %llu\n", inode->i_ino);
+ 		return -1;
+ 	}
++	/* Do not let the inode go out without its check hash. */
++	lock_buffer(bh);
+ 	if (uspi->fs_magic == UFS2_MAGIC) {
+ 		struct ufs2_inode *ufs2_inode = (struct ufs2_inode *)bh->b_data;
+ 
+-		ufs2_update_inode(inode,
+-				  ufs2_inode + ufs_inotofsbo(inode->i_ino));
++		ufs2_inode += ufs_inotofsbo(inode->i_ino);
++		ufs2_update_inode(inode, ufs2_inode);
++		ufs2_update_inode_ckhash(sb, ufs2_inode);
+ 	} else {
+ 		struct ufs_inode *ufs_inode = (struct ufs_inode *) bh->b_data;
+ 
+@@ -818,6 +828,7 @@ static int ufs_update_inode(struct inode * inode, int do_sync)
+ 	}
+ 
+ 	mark_buffer_dirty(bh);
++	unlock_buffer(bh);
+ 	if (do_sync)
+ 		sync_dirty_buffer(bh);
+ 	brelse (bh);
+diff --git a/fs/ufs/super.c b/fs/ufs/super.c
+index 8115e0f95..8fa1d7473 100644
+--- a/fs/ufs/super.c
++++ b/fs/ufs/super.c
+@@ -299,7 +299,7 @@ void ufs_error (struct super_block * sb, const char * function,
+ 	 */
+ 	if (!sb_rdonly(sb) && sb_set_emergency_ro(sb)) {
+ 		ufs_set_bad(sb, usb1);
+-		ubh_mark_buffer_dirty(USPI_UBH(uspi));
++		ufs_mark_usb_dirty(sb);
+ 	}
+ 	va_start(args, fmt);
+ 	vaf.fmt = fmt;
+@@ -332,7 +332,7 @@ void ufs_panic (struct super_block * sb, const char * function,
+ 	/* See ufs_error(). */
+ 	if (!sb_rdonly(sb) && sb_set_emergency_ro(sb)) {
+ 		ufs_set_bad(sb, usb1);
+-		ubh_mark_buffer_dirty(USPI_UBH(uspi));
++		ufs_mark_usb_dirty(sb);
+ 	}
+ 	va_start(args, fmt);
+ 	vaf.fmt = fmt;
+@@ -691,7 +691,7 @@ static void ufs_put_cstotal(struct super_block *sb)
+ 	usb1->fs_cstotal.cs_nifree = cpu_to_fs32(sb, uspi->cs_total.cs_nifree);
+ 	usb1->fs_cstotal.cs_nffree = cpu_to_fs32(sb, uspi->cs_total.cs_nffree);
+ out:
+-	ubh_mark_buffer_dirty(USPI_UBH(uspi));
++	ufs_mark_usb_dirty(sb);
+ 	ufs_print_super_stuff(sb, usb1, usb2, usb3);
+ 	UFSD("EXIT\n");
+ }
+@@ -736,7 +736,8 @@ static void ufs_44bsd_set_active(struct super_block *sb)
+ 	sbi->s_was_clean = usb1->fs_clean == UFS_FSCLEAN;
+ 	usb1->fs_clean = UFS_FSACTIVE;
+ 	ufs_44bsd_set_mtime(sb);
+-	ubh_mark_buffer_dirty(USPI_UBH(sbi->s_uspi));
++	ufs_ckhash_set_active(sb);
++	ufs_mark_usb_dirty(sb);
+ 	ubh_sync_block(USPI_UBH(sbi->s_uspi));
+ }
+ 
+@@ -763,7 +764,7 @@ static void ufs_44bsd_set_clean(struct super_block *sb)
+ 		return;
+ 	}
+ 	usb1->fs_clean = UFS_FSCLEAN;
+-	ubh_mark_buffer_dirty(USPI_UBH(sbi->s_uspi));
++	ufs_mark_usb_dirty(sb);
+ 	ubh_sync_block(USPI_UBH(sbi->s_uspi));
+ }
+ 
+@@ -957,6 +958,7 @@ static int ufs_fill_super(struct super_block *sb, struct fs_context *fc)
+ 	
+ 	mutex_init(&sbi->s_lock);
+ 	spin_lock_init(&sbi->work_lock);
++	spin_lock_init(&sbi->s_ckhash_lock);
+ 	INIT_DELAYED_WORK(&sbi->sync_work, delayed_sync_fs);
+ 
+ 	sbi->s_flavour = ctx->flavour;
+@@ -1265,6 +1267,17 @@ magic_found:
+ 	sbi->s_flags = flags;/*after that line some functions use s_flags*/
+ 	ufs_print_super_stuff(sb, usb1, usb2, usb3);
+ 
++	/*
++	 * Every version of this driver that wrote without knowing of the
++	 * check hashes has left this one wrong, so let the files be read.
++	 */
++	if (!ufs_ckhash_init(sb)) {
++		pr_err("%s(): wrong check hash of the superblock, fs needs fsck\n",
++		       __func__);
++		sbi->s_only_ro = true;
++		sb->s_flags |= SB_RDONLY;
++	}
++
+ 	/*
+ 	 * Check, if file system was correctly unmounted.
+ 	 * If not, make it read only.
+@@ -1402,6 +1415,14 @@ magic_found:
+ 		goto failed;
+ 	}
+ 
++	/* ufs_read_cylinder() leaves out a part of a fragment at the end */
++	if ((sbi->s_metackhash & UFS_CK_CYLGRP) &&
++	    uspi->s_cgsize % uspi->s_fsize) {
++		pr_err("%s(): cylinder group size %u is not in whole fragments\n",
++		       __func__, uspi->s_cgsize);
++		goto failed;
++	}
++
+ 	/* ufs_dtog() and ufs_dtogd() divide by it */
+ 	if (!uspi->s_fpg) {
+ 		pr_err("%s(): no fragments per cylinder group\n", __func__);
+@@ -1414,6 +1435,8 @@ magic_found:
+ 		uspi->s_time_to_space = ~0ULL;
+ 		uspi->s_space_to_time = 0;
+ 		usb1->fs_optim = cpu_to_fs32(sb, UFS_OPTSPACE);
++		/* the buffer can outlive a read-only mount */
++		ufs_update_usb_ckhash(sb);
+ 	} else {
+ 		uspi->s_time_to_space = (uspi->s_root_blocks / 2) + 1;
+ 		uspi->s_space_to_time = mul_u64_u32_div(uspi->s_dsize,
+@@ -1538,7 +1561,7 @@ static int ufs_reconfigure(struct fs_context *fc)
+ 			  || (flags & UFS_ST_MASK) == UFS_ST_SUNx86)
+ 				ufs_set_fs_state(sb, usb1, usb3,
+ 					UFS_FSOK - fs32_to_cpu(sb, usb1->fs_time));
+-			ubh_mark_buffer_dirty (USPI_UBH(uspi));
++			ufs_mark_usb_dirty(sb);
+ 			ufs_44bsd_set_clean(sb);
+ 		}
+ 		sb->s_flags |= SB_RDONLY;
+@@ -1560,6 +1583,11 @@ static int ufs_reconfigure(struct fs_context *fc)
+ 			mutex_unlock(&UFS_SB(sb)->s_lock);
+ 			return -EINVAL;
+ 		}
++		if (UFS_SB(sb)->s_only_ro) {
++			pr_err("not remounting read-write, see the mount\n");
++			mutex_unlock(&UFS_SB(sb)->s_lock);
++			return -EROFS;
++		}
+ 		if (!ufs_read_cylinder_structures(sb)) {
+ 			pr_err("failed during remounting\n");
+ 			mutex_unlock(&UFS_SB(sb)->s_lock);
+diff --git a/fs/ufs/ufs.h b/fs/ufs/ufs.h
+index 86e045f20..16c65a32d 100644
+--- a/fs/ufs/ufs.h
++++ b/fs/ufs/ufs.h
+@@ -27,6 +27,9 @@ struct ufs_sb_info {
+ 	unsigned s_flavour;
+ 	unsigned s_on_err;
+ 	bool s_was_clean;	/* 44bsd: clean when it became read-write */
++	bool s_only_ro;		/* must not become read-write */
++	u32 s_metackhash;	/* kinds of check hashes to keep */
++	spinlock_t s_ckhash_lock; /* protects fs_ckhash */
+ 	struct super_block *sb;
+ 	int work_queued; /* non-zero if the delayed work is queued */
+ 	struct delayed_work sync_work; /* FS sync delayed work */
+@@ -89,6 +92,19 @@ void ufs_free_blocks (struct inode *, u64 fragment, unsigned count);
+ u64 ufs_new_fragments(struct inode *, void *, u64 fragment, u64 goal,
+ 		unsigned count, int *err, struct folio *);
+ 
++/* ckhash.c */
++bool ufs_ckhash_init(struct super_block *sb);
++void ufs_ckhash_set_active(struct super_block *sb);
++void ufs_update_usb_ckhash(struct super_block *sb);
++void ufs_mark_usb_dirty(struct super_block *sb);
++bool ufs_cg_ckhash_ok(struct super_block *sb, struct ufs_cg_private_info *ucpi);
++void ufs_mark_cg_dirty(struct super_block *sb,
++		       struct ufs_cg_private_info *ucpi);
++bool ufs2_inode_ckhash_ok(struct super_block *sb,
++			  const struct ufs2_inode *ufs2_inode);
++void ufs2_update_inode_ckhash(struct super_block *sb,
++			      struct ufs2_inode *ufs2_inode);
++
+ /* cylinder.c */
+ extern struct ufs_cg_private_info * ufs_load_cylinder (struct super_block *, unsigned);
+ extern void ufs_put_cylinder (struct super_block *, unsigned);
+diff --git a/fs/ufs/ufs_fs.h b/fs/ufs/ufs_fs.h
+index fc2cdf73f..09aa6352d 100644
+--- a/fs/ufs/ufs_fs.h
++++ b/fs/ufs/ufs_fs.h
+@@ -334,6 +334,16 @@ struct ufs_csum_core {
+ #define UFS_ACLS         0x10    /* file system has ACLs enabled */
+ #define UFS_MULTILABEL   0x20    /* file system is MAC multi-label */
+ #define UFS_FLAGS_UPDATED 0x80   /* flags have been moved to new location */
++#define UFS_METACKHASH   0x200   /* FreeBSD: file system has check hashes */
++
++/* fs_metackhash of FreeBSD: what has a check hash */
++#define UFS_CK_SUPERBLOCK 0x1
++#define UFS_CK_CYLGRP    0x2
++#define UFS_CK_INODE     0x4
++#define UFS_CK_SUPPORTED (UFS_CK_SUPERBLOCK | UFS_CK_CYLGRP | UFS_CK_INODE)
++
++/* fs_quota_magic of NetBSD */
++#define UFS_QUOTA2_MAGIC 0xb746915e
+ 
+ #if 0
+ /*
+@@ -565,7 +575,8 @@ struct	ufs_cylinder_group {
+ 			__fs32	cg_nclusterblks;/* number of clusters this cg */
+ 			__fs32   cg_niblk; /* number of inode blocks this cg */
+ 			__fs32   cg_initediblk;	/* last initialized inode */
+-			__fs32   cg_sparecon32[3];/* reserved for future use */
++			__fs32   cg_sparecon32[2];/* reserved for future use */
++			__fs32   cg_ckhash;	/* FreeBSD: check hash of this */
+ 			__fs64   cg_time;	/* time last written */
+ 			__fs64	cg_sparecon[3];	/* reserved for future use */
+ 		} cg_u2;
+@@ -676,7 +687,10 @@ struct ufs2_inode {
+ 		} ui_addr;
+ 	__u8	ui_symlink[2*4*(UFS_NDADDR+UFS_NINDIR)];/* 0x28 fast symlink */
+ 	} ui_u2;
+-	__fs64     ui_spare[3];    /* 232: Reserved; currently unused */
++	__fs64     ui_modrev;      /* 232: Changes since creation. */
++	__fs32     ui_freelink;    /* 240: FreeBSD: next unlinked inode. */
++	__fs32     ui_ckhash;      /* 244: FreeBSD: check hash of this. */
++	__fs32     ui_spare[2];    /* 248: Reserved; currently unused */
+ };
+ 
+ 
+@@ -893,7 +907,10 @@ struct ufs_super_block_second {
+ 			__fs32   fs_active;
+ 			__fs32   fs_old_cpc;
+ 			__fs32   fs_maxbsize;
+-			__fs64   fs_sparecon64[17];
++			__fs64   fs_sparecon64[5];
++			__fs32   fs_quota_magic;	/* NetBSD: quota2.h */
++			__fs32   fs_sparecon32;
++			__fs64   fs_sparecon64a[11];
+ 			__fs64   fs_sblockloc;
+ 			__fs64	cs_ndir;
+ 			__fs64	cs_nbfree;
+@@ -939,7 +956,10 @@ struct ufs_super_block_third {
+ 		struct {
+ 			__fs32	fs_sparecon[23];/* reserved for future constants */
+ 			__fs32	fs_mtime[2];	/* last mount or fsck time */
+-			__fs32	fs_sparecon2[25];/* reserved for future constants */
++			__fs32	fs_sparecon2[22];/* reserved for future constants */
++			__fs32	fs_ckhash;	/* FreeBSD: check hash of this */
++			__fs32	fs_metackhash;	/* FreeBSD: UFS_CK_ below */
++			__fs32	fs_flags;	/* the new place of fs_flags */
+ 			__fs32	fs_contigsumsize;/* size of cluster summary array */
+ 			__fs32	fs_maxsymlinklen;/* max length of an internal symlink */
+ 			__fs32	fs_inodefmt;	/* format of on-disk inodes */
+-- 
+2.54.0 (Apple Git-157)
+

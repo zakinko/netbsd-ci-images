@@ -1,0 +1,112 @@
+From 8c058c84fcf440c2fb1e812c958be50eefa8f1c3 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Wed, 23 Dec 2026 04:20:35 +0900
+Subject: [PATCH 3/8] ufs: free the extended attributes of a removed UFS2 inode
+
+---
+ fs/ufs/inode.c | 82 ++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 82 insertions(+)
+
+diff --git a/fs/ufs/inode.c b/fs/ufs/inode.c
+index 137f41202..f87268c19 100644
+--- a/fs/ufs/inode.c
++++ b/fs/ufs/inode.c
+@@ -861,6 +861,86 @@ int ufs_sync_inode (struct inode *inode)
+ 	return ufs_update_inode (inode, 1);
+ }
+ 
++/* The size in fragments of block @i of extended attributes. */
++static unsigned int ufs2_ext_frags(struct ufs_sb_private_info *uspi,
++				   u32 extsize, unsigned int i)
++{
++	u64 start = (u64)i << uspi->s_bshift;
++
++	if (extsize <= start)
++		return 0;
++	return min_t(u64, DIV_ROUND_UP_ULL(extsize - start, uspi->s_fsize),
++		     uspi->s_fpb);
++}
++
++/*
++ * The blocks of the data have been freed, so what i_blocks still counts has
++ * to be the blocks of the extended attributes.  fsck of NetBSD does not know
++ * of these: it takes them out of di_blocks and marks them free, but leaves
++ * the pointers, and another file can have the blocks by now.
++ */
++static bool ufs2_ext_valid(struct inode *inode, u32 extsize,
++			   const u64 *blocks)
++{
++	struct ufs_sb_private_info *uspi = UFS_SB(inode->i_sb)->s_uspi;
++	u64 total = 0;
++	unsigned int i;
++
++	for (i = 0; i < UFS_NXADDR; i++) {
++		unsigned int frags = ufs2_ext_frags(uspi, extsize, i);
++
++		if (!frags)
++			continue;
++		if (!blocks[i] || blocks[i] >= uspi->s_size ||
++		    ufs_fragnum(blocks[i]) + frags > uspi->s_fpb)
++			return false;
++		total += (u64)frags << uspi->s_nspfshift;
++	}
++	return total == inode->i_blocks;
++}
++
++/* Extended attributes are not supported, but go away with the inode. */
++static void ufs2_free_ext(struct inode *inode)
++{
++	struct super_block *sb = inode->i_sb;
++	struct ufs_sb_private_info *uspi = UFS_SB(sb)->s_uspi;
++	struct ufs2_inode *ufs2_inode;
++	struct buffer_head *bh;
++	u64 blocks[UFS_NXADDR];
++	unsigned int i;
++	u32 extsize;
++
++	bh = sb_bread(sb, ufs_inotofsba(inode->i_ino));
++	if (!bh) {
++		ufs_warning(sb, __func__, "unable to read inode %llu\n",
++			    inode->i_ino);
++		return;
++	}
++	ufs2_inode = (struct ufs2_inode *)bh->b_data +
++		     ufs_inotofsbo(inode->i_ino);
++	extsize = fs32_to_cpu(sb, ufs2_inode->ui_extsize);
++	for (i = 0; i < UFS_NXADDR; i++)
++		blocks[i] = fs64_to_cpu(sb, ufs2_inode->ui_extb[i]);
++	brelse(bh);
++
++	if (!extsize)
++		return;
++	if (!ufs2_ext_valid(inode, extsize, blocks)) {
++		ufs_warning(sb, __func__,
++			    "not freeing the extended attributes of inode %llu\n",
++			    inode->i_ino);
++		return;
++	}
++	for (i = 0; i < UFS_NXADDR; i++) {
++		unsigned int frags = ufs2_ext_frags(uspi, extsize, i);
++
++		if (frags == uspi->s_fpb)
++			ufs_free_blocks(inode, blocks[i], frags);
++		else if (frags)
++			ufs_free_fragments(inode, blocks[i], frags);
++	}
++}
++
+ void ufs_evict_inode(struct inode * inode)
+ {
+ 	int want_delete = 0;
+@@ -875,6 +955,8 @@ void ufs_evict_inode(struct inode * inode)
+ 		    (S_ISREG(inode->i_mode) || S_ISDIR(inode->i_mode) ||
+ 		     (S_ISLNK(inode->i_mode) && !inode->i_link)))
+ 			ufs_truncate_blocks(inode);
++		if (UFS_SB(inode->i_sb)->s_uspi->fs_magic == UFS2_MAGIC)
++			ufs2_free_ext(inode);
+ 		ufs_update_inode(inode, inode_needs_sync(inode));
+ 	}
+ 
+-- 
+2.54.0 (Apple Git-157)
+

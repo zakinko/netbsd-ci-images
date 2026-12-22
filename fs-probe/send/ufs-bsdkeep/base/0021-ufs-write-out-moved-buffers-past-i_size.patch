@@ -1,0 +1,64 @@
+From 19b581a92e94b8f572a818cd2fa021ced3fc186a Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Mon, 21 Dec 2026 18:48:30 +0900
+Subject: [PATCH 21/21] ufs: write out moved buffers past i_size
+
+When ufs_new_fragments() has to move a file's tail, ufs_change_blocknr()
+gives the buffers in the page cache their new block numbers and marks
+them dirty, and leaves them to writeback.  This happens inside a write
+that has not moved i_size yet.  If writeback gets to a folio which is
+wholly past i_size first, block_write_full_folio() drops it and nothing
+is written at the new place.  The folio is clean afterwards with its
+buffers still dirty, so later writes to it do not reach the device
+either, and the file shows what the device held there before.  In a
+folio which straddles i_size the buffers past it can be skipped too.
+
+Write such buffers out when they are moved.  The folio being written
+stays locked until i_size has moved, so it does not need it.
+
+I ran fsstress with eight processes on UFS2 images made on NetBSD and
+on FreeBSD, 16 seeds each, and compared the files before umount and
+after mounting again.  In 5 of the 32 runs a file had changed, all
+of them on the image from NetBSD, with 1K fragments.  With this patch
+none did.
+
+Fixes: 5431bf97ce69 ("[PATCH] ufs: prepare write + change blocks on the fly")
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ufs/balloc.c | 20 ++++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+
+diff --git a/fs/ufs/balloc.c b/fs/ufs/balloc.c
+index 39eeef039..050d0a065 100644
+--- a/fs/ufs/balloc.c
++++ b/fs/ufs/balloc.c
+@@ -301,6 +301,26 @@ static void ufs_change_blocknr(struct inode *inode, sector_t beg,
+ 			bh->b_blocknr = newb + pos;
+ 			clean_bdev_bh_alias(bh);
+ 			mark_buffer_dirty(bh);
++			/*
++			 * We are inside a write that has not moved i_size
++			 * yet.  Writeback drops a folio wholly past i_size
++			 * without writing it, and skips the buffers past it in
++			 * one that straddles i_size, so leaving such a buffer
++			 * to writeback put nothing at the new place: the file
++			 * later showed what the device held there before.  The
++			 * folio was left clean with the buffer still dirty, so
++			 * later writes to it never reached the device either.
++			 * The folio being written stays locked until the write
++			 * has moved i_size, so only the others need this.
++			 */
++			if (folio != locked_folio &&
++			    (loff_t)(beg + pos) << inode->i_blkbits >=
++			    i_size_read(inode)) {
++				/* A folio's buffers carry no reference. */
++				get_bh(bh);
++				sync_dirty_buffer(bh);
++				put_bh(bh);
++			}
+ 			++j;
+ 			bh = bh->b_this_page;
+ 		} while (bh != head);
+-- 
+2.54.0 (Apple Git-157)
+

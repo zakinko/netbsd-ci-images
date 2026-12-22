@@ -1,0 +1,100 @@
+From f2e1e341a3b621138d40aaf8a689c888f3b18623 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Wed, 23 Dec 2026 04:21:11 +0900
+Subject: [PATCH 5/8] ufs: keep the nanoseconds in the times of a 44bsd inode
+
+---
+ fs/ufs/inode.c | 50 ++++++++++++++++++++++++++++++++------------------
+ fs/ufs/super.c |  1 +
+ 2 files changed, 33 insertions(+), 18 deletions(-)
+
+diff --git a/fs/ufs/inode.c b/fs/ufs/inode.c
+index f87268c19..705c249cb 100644
+--- a/fs/ufs/inode.c
++++ b/fs/ufs/inode.c
+@@ -553,6 +553,32 @@ static void ufs_set_inode_ops(struct inode *inode)
+ 				   ufs_get_inode_dev(inode->i_sb, UFS_I(inode)));
+ }
+ 
++/* The BSDs have nanoseconds there, and Sun microseconds. */
++static bool ufs1_has_nsec(struct super_block *sb)
++{
++	return UFS_SB(sb)->s_flavour == UFS_MOUNT_UFSTYPE_44BSD;
++}
++
++static struct timespec64 ufs1_get_time(struct super_block *sb,
++				       const struct ufs_timeval *tv)
++{
++	struct timespec64 ts = {
++		.tv_sec = (signed int)fs32_to_cpu(sb, tv->tv_sec),
++	};
++	u32 nsec = fs32_to_cpu(sb, tv->tv_usec);
++
++	if (ufs1_has_nsec(sb) && nsec < NSEC_PER_SEC)
++		ts.tv_nsec = nsec;
++	return ts;
++}
++
++static void ufs1_set_time(struct super_block *sb, struct ufs_timeval *tv,
++			  struct timespec64 ts)
++{
++	tv->tv_sec = cpu_to_fs32(sb, ts.tv_sec);
++	tv->tv_usec = ufs1_has_nsec(sb) ? cpu_to_fs32(sb, ts.tv_nsec) : 0;
++}
++
+ static int ufs1_read_inode(struct inode *inode, struct ufs_inode *ufs_inode)
+ {
+ 	struct ufs_inode_info *ufsi = UFS_I(inode);
+@@ -574,15 +600,9 @@ static int ufs1_read_inode(struct inode *inode, struct ufs_inode *ufs_inode)
+ 	i_gid_write(inode, ufs_get_inode_gid(sb, ufs_inode));
+ 
+ 	inode->i_size = fs64_to_cpu(sb, ufs_inode->ui_size);
+-	inode_set_atime(inode,
+-			(signed)fs32_to_cpu(sb, ufs_inode->ui_atime.tv_sec),
+-			0);
+-	inode_set_ctime(inode,
+-			(signed)fs32_to_cpu(sb, ufs_inode->ui_ctime.tv_sec),
+-			0);
+-	inode_set_mtime(inode,
+-			(signed)fs32_to_cpu(sb, ufs_inode->ui_mtime.tv_sec),
+-			0);
++	inode_set_atime_to_ts(inode, ufs1_get_time(sb, &ufs_inode->ui_atime));
++	inode_set_ctime_to_ts(inode, ufs1_get_time(sb, &ufs_inode->ui_ctime));
++	inode_set_mtime_to_ts(inode, ufs1_get_time(sb, &ufs_inode->ui_mtime));
+ 	inode->i_blocks = fs32_to_cpu(sb, ufs_inode->ui_blocks);
+ 	inode->i_generation = fs32_to_cpu(sb, ufs_inode->ui_gen);
+ 	ufsi->i_flags = fs32_to_cpu(sb, ufs_inode->ui_flags);
+@@ -731,15 +751,9 @@ static void ufs1_update_inode(struct inode *inode, struct ufs_inode *ufs_inode)
+ 	ufs_set_inode_gid(sb, ufs_inode, i_gid_read(inode));
+ 
+ 	ufs_inode->ui_size = cpu_to_fs64(sb, inode->i_size);
+-	ufs_inode->ui_atime.tv_sec = cpu_to_fs32(sb,
+-						 inode_get_atime_sec(inode));
+-	ufs_inode->ui_atime.tv_usec = 0;
+-	ufs_inode->ui_ctime.tv_sec = cpu_to_fs32(sb,
+-						 inode_get_ctime_sec(inode));
+-	ufs_inode->ui_ctime.tv_usec = 0;
+-	ufs_inode->ui_mtime.tv_sec = cpu_to_fs32(sb,
+-						 inode_get_mtime_sec(inode));
+-	ufs_inode->ui_mtime.tv_usec = 0;
++	ufs1_set_time(sb, &ufs_inode->ui_atime, inode_get_atime(inode));
++	ufs1_set_time(sb, &ufs_inode->ui_ctime, inode_get_ctime(inode));
++	ufs1_set_time(sb, &ufs_inode->ui_mtime, inode_get_mtime(inode));
+ 	ufs_inode->ui_blocks = cpu_to_fs32(sb, inode->i_blocks);
+ 	ufs_inode->ui_flags = cpu_to_fs32(sb, ufsi->i_flags);
+ 	ufs_inode->ui_gen = cpu_to_fs32(sb, inode->i_generation);
+diff --git a/fs/ufs/super.c b/fs/ufs/super.c
+index 8fa1d7473..75eb2b06f 100644
+--- a/fs/ufs/super.c
++++ b/fs/ufs/super.c
+@@ -995,6 +995,7 @@ static int ufs_fill_super(struct super_block *sb, struct fs_context *fc)
+ 		uspi->s_fshift = 9;
+ 		uspi->s_sbsize = super_block_size = 1536;
+ 		uspi->s_sbbase = 0;
++		sb->s_time_gran = 1;
+ 		flags |= UFS_DE_44BSD | UFS_UID_44BSD | UFS_ST_44BSD | UFS_CG_44BSD;
+ 		break;
+ 	case UFS_MOUNT_UFSTYPE_UFS2:
+-- 
+2.54.0 (Apple Git-157)
+

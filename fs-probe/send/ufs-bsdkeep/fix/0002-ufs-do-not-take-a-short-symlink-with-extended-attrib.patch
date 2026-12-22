@@ -1,0 +1,74 @@
+From 13a117db98f48673a268c439ef38544a849af13f Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Wed, 23 Dec 2026 04:20:35 +0900
+Subject: [PATCH 2/8] ufs: do not take a short symlink with extended attributes
+ for a long one
+
+---
+ fs/ufs/inode.c | 22 ++++++++++++++++++----
+ 1 file changed, 18 insertions(+), 4 deletions(-)
+
+diff --git a/fs/ufs/inode.c b/fs/ufs/inode.c
+index ae0059717..137f41202 100644
+--- a/fs/ufs/inode.c
++++ b/fs/ufs/inode.c
+@@ -517,6 +517,18 @@ const struct address_space_operations ufs_aops = {
+ 	.bmap = ufs_bmap
+ };
+ 
++/*
++ * The blocks can be those of extended attributes, so they do not tell unless
++ * the filesystem is too old to have fs_maxsymlinklen.
++ */
++static bool ufs_is_fast_symlink(struct inode *inode)
++{
++	u32 max = UFS_SB(inode->i_sb)->s_uspi->s_maxsymlinklen;
++
++	return S_ISLNK(inode->i_mode) &&
++	       (inode->i_size < max || (!max && !inode->i_blocks));
++}
++
+ static void ufs_set_inode_ops(struct inode *inode)
+ {
+ 	if (S_ISREG(inode->i_mode)) {
+@@ -528,7 +540,7 @@ static void ufs_set_inode_ops(struct inode *inode)
+ 		inode->i_fop = &ufs_dir_operations;
+ 		inode->i_mapping->a_ops = &ufs_aops;
+ 	} else if (S_ISLNK(inode->i_mode)) {
+-		if (!inode->i_blocks) {
++		if (ufs_is_fast_symlink(inode)) {
+ 			inode->i_link = (char *)UFS_I(inode)->i_u1.i_symlink;
+ 			inode->i_op = &simple_symlink_inode_operations;
+ 		} else {
+@@ -578,7 +590,8 @@ static int ufs1_read_inode(struct inode *inode, struct ufs_inode *ufs_inode)
+ 	ufsi->i_oeftflag = fs32_to_cpu(sb, ufs_inode->ui_u3.ui_sun.ui_oeftflag);
+ 
+ 
+-	if (S_ISCHR(mode) || S_ISBLK(mode) || inode->i_blocks) {
++	if (S_ISCHR(mode) || S_ISBLK(mode) ||
++	    (inode->i_blocks && !ufs_is_fast_symlink(inode))) {
+ 		memcpy(ufsi->i_u1.i_data, &ufs_inode->ui_u2.ui_addr,
+ 		       sizeof(ufs_inode->ui_u2.ui_addr));
+ 	} else {
+@@ -625,7 +638,8 @@ static int ufs2_read_inode(struct inode *inode, struct ufs2_inode *ufs2_inode)
+ 	ufsi->i_oeftflag = fs32_to_cpu(sb, ufs_inode->ui_u3.ui_sun.ui_oeftflag);
+ 	*/
+ 
+-	if (S_ISCHR(mode) || S_ISBLK(mode) || inode->i_blocks) {
++	if (S_ISCHR(mode) || S_ISBLK(mode) ||
++	    (inode->i_blocks && !ufs_is_fast_symlink(inode))) {
+ 		memcpy(ufsi->i_u1.u2_i_data, &ufs2_inode->ui_u2.ui_addr,
+ 		       sizeof(ufs2_inode->ui_u2.ui_addr));
+ 	} else {
+@@ -859,7 +873,7 @@ void ufs_evict_inode(struct inode * inode)
+ 		inode->i_size = 0;
+ 		if (inode->i_blocks &&
+ 		    (S_ISREG(inode->i_mode) || S_ISDIR(inode->i_mode) ||
+-		     S_ISLNK(inode->i_mode)))
++		     (S_ISLNK(inode->i_mode) && !inode->i_link)))
+ 			ufs_truncate_blocks(inode);
+ 		ufs_update_inode(inode, inode_needs_sync(inode));
+ 	}
+-- 
+2.54.0 (Apple Git-157)
+

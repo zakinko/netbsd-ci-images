@@ -1,0 +1,86 @@
+From ac439faf2f9544a61c4c9ede335977906d721035 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Wed, 23 Dec 2026 04:21:11 +0900
+Subject: [PATCH 6/8] ufs: clear a new inode before using it
+
+---
+ fs/ufs/ialloc.c | 45 +++++++++++++++++++++++++++------------------
+ 1 file changed, 27 insertions(+), 18 deletions(-)
+
+diff --git a/fs/ufs/ialloc.c b/fs/ufs/ialloc.c
+index b3f891297..f4038b577 100644
+--- a/fs/ufs/ialloc.c
++++ b/fs/ufs/ialloc.c
+@@ -177,6 +177,7 @@ struct inode *ufs_new_inode(struct inode *dir, umode_t mode)
+ 	struct ufs_cg_private_info * ucpi;
+ 	struct ufs_cylinder_group * ucg;
+ 	struct inode * inode;
++	struct buffer_head *bh;
+ 	struct timespec64 ts;
+ 	unsigned cg, bit, i, j, start;
+ 	struct ufs_inode_info *ufsi;
+@@ -306,35 +307,43 @@ cg_found:
+ 	}
+ 	mark_inode_dirty(inode);
+ 
++	bh = sb_bread(sb, uspi->s_sbbase + ufs_inotofsba(inode->i_ino));
++	if (!bh) {
++		ufs_warning(sb, "ufs_read_inode", "unable to read inode %llu\n",
++			    inode->i_ino);
++		err = -EIO;
++		goto fail_remove_inode;
++	}
++	lock_buffer(bh);
++	/*
++	 * Start from 0.  The fields that are not known here would keep what
++	 * the last owner of the inode had there.
++	 */
+ 	if (uspi->fs_magic == UFS2_MAGIC) {
+-		struct buffer_head *bh;
+ 		struct ufs2_inode *ufs2_inode;
+ 
++		ufs2_inode = (struct ufs2_inode *)bh->b_data +
++			     ufs_inotofsbo(inode->i_ino);
++		memset(ufs2_inode, 0, sizeof(*ufs2_inode));
+ 		/*
+ 		 * setup birth date, we do it here because of there is no sense
+ 		 * to hold it in struct ufs_inode_info, and lose 64 bit
+ 		 */
+-		bh = sb_bread(sb, uspi->s_sbbase + ufs_inotofsba(inode->i_ino));
+-		if (!bh) {
+-			ufs_warning(sb, "ufs_read_inode",
+-				    "unable to read inode %llu\n",
+-				    inode->i_ino);
+-			err = -EIO;
+-			goto fail_remove_inode;
+-		}
+-		lock_buffer(bh);
+-		ufs2_inode = (struct ufs2_inode *)bh->b_data;
+-		ufs2_inode += ufs_inotofsbo(inode->i_ino);
+ 		ktime_get_real_ts64(&ts);
+ 		ufs2_inode->ui_birthtime = cpu_to_fs64(sb, ts.tv_sec);
+ 		ufs2_inode->ui_birthnsec = cpu_to_fs32(sb, ts.tv_nsec);
+-		ufs2_update_inode_ckhash(sb, ufs2_inode);
+-		mark_buffer_dirty(bh);
+-		unlock_buffer(bh);
+-		if (sb->s_flags & SB_SYNCHRONOUS)
+-			sync_dirty_buffer(bh);
+-		brelse(bh);
++	} else {
++		struct ufs_inode *ufs_inode;
++
++		ufs_inode = (struct ufs_inode *)bh->b_data +
++			    ufs_inotofsbo(inode->i_ino);
++		memset(ufs_inode, 0, sizeof(*ufs_inode));
+ 	}
++	mark_buffer_dirty(bh);
++	unlock_buffer(bh);
++	if (sb->s_flags & SB_SYNCHRONOUS)
++		sync_dirty_buffer(bh);
++	brelse(bh);
+ 	mutex_unlock(&sbi->s_lock);
+ 
+ 	UFSD("allocating inode %llu\n", inode->i_ino);
+-- 
+2.54.0 (Apple Git-157)
+

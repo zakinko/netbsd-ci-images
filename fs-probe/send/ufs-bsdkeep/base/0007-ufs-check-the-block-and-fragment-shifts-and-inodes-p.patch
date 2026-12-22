@@ -1,0 +1,74 @@
+From 4d230eca7129d944d5c0087872fb3bd914d5505a Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Tue, 22 Dec 2026 04:07:39 +0900
+Subject: [PATCH 07/21] ufs: check the block and fragment shifts and inodes per
+ block
+
+fs_fshift, fs_bshift, fs_frag, fs_fragshift and fs_inopb are taken from
+the superblock as they are and used as shifts and divisors; only
+fs_fsize and fs_bsize are checked.  An fs_fshift that does not match
+fs_fsize makes get_usb_offset() index past the buffer heads of the
+superblock during the mount.  fs_inopb smaller than fs_frag divides by
+zero in ufs_iget(), and a larger one, or a wrong fs_fragshift, makes
+ufs_iget() read the inode from past the end of the fragment it read.
+A wrong fs_bshift or fs_frag gives shifts larger than the type.
+
+Refuse a superblock where these do not follow from fs_fsize and
+fs_bsize, as FreeBSD does at mount.  Check fs_fshift before the
+superblock is read again with the fragment size it gives.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ufs/super.c | 22 ++++++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
+diff --git a/fs/ufs/super.c b/fs/ufs/super.c
+index ccfb3e944..0b40af591 100644
+--- a/fs/ufs/super.c
++++ b/fs/ufs/super.c
+@@ -783,6 +783,7 @@ static int ufs_fill_super(struct super_block *sb, struct fs_context *fc)
+ 	unsigned flags;
+ 	unsigned super_block_offset;
+ 	unsigned maxsymlen;
++	unsigned int inode_size;
+ 	int ret = -EINVAL;
+ 
+ 	uspi = NULL;
+@@ -1088,6 +1089,11 @@ magic_found:
+ 		       __func__, uspi->s_bsize / uspi->s_fsize);
+ 		goto failed;
+ 	}
++	if (uspi->s_fshift != ilog2(uspi->s_fsize)) {
++		pr_err("%s(): fragment shift %u does not match size %u\n",
++		       __func__, uspi->s_fshift, uspi->s_fsize);
++		goto failed;
++	}
+ 	if (uspi->s_fsize != block_size || uspi->s_sbsize != super_block_size) {
+ 		ubh_brelse_uspi(uspi);
+ 		ubh = NULL;
+@@ -1208,6 +1214,22 @@ magic_found:
+ 	uspi->s_postbloff = fs32_to_cpu(sb, usb3->fs_postbloff);
+ 	uspi->s_rotbloff = fs32_to_cpu(sb, usb3->fs_rotbloff);
+ 
++	/* these are used as shifts, masks and divisors as they are */
++	if (uspi->s_bshift != ilog2(uspi->s_bsize) ||
++	    uspi->s_fpb != uspi->s_bsize / uspi->s_fsize ||
++	    uspi->s_fpbshift != ilog2(uspi->s_fpb)) {
++		pr_err("%s(): block shift or fragment count does not match the sizes\n",
++		       __func__);
++		goto failed;
++	}
++	inode_size = (flags & UFS_TYPE_MASK) == UFS_TYPE_UFS2 ?
++		     sizeof(struct ufs2_inode) : sizeof(struct ufs_inode);
++	if (uspi->s_inopb != uspi->s_bsize / inode_size) {
++		pr_err("%s(): %u inodes per block, expected %u\n",
++		       __func__, uspi->s_inopb, uspi->s_bsize / inode_size);
++		goto failed;
++	}
++
+ 	/* ufs_read_cylinder() reads fs_cgsize into UFS_MAXFRAG buffers */
+ 	if (uspi->s_cgsize > uspi->s_bsize) {
+ 		pr_err("%s(): cylinder group size %u is larger than a block\n",
+-- 
+2.54.0 (Apple Git-157)
+

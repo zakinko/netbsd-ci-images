@@ -1,0 +1,54 @@
+From bd3fb0d7569281fe1c8a593e125baaf586367238 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Mon, 21 Dec 2026 18:53:04 +0900
+Subject: [PATCH 16/21] ufs: do not leave the superblock work running at
+ unmount and remount
+
+ufs_mark_sb_dirty() queues sync_work, which writes fs_time and the
+summary totals to the superblock some seconds later.  ufs_put_super()
+cancels it only after ufs_put_super_internal() has written the
+summaries, without s_lock, so the work can run in the middle of that.
+A remount to read-only does not stop it at all, and the work then
+writes the superblock of a read-only filesystem.
+
+Cancel the work before anything is written at unmount, and run it
+before a remount, as affs does.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ufs/super.c | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/fs/ufs/super.c b/fs/ufs/super.c
+index 470fc8a07..a68589057 100644
+--- a/fs/ufs/super.c
++++ b/fs/ufs/super.c
+@@ -795,10 +795,15 @@ static void ufs_put_super(struct super_block *sb)
+ 
+ 	UFSD("ENTER\n");
+ 
++	/*
++	 * The work can still be queued, by evict_inodes() among others.  It
++	 * takes s_lock, which is not held here, and would write the
++	 * superblock under ufs_put_super_internal().
++	 */
++	cancel_delayed_work_sync(&sbi->sync_work);
+ 	/* NULL if a remount to read-only freed the cylinder groups */
+ 	if (sbi->s_ucg)
+ 		ufs_put_super_internal(sb);
+-	cancel_delayed_work_sync(&sbi->sync_work);
+ 
+ 	ubh_brelse_uspi (sbi->s_uspi);
+ 	kfree (sbi->s_uspi);
+@@ -1407,6 +1412,8 @@ static int ufs_reconfigure(struct fs_context *fc)
+ 	unsigned int flags;
+ 
+ 	sync_filesystem(sb);
++	/* Left queued, it would write the superblock after a remount to ro. */
++	flush_delayed_work(&UFS_SB(sb)->sync_work);
+ 	mutex_lock(&UFS_SB(sb)->s_lock);
+ 	uspi = UFS_SB(sb)->s_uspi;
+ 	flags = UFS_SB(sb)->s_flags;
+-- 
+2.54.0 (Apple Git-157)
+
