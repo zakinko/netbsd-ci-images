@@ -96,6 +96,11 @@ kill)
 		work /k5; sync
 		(j=0; while :; do mkdir -p /k5/w/$j; echo $j > /k5/w/$j/f; [ $((j % 3)) = 0 ] && rm -rf /k5/w/$((j / 2)); j=$((j + 1)); done) &
 	fi
+	# ld6: soft updates alone (UFS1) with -o log
+	if mnt ld6d "-o log" /mnt su1l; then
+		work /mnt; sync
+		(j=0; while :; do mkdir -p /mnt/w/$j; echo $j > /mnt/w/$j/f; j=$((j + 1)); done) &
+	fi
 	sleep 8; echo "T KILLME"; sleep 600
 	;;
 check)
@@ -218,9 +223,9 @@ stale)	# FreeBSD has fsck'd and tunefs'd a crashed ck that had our journal
 	;;
 low)
 	# ld1 (behind nbdkit, which logs the order of writes): a fresh ck with
-	# -o log; the reads of sectors 77, 79 and 81 mark mount, umount, end.
+	# -o log; the reads of sectors 77, 87 and 97 mark mount, umount, end.
 	g() { grep -oE "(^|[[:space:]])$1[[:space:]]+[0-9]+" $F | head -1 | awk '{print $2}'; }
-	dd if=/dev/rld1d of=/dev/null bs=512 skip=77 count=3 2> /dev/null
+	dd if=/dev/rld1d of=/dev/null bs=512 skip=77 count=1 2> /dev/null
 	if mnt ld1d "-o log" /mnt order; then
 		work /mnt; sync
 		$B/dumpfs -s /dev/rld1d > $F 2>&1
@@ -230,10 +235,10 @@ low)
 		fs=$(g fsize); bs=$(g bsize); ib=$(g iblkno); ipb=$(g inopb); ipg=$(g ipg); fpg=$(g fpg)
 		cg=$((ino / ipg)); blk=$(( (cg * fpg + ib) * fs + (ino % ipg) / ipb * bs ))
 		echo "T order geo $((65536)) $blk $bs $((lo * 512)) $((ll * 512)) ino $ino"
-		dd if=/dev/rld1d of=/dev/null bs=512 skip=79 count=3 2> /dev/null
+		dd if=/dev/rld1d of=/dev/null bs=512 skip=87 count=1 2> /dev/null
 		um /mnt order
 	fi
-	dd if=/dev/rld1d of=/dev/null bs=512 skip=81 count=3 2> /dev/null
+	dd if=/dev/rld1d of=/dev/null bs=512 skip=97 count=1 2> /dev/null
 	show ld1d order; fsckn ld1d order
 	# ld2: tunefs -l, then a mount without a log, then one with
 	$B/tunefs -l 2m /dev/rld2d > $F 2>&1; echo "T tn2 tunefs -l exit $? $(tail -1 $F)"
@@ -267,6 +272,12 @@ low)
 	show ld5d oldc-before
 	mnt ld5d "" /mnt oldc && um /mnt oldc
 	show ld5d oldc; fsckn ld5d oldc
+	# ld6: no room for an in-filesystem log
+	if mnt ld6d "" /mnt nospc-fill; then
+		dd if=/dev/zero of=/mnt/fill bs=64k > /dev/null 2>&1; um /mnt nospc-fill
+	fi
+	mnt ld6d "-o log" /mnt nospc && um /mnt nospc
+	show ld6d nospc; fsckn ld6d nospc
 	;;
 esac
 echo "T END"; sync; halt -p

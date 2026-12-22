@@ -142,8 +142,8 @@ jobs:
             echo "::endgroup::"
             echo "::group::$v kill"
             cp img/ck.img res/$v-check-ck.img; cp img/suj.img res/$v-check-suj.img; truncate -s 96m res/$v-check-nb.img
-            cp img/suj.img res/$v-more-altb.img; cp img/su1.img res/$v-fsu-su1k.img
-            $H $v kill res/$v-check-ck.img res/$v-check-suj.img res/$v-check-nb.img res/$v-more-altb.img res/$v-fsu-su1k.img
+            cp img/suj.img res/$v-more-altb.img; cp img/su1.img res/$v-fsu-su1k.img; cp img/su1.img res/$v-fsu-su1l.img
+            $H $v kill res/$v-check-ck.img res/$v-check-suj.img res/$v-check-nb.img res/$v-more-altb.img res/$v-fsu-su1k.img res/$v-fsu-su1l.img
             # superblock の書き込みが途中で切れた形: fs_fsmnt の 1 byte を変えて hash を合わなくする。
             cp res/$v-check-ck.img res/$v-check-ckbad.img
             o=$((65536 + $(cat img/fsmnt.off) + 5))
@@ -171,8 +171,8 @@ jobs:
             cp img/ck.img res/$v-low-order.img; cp img/ck.img res/$v-low-tn2.img
             gunzip -c res/$v-killed-ck.img.gz > res/$v-low-hotf.img
             gunzip -c res/ctl-killed-ck.img.gz > res/$v-low-old.img
-            cp res/ctl-clean-ck.img res/$v-low-oldc.img
-            $H $v low nbd:res/$v-low-order.img res/$v-low-tn2.img res/$v-low-hotf.img res/$v-low-old.img res/$v-low-oldc.img
+            cp res/ctl-clean-ck.img res/$v-low-oldc.img; cp img/ck.img res/$v-low-nospc.img
+            $H $v low nbd:res/$v-low-order.img res/$v-low-tn2.img res/$v-low-hotf.img res/$v-low-old.img res/$v-low-oldc.img res/$v-low-nospc.img
             geo=$(tr -d '\r' < c-$v-low.log | grep '^T order geo' | head -1)
             if [ -n "$geo" ]; then set -- $geo; python3 wapbl-fbsd/wlog.py res/$v-low-order.img.wlog order $4 $5 $6 $7 $8 | tee -a c-$v-low.log; fi
             echo "::endgroup::"
@@ -213,14 +213,16 @@ jobs:
               echo "W $v after $(dumpfs /dev/$m | grep -E '^flags|metaspace' | tr '\n' ' ')"
               mdconfig -d -u $m
               ./sbf st/$v-stale-stale.img > st/$v-stale.ref
-              # soft updates alone, crashed under NetBSD without a log
-              gunzip -c r/res/$v-fsu-su1k.img.gz > st/$v-fsu-su1k.img
-              m=$(mdconfig -a -t vnode -f st/$v-fsu-su1k.img)
-              echo "S $v crashed $(dumpfs /dev/$m | grep -E '^flags') $(dumpfs /dev/$m | grep -oE 'clean[[:space:]]+[0-9]+' | head -1)"
-              r=0; fsck_ffs -p /dev/$m > n.txt 2>&1 || r=$?; echo "S $v fsck -p exit $r $(grep -vE '^\*\*|files,|^$' n.txt | head -4 | tr '\n' ';')"
-              if [ $r != 0 ]; then r=0; fsck_ffs -y /dev/$m > n.txt 2>&1 || r=$?; echo "S $v fsck -y exit $r $(grep -vE '^\*\*|files,|^$' n.txt | head -4 | tr '\n' ';')"; fi
-              echo "S $v after $(dumpfs /dev/$m | grep -E '^flags')"
+              # soft updates alone, crashed under NetBSD without a log (su1k) and with one (su1l)
+              for k in su1k su1l; do
+              gunzip -c r/res/$v-fsu-$k.img.gz > st/$v-fsu-$k.img
+              m=$(mdconfig -a -t vnode -f st/$v-fsu-$k.img)
+              echo "S $v $k crashed $(dumpfs /dev/$m | grep -E '^flags') $(dumpfs /dev/$m | grep -oE 'clean[[:space:]]+[0-9]+' | head -1)"
+              r=0; fsck_ffs -p /dev/$m > n.txt 2>&1 || r=$?; echo "S $v $k fsck -p exit $r $(grep -vE '^\*\*|files,|^$' n.txt | head -4 | tr '\n' ';')"
+              if [ $r != 0 ]; then r=0; fsck_ffs -y /dev/$m > n.txt 2>&1 || r=$?; echo "S $v $k fsck -y exit $r $(grep -vE '^\*\*|files,|^$' n.txt | head -4 | tr '\n' ';')"; fi
+              echo "S $v $k after $(dumpfs /dev/$m | grep -E '^flags')"
               mdconfig -d -u $m
+              done
             done
             gzip -1 st/*.img
       - uses: actions/upload-artifact@v4
@@ -278,7 +280,7 @@ jobs:
             for i in r/res/*-clean-*.img r/res/*-check-*.img r/res/*-more-*.img r/res/*-nw-*.img r/res/*-low-*.img st/*-stale-*.img st/*-fsu-*.img; do
               [ -f $i ] || continue
               b=$(basename $i .img); n=${b##*-}
-              case $n in nb|nbfy) continue ;; tl|tn|ckbad|ckfy|snap|fsdb|ckroot|nwck|order|tn2|hotf|old|oldc) o=ck ;; sujlog|sujf|altb|sujp) o=suj ;; su1k) o=su1 ;; *) o=$n ;; esac
+              case $n in nb|nbfy) continue ;; tl|tn|ckbad|ckfy|snap|fsdb|ckroot|nwck|order|tn2|hotf|old|oldc|nospc) o=ck ;; sujlog|sujf|altb|sujp) o=suj ;; su1k|su1l) o=su1 ;; *) o=$n ;; esac
               if [ $n = stale ]; then o="ck, with metaspace as FreeBSD's tunefs left it"; ./sbf img/ck.img | grep -vE '^(clean|metaspace)' > a.txt; grep -E '^metaspace' st/${b%%-*}-stale.ref >> a.txt; else ./sbf img/$o.img | grep -v '^clean' > a.txt; fi
               ./sbf $i > b.txt; grep -vE '^(clean|metaspace|flags)' b.txt > c.txt; grep -E '^(metaspace|flags)' b.txt >> c.txt
               sort -o a.txt a.txt; sort -o c.txt c.txt
