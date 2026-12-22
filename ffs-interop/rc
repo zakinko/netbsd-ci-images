@@ -130,6 +130,32 @@ t_ndb() {	# 9. FreeBSD の tunefs -n disable の後
 	show $D ndb-before; mnt $D "" /mnt ndb && { mkdir -p /mnt/b; work /mnt/b; um /mnt ndb; }
 	show $D ndb; fsckn $D ndb
 }
+# OpenBSD との往復 (ffs-obsd-interop)。s/ の file の cksum が /SUMS に在る。
+chk() { (cd /mnt && for f in s/*; do echo "$f $(cksum < $f)"; done | cmp -s - SUMS && echo sums ok || echo SUMS DIFFER); }
+sums() { (cd /mnt && for f in s/*; do echo "$f $(cksum < $f)"; done > SUMS); }
+put() { mkdir -p /mnt/s; for j in 1 2 3 4 5; do dd if=/dev/urandom of=/mnt/s/$1$j bs=7777 count=$((j * 9)) 2> /dev/null; done; cp /bin/ls /mnt/s/$1ls; echo $1 >> /mnt/s/$1ls; sums; }
+t_o1() {
+	fsckn $D $N-before
+	if ! mnt $D "" /mnt $N; then
+		dmsg '/mnt|replay' $N; fsckp $D $N || fscky $D $N; mnt $D "" /mnt $N-2 || return
+	fi
+	echo "T $N $(chk)"; put nb; df -k /mnt | tail -1 | sed "s/^/T $N df /"; um /mnt $N
+	fsckn $D $N; mnt $D "" /mnt $N-3 && { echo "T $N $(chk)"; put nc; um /mnt $N-3; }
+	fsckn $D $N-3
+}
+for x in o1s o2 o4k o14k n1 n1l n4k pl2x plh; do eval "t_$x() { t_o1; }"; done
+t_plf() { mnt $D "-f" /mnt $N-f && { echo "T $N $(chk)"; put nf; um /mnt $N-f; }; fsckn $D $N; }
+t_n1c() {	# OpenBSD の fsck と rm が fs の中の log を消した後
+	mnt $D "-o log" /mnt $N || { fsckp $D $N; return; }
+	dmsg 'log' $N; echo "T $N $(chk)"; mkdir /mnt/w; work /mnt/w; sync; echo "T $N $(chk)"; um /mnt $N
+	fsckn $D $N
+}
+# 前もって作る組
+k_n1() { newfs -I -O1 /dev/r$D > /dev/null 2>&1; mnt $D "" /mnt $N && { put a; um /mnt $N; }; }
+k_n4k() { newfs -I -O2 /dev/r$D > /dev/null 2>&1; mnt $D "" /mnt $N && { put a; um /mnt $N; }; }
+k_n1c() { newfs -I -O1 /dev/r$D > /dev/null 2>&1; mnt $D "-o log" /mnt $N && { put a; um /mnt $N; }; show $D $N; }
+k_n1l() { newfs -I -O1 /dev/r$D > /dev/null 2>&1; mnt $D "-o log" $K $N && { mkdir $K/s; cp /bin/ls $K/s/; (cd $K && echo "s/ls $(cksum < s/ls)" > SUMS); work $K; sync; churn $K; }; show $D $N; }
+
 # 落とす組: $K に mount して書き続ける
 k_plain() { mnt $D "$O" $K $N && { work $K; sync; churn $K; }; }
 k_su2() { k_plain; }; k_su1() { k_plain; }; k_pl2() { k_plain; }; k_pl1() { k_plain; }; k_nd() { k_plain; }

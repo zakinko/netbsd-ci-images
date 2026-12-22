@@ -9,7 +9,13 @@ rm -f r.raw; truncate -s 1500M r.raw
 sudo mke2fs -q -t ext2 -O none,filetype,sparse_super -I 128 -b 4096 -d root -F r.raw || exit 1
 sudo chmod 666 r.raw
 D="-drive if=virtio,format=raw,file=r.raw"
-for i in "$@"; do D="$D -drive if=virtio,format=raw,discard=unmap,file=$i"; done
+k=0
+for i in "$@"; do
+	case $i in
+	*4k.img) k=$((k + 1)); D="$D -drive if=none,id=k$k,format=raw,file=$i -device virtio-blk-pci,drive=k$k,logical_block_size=4096,physical_block_size=4096" ;;
+	*) D="$D -drive if=virtio,format=raw,discard=unmap,file=$i" ;;
+	esac
+done
 L=c-$V-$M-${T:-a}.log; rm -f $L
 qemu-system-x86_64 -M q35 -enable-kvm -cpu host -smp 2 -m 2048 -kernel in/$V/netbsd \
     -append "console=com root=ld0d rw" $D -display none -serial file:$L -monitor none -no-reboot &

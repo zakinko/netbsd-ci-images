@@ -1,0 +1,65 @@
+name: OpenBSD と NetBSD の FFS の往復 (ffs-obsd-interop)
+# OpenBSD が作った fs、OpenBSD が書いた NetBSD 製と FreeBSD 製の fs を NetBSD が使い、
+# また OpenBSD が見る。kernel と image は ffs-fbsd-interop の run から取る。
+on:
+  workflow_dispatch:
+    inputs:
+      build_run: { description: 'ffs-fbsd-interop で建てた run', type: string, required: true }
+      img_run: { description: 'FreeBSD の image を作った run', type: string, required: true }
+      release: { description: 'OpenBSD の release', type: string, default: '8.0' }
+permissions: { contents: read, actions: read }
+concurrency: { group: ffs-obsd-interop, cancel-in-progress: true }
+jobs:
+  prep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: interop-build, path: in, run-id: '${{ inputs.build_run }}', github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@v4
+        with: { name: interop-img, path: fi, run-id: '${{ inputs.img_run }}', github-token: '${{ github.token }}' }
+      - name: NetBSD (対照の kernel) が作る
+        run: |
+          sudo apt-get -q update; sudo apt-get -qy install qemu-system-x86 e2fsprogs; sudo chmod 666 /dev/kvm
+          mkdir img; for n in n1 n1c n1l n4k; do truncate -s 128m img/$n.img; done
+          sh ffs-interop/root.sh ctl; sh ffs-interop/host.sh ctl kill img/n1.img img/n1c.img img/n4k.img img/n1l.img
+          cc -o sbr ffs-interop/sbraw.c
+          gunzip -c fi/pl2.img.gz > img/plh.img; cp img/plh.img img/pl2x.img; ./sbr img/pl2x.img nohash
+          for i in img/*.img; do echo "$i $(./sbr $i)"; done; sudo rm -rf root r.raw in fi sbr
+      - uses: vmactions/openbsd-vm@v1
+        with:
+          release: ${{ inputs.release }}
+          run: |
+            sh ffs-interop/obsd.sh make
+            sh ffs-interop/obsd.sh write img/n1.img img/n1l.img img/n1c.img img/n4k.img img/pl2x.img img/plh.img
+      - run: cp img/plh.img img/plf.img; gzip -1 img/*.img; ls -l img
+      - uses: actions/upload-artifact@v4
+        with: { name: obsd-img, path: img, if-no-files-found: error, retention-days: 14 }
+
+  nb:
+    needs: prep
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy: { fail-fast: false, matrix: { v: [ctl, v1] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: interop-build, path: in, run-id: '${{ inputs.build_run }}', github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@v4
+        with: { name: obsd-img, path: img }
+      - env: { v: '${{ matrix.v }}' }
+        run: |
+          sudo apt-get -q update; sudo apt-get -qy install qemu-system-x86 e2fsprogs; sudo chmod 666 /dev/kvm
+          gunzip img/*.gz; mkdir res; sh ffs-interop/root.sh $v; cc -o sbr ffs-interop/sbraw.c
+          for n in o1 o1s o2 o4k o14k n1 n1l n1c n4k pl2x plh plf; do mv img/$n.img res/$v-$n.img; done
+          for i in res/*.img; do echo "S before $i $(./sbr $i)"; done
+          sh ffs-interop/host.sh $v run $(for n in o1 o1s o2 o4k o14k n1; do echo res/$v-$n.img; done)
+          T=b sh ffs-interop/host.sh $v run $(for n in n1l n1c n4k pl2x plh plf; do echo res/$v-$n.img; done)
+          for i in res/*.img; do echo "S after $i $(./sbr $i)"; done
+          sudo rm -rf root r.raw in img sbr
+      - uses: vmactions/openbsd-vm@v1
+        with:
+          release: ${{ inputs.release }}
+          copyback: false
+          run: sh ffs-interop/obsd.sh check res/*.img
