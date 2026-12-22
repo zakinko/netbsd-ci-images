@@ -80,7 +80,7 @@ jobs:
           w next
           for x in 1 2 3 4 5 6 7 8; do ap $P/base/$x.patch; done; w base
           make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-base
-          for x in 1 2 3 4 5 6; do ap $P/$x.patch; done; w fix
+          for x in 1 2 3 4; do ap $P/$x.patch; done; w fix
           make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-fix
           for x in next base fix; do echo "== $x: $(wc -l < $HOME/ws-$x) warnings"; done
           echo "new in fix against base:"; comm -13 $HOME/ws-base $HOME/ws-fix
