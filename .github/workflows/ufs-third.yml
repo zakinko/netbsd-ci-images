@@ -61,14 +61,25 @@ jobs:
         timeout-minutes: 20
         run: |
           set -e
-          # Debian の makefs は -Z が無く image を全部 0 で埋めるので、0 だけの write を seek に替えて疎のまま作る。
+          # Debian の makefs (20190105) を源から建て直す。glibc の daddr_t は int で、そのままでは
+          # 1 TiB (2^31 sector) を越えると wtfs が負の sector で落ちる。cgbase() も 32bit で掛ける。
+          # また -Z が無く image を全部 0 で埋めるので、0 だけの write を seek に替えて疎のまま作る。
           # 2200 GiB、fsize 512 で 2^32 fragment を越える。
-          sudo apt-get -qy install makefs
+          sudo apt-get -qy install bmake
           P=$GITHUB_WORKSPACE/fs-probe/send/ufs-third
+          cd $HOME; curl -sfLO http://archive.ubuntu.com/ubuntu/pool/universe/m/makefs/makefs_20190105.orig.tar.gz
+          echo '8eccb0ea343d45091b105dd34cfffcf9438bee07  makefs_20190105.orig.tar.gz' | sha1sum -c
+          tar xzf makefs_20190105.orig.tar.gz; B=$HOME/makefs/src
+          sed -i 's/((daddr_t)((fs)->fs_fpg \* (c)))/((daddr_t)(fs)->fs_fpg * (c))/' $B/sys/ufs/ffs/fs.h
+          grep -n 'define.cgbase(fs, c).((daddr_t)(fs)->fs_fpg' $B/sys/ufs/ffs/fs.h
+          ( cd $B/usr.sbin/makefs
+            export CPPFLAGS="-include $P/makefs-glue.h" CFLAGS=-O2
+            bmake -m /usr/share/bmake/mk-netbsd BSDSRCDIR=$B GNUPORT=Yes NOGCCERROR=Yes makefs > $HOME/mk.log 2>&1 || { tail -40 $HOME/mk.log; exit 1; }
+            install -m 755 makefs $HOME/makefs.bin )
           gcc -O2 -shared -fPIC -o $HOME/skipzero.so $P/skipzero.c -ldl
           mkdir -p $HOME/tree/.snap $HOME/tree/d; head -c 9000 /dev/urandom > $HOME/tree/f
           sz=$((2200 * 1024 * 1024 * 1024))
-          time LD_PRELOAD=$HOME/skipzero.so makefs -t ffs -s $sz -o version=2,bsize=4096,fsize=512,density=1048576 $HOME/big0.img $HOME/tree | tail -5
+          time LD_PRELOAD=$HOME/skipzero.so $HOME/makefs.bin -t ffs -s $sz -o version=2,bsize=4096,fsize=512,density=1048576 $HOME/big0.img $HOME/tree | tail -5
           truncate -s $sz $HOME/big0.img
           ls -ls $HOME/big0.img; du -h $HOME/big0.img; df -h $HOME
           set -- $(python3 $P/poke.py get $HOME/big0.img); echo "ncg $1 ipg $2 fpg $3 fsize $4 cssize $5"
