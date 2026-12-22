@@ -22,10 +22,12 @@ mks() {
 	snap s2; tree c 40; rm -rf m/b1 m/a3; echo tail >> m/f2; snap s3; tree e 10
 	ls -lsio m/.snap
 	for s in s1 s2 s3; do
-		echo "$s $(cksum -a sha256 -n m/.snap/$s | cut -d' ' -f1)"
-		vnconfig -r -c vnd1 m/.snap/$s; mkdir -p s; mount -r /dev/vnd1d s
+		# such a file cannot be opened, only attached
+		fssconfig -c fss1 m m/.snap/$s
+		echo "$s $(dd if=/dev/rfss1 bs=64k 2>/dev/null | cksum -a sha256 -n | cut -d' ' -f1)"
+		mkdir -p s; mount -r /dev/fss1 s
 		(cd s; find . -type f ! -path './.snap/*' -exec cksum -a sha256 -n {} + | sort) > ${i%.img}.$s.sha
-		umount s; vnconfig -u vnd1
+		umount s; fssconfig -u fss1
 	done > ${i%.img}.snapsha
 	cat ${i%.img}.snapsha; um
 }

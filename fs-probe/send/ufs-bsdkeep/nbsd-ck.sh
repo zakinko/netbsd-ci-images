@@ -1,5 +1,7 @@
 # NetBSD: the same as fbsd-ck.sh
 mkdir -p m s
+# the hash of snapshot $1, which cannot be opened, only attached
+sh1() { fssconfig -c fss2 m m/.snap/$1 && dd if=/dev/rfss2 bs=64k 2>/dev/null | cksum -a sha256 -n | cut -d' ' -f1; fssconfig -u fss2; }
 h() { cksum -a sha256 -n "$1" 2>/dev/null | cut -d' ' -f1; }
 lines() { grep -vE '^\*\*|files, |^$' o.txt | sed 's/[0-9][0-9]*/N/g' | sort | uniq -c | sort -rn | head -6 | sed 's/^/R     /'; }
 for i in ck/*.img; do
@@ -14,20 +16,20 @@ for i in ck/*.img; do
 		if [ -e ck/$b.sha ]; then (cd m; while read x f; do [ "$(h "$f")" = $x ] || echo "$f"; done < ../ck/$b.sha) > df.txt; echo "R   mounted, live files that differ: $(wc -l < df.txt) of $(wc -l < ck/$b.sha)"; fi
 		if [ -e $o.snapsha ]; then
 			while read n x; do
-				echo "R   $n: device $([ "$(h m/.snap/$n)" = $x ] && echo same || echo DIFFERS)"
-				vnconfig -r -c vnd1 m/.snap/$n
-				fsck_ffs -fn /dev/rvnd1d > o.txt 2>&1; echo "R   $n: fsck -fn $? lines $(wc -l < o.txt)"; lines
-				if mount -r /dev/vnd1d s 2> e.txt; then
+				echo "R   $n: device $([ "$(sh1 $n)" = $x ] && echo same || echo DIFFERS)"
+				fssconfig -c fss1 m m/.snap/$n
+				fsck_ffs -fn /dev/rfss1 > o.txt 2>&1; echo "R   $n: fsck -fn $? lines $(wc -l < o.txt)"; lines
+				if mount -r /dev/fss1 s 2> e.txt; then
 					(cd s; find . -type f ! -path './.snap/*' -exec cksum -a sha256 -n {} + | sort) > n.sha 2>&1
 					echo "R   $n: files $(wc -l < n.sha), lines that differ $(diff $o.$n.sha n.sha | grep -c '^[<>]')"
 					umount s
 				else echo "R   $n: mount: $(head -1 e.txt)"; fi
-				vnconfig -u vnd1
+				fssconfig -u fss1
 			done < $o.snapsha
 			echo more >> m/f1; dd if=/dev/zero of=m/big bs=16384 count=50 conv=notrunc 2>/dev/null; sync
-			echo "R   after writing on NetBSD: $(while read n x; do [ "$(h m/.snap/$n)" = $x ] && echo $n same || echo $n DIFFERS; done < $o.snapsha | tr '\n' ' ')"
+			echo "R   after writing on NetBSD: $(while read n x; do [ "$(sh1 $n)" = $x ] && echo $n same || echo $n DIFFERS; done < $o.snapsha | tr '\n' ' ')"
 			rm -f m/.snap/s2; sync
-			echo "R   after removing s2: $(while read n x; do [ $n = s2 ] || { [ "$(h m/.snap/$n)" = $x ] && echo $n same || echo $n DIFFERS; }; done < $o.snapsha | tr '\n' ' ')"
+			echo "R   after removing s2: $(while read n x; do [ $n = s2 ] || { [ "$(sh1 $n)" = $x ] && echo $n same || echo $n DIFFERS; }; done < $o.snapsha | tr '\n' ' ')"
 			rm -f m/.snap/s1 m/.snap/s3; sync; umount m
 			fsck_ffs -fn /dev/rvnd0d > o.txt 2>&1; echo "R   all snapshots removed: fsck -fn $? lines $(wc -l < o.txt)"; lines
 		else umount m; fi
