@@ -20,6 +20,7 @@ on:
       back: { description: '対照は branch の何本前か', type: string, default: '5' }
       build_run: { description: '建てた run (空なら建てる)', type: string, default: '' }
       atf: { description: 'ATF も回す', type: boolean, default: true }
+      after_run: { description: '試験の済んだ run (在れば FreeBSD で見る所だけ)', type: string, default: '' }
       ports: { description: '試す port (空白区切り)', type: string, default: 'i386 hppa' }
       variant: { description: 'hppa で試すもの (ctl v6)', type: string, default: 'ctl v6' }
       focus: { description: '空でなければ T17 と失敗する remount だけを両方の byte order で', type: string, default: '' }
@@ -30,7 +31,7 @@ concurrency:
 
 jobs:
   build:
-    if: inputs.build_run == ''
+    if: inputs.build_run == '' && inputs.after_run == ''
     strategy:
       fail-fast: false
       matrix:
@@ -117,7 +118,7 @@ jobs:
 
   test:
     needs: build
-    if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.build_run != '') }}
+    if: ${{ !cancelled() && inputs.after_run == '' && (needs.build.result == 'success' || inputs.build_run != '') }}
     strategy:
       fail-fast: false
       matrix:
@@ -288,7 +289,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/download-artifact@v4
-        with: { pattern: 'ffs-ckhash-after-*', path: after, merge-multiple: true }
+        with: { pattern: 'ffs-ckhash-after-*', path: after, merge-multiple: true, run-id: '${{ inputs.after_run || github.run_id }}', github-token: '${{ github.token }}' }
       - name: 並べる
         run: ls -l after; rm -f after/*.txt after/*.log
       - name: FreeBSD 15.0 で見る
@@ -301,9 +302,10 @@ jobs:
               mkdir x; tar -C x -xzf $t
               for i in x/*.img; do
                 n=${t%-after.tgz}/$(basename $i)
-                case $n in */*-q.img|*/*-q-le.img) continue ;; esac
+                # old.img は 4.3BSD の配置の UFS1 で、FreeBSD は読まない
+                case $n in */*-q.img|*/*-q-le.img|*/*-old.img) continue ;; esac
                 echo "== $n"; md=$(mdconfig -a -t vnode -f $i)
-                dumpfs /dev/$md | grep -E '^(magic|flags|check hashes)' | head -3
+                dumpfs /dev/$md | grep -E '^(magic|flags|check hashes)' | head -3 || true
                 fsck_ffs -n -f /dev/$md > f.txt 2>&1; echo "fsck exit $?"; grep -v '^\*\*' f.txt | head -14
                 mount -o ro /dev/$md /mnt && { ls /mnt | tr '\n' ' '; echo; umount /mnt; }
                 mdconfig -d -u $md

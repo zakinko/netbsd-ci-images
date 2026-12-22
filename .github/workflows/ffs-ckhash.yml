@@ -31,8 +31,10 @@ jobs:
           git clone -q --filter=blob:none --single-branch -b ${{ inputs.branch }} https://github.com/zakinko/NetBSD-src.git $HOME/src
           [ -z "${{ inputs.old }}" ] || git -C $HOME/src fetch -q --filter=blob:none origin ${{ inputs.old }}:refs/heads/old-ref
           git -C $HOME/src log -8 --format='%H %cd %s' ${{ inputs.branch }}
-          SNAP=$(curl -fsSL https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/ | grep -oE '20[0-9]{12}Z' | sort -u | tail -1)
-          curl -fsI https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/$SNAP/amd64/binary/sets/tests.tar.xz | head -1
+          # 一番新しい snapshot は建っている途中で sets が無いことがある
+          for SNAP in $(curl --retry 8 --retry-all-errors --retry-delay 30 -fsSL https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/ | grep -oE '20[0-9]{12}Z' | sort -ur); do
+            curl -fsI https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/$SNAP/amd64/binary/sets/tests.tar.xz >/dev/null 2>&1 && break
+          done
           mkdir -p $HOME/dest $GITHUB_WORKSPACE/out; echo $SNAP | tee $GITHUB_WORKSPACE/out/snap
           for s in base comp; do
             curl -sSfL https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/$SNAP/amd64/binary/sets/$s.tar.xz | tar -xJf - -C $HOME/dest
