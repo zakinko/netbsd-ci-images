@@ -1,0 +1,180 @@
+#!/bin/sh
+# /etc/rc として走る。ld0 が root (ext2)、ld1.. が /testnames の順の image。
+PATH=/sbin:/bin:/usr/sbin:/usr/bin; export PATH
+mount -t ext2fs -u -o rw /dev/ld0d / 2>&1
+mount -t tmpfs tmpfs /var/shm
+mkdir -p /mnt /s /k
+M=$(cat /testmode); V=$(cat /testver); B=/$V; F=/var/shm/o
+export LD_LIBRARY_PATH=$B/lib
+echo "T# $V $M $(uname -v | cut -c1-70)"
+show() {	# dev label
+	$B/dumpfs -s /dev/r$1 > $F 2>&1
+	grep -iE '^flags|clean|journal|wapbl' $F | head -5 | sed "s/^/T $2 dumpfs | /"
+}
+mnt() {	# dev opts dir label
+	mount -t ffs $2 /dev/$1 $3 > $F 2>&1; r=$?
+	echo "T $4 mount '$2' exit $r $(tail -1 $F)"; return $r
+}
+um() { umount $1 > $F 2>&1; echo "T $2 umount exit $? $(tail -1 $F)"; }
+run() {	# label command...: 出力の終わりと exit
+	l=$1; shift; "$@" > $F 2>&1; r=$?; echo "T $l: $* -> exit $r $(head -3 $F | tr '\n' ';')"; return $r
+}
+fsckn() { $B/fsck_ffs -n -f /dev/r$1 > $F 2>&1; r=$?; echo "T $2 fsck -fn exit $r $(grep -vE '^\*\*|files,|^$' $F | head -4 | tr '\n' ';')"; }
+fsckp() { $B/fsck_ffs -p /dev/r$1 > $F 2>&1; r=$?; echo "T $2 fsck -p exit $r $(head -4 $F | tr '\n' ';')"; return $r; }
+fscky() { $B/fsck_ffs -y /dev/r$1 > $F 2>&1; r=$?; echo "T $2 fsck -y exit $r $(grep -vE '^\*\*|files,|^$' $F | head -4 | tr '\n' ';')"; return $r; }
+dmsg() { dmesg | grep -E "$1" | tail -3 | sed "s/^/T $2 dmesg | /"; }
+work() { mkdir -p $1/nb/a/b && cp /bin/ls $1/nb/a/b/; i=0; while [ $i -lt 100 ]; do echo $i > $1/nb/f$i; i=$((i + 1)); done; rm -f $1/nb/f1*; mv $1/nb/a/b $1/nb/b; }
+churn() { (j=0; while :; do mkdir -p $1/w/$j; echo $j > $1/w/$j/f; dd if=/dev/zero of=$1/w/$j/g bs=3000 count=3 2> /dev/null; [ $((j % 3)) = 0 ] && rm -rf $1/w/$((j / 2)); j=$((j + 1)); done) & }
+hash() { (cd $1 && find . -type f | sort | xargs cat | cksum -a sha256); }
+
+t_nl() {	# 1. link 数が 32767 を超える file と directory
+	mnt $D "" /mnt $N || return
+	echo "T $N stat $(stat -f '%N %l' /mnt/many /mnt/D 2>&1 | tr '\n' ' ')"
+	echo "T $N sum $(cksum -a sha256 < /mnt/many)"
+	um /mnt $N; fsckn $D $N-touched
+	mnt $D "" /mnt $N-2 || return
+	echo "T $N sum2 $(cksum -a sha256 < /mnt/many) $(ls -ld /mnt/D 2>&1 | cut -c1-60)"
+	run $N rm /mnt/d/l5; run $N rmdir /mnt/D/l5; run $N ln /mnt/many /mnt/d/l5; run $N mkdir /mnt/D/l5
+	run $N mv /mnt/d/l6 /mnt/d/m6; chmod 640 /mnt/many
+	echo "T $N stat $(stat -f '%N %l' /mnt/many /mnt/D 2>&1 | tr '\n' ' ')"
+	um /mnt $N; fsckn $D $N
+}
+t_nl1() { t_nl; }
+t_mr() {	# 2. di_modrev
+	mnt $D "" /mnt $N || return
+	echo two >> /mnt/a; sync; echo three >> /mnt/a; sync; touch /mnt/d/y; um /mnt $N
+}
+t_qt() {	# 3. 64bit の quota file
+	mnt $D "" /mnt $N || return
+	echo "T qt sum before $(cksum -a sha256 < /mnt/quota.user)"
+	echo "/dev/$D /mnt ffs rw,userquota 1 1" > /etc/fstab
+	run qt $B/quotaon -v /mnt
+	echo x >> /mnt/f; chown 1001 /mnt/f; echo y > /mnt/g; chown 1002 /mnt/g; sync
+	run qt quota -v -u 1001; run qt repquota /mnt
+	run qt quotaoff /mnt; dmsg quota qt
+	echo "T qt sum after quotaon $(cksum -a sha256 < /mnt/quota.user)"
+	run qt $B/quotacheck -v /mnt
+	echo "T qt sum after quotacheck $(cksum -a sha256 < /mnt/quota.user)"
+	um /mnt qt; rm /etc/fstab; fsckn $D qt
+}
+as() { l=$1; shift; chroot -u 1001 / sh -c "$*" > $F 2>&1; r=$?; echo "T $l uid1001 '$*' exit $r $(head -1 $F)"; }
+t_pa() {	# 4. ACL
+	mnt $D "" /mnt $N || { mnt $D "-o noacls" /mnt $N-n && um /mnt $N-n; return; }
+	mount | grep ' /mnt ' | sed "s/^/T $N | /"
+	for f in /mnt/d/ro /mnt/inh; do getfacl $f 2>&1 | sed "s/^/T $N getfacl | /"; done
+	[ $N = na ] && getfacl /mnt/d/deny | sed "s/^/T $N getfacl | /"
+	for f in ro rw no; do as $N "cat /mnt/d/$f"; as $N "echo w >> /mnt/d/$f"; done
+	[ $N = na ] && as $N "cat /mnt/d/deny"
+	as $N "echo i > /mnt/inh/by1001"
+	run $N getextattr -q user color /mnt/d/rw
+	run $N setextattr user nb green /mnt/d/rw
+	echo nb > /mnt/d/nb; chmod 600 /mnt/d/nb
+	if [ $N = na ]; then run $N setfacl -a 0 u:1001:r::allow /mnt/d/nb
+	else run $N setfacl -m u:1001:r-- /mnt/d/nb; fi
+	mkdir /mnt/inh/sub; echo x > /mnt/inh/f
+	getfacl /mnt/inh/f 2>&1 | sed "s/^/T $N getfacl | /"
+	as $N "cat /mnt/d/nb"; as $N "cat /mnt/inh/f"
+	rm -f /mnt/d/no; um /mnt $N; show $D $N; fsckn $D $N
+}
+t_na() { t_pa; }
+t_ea() {	# 拡張属性だけ
+	mnt $D "" /mnt ea || return
+	run ea getextattr -q user color /mnt/a; run ea setextattr user nb green /mnt/a
+	um /mnt ea; show $D ea; fsckn $D ea
+}
+t_nx() {	# NetBSD が作った素の UFS2 は今までどおり
+	newfs -I -O2 /dev/r$D > /dev/null 2>&1; mnt $D "" /mnt nx || return
+	echo a > /mnt/a; run nx setextattr user nb green /mnt/a; um /mnt nx
+	run nx $B/tunefs -p enable /dev/r$D
+	mnt $D "-o acls" /mnt nx-acls && um /mnt nx-acls
+	show $D nx; fsckn $D nx
+}
+t_tr() {	# 5. TRIM
+	mnt $D "" /mnt tr || return
+	mount | grep ' /mnt ' | sed "s/^/T tr | /"
+	rm /mnt/big; sync; sleep 3; um /mnt tr; show $D tr; fsckn $D tr
+}
+t_dv() {	# -o discard と virtio の disk (対照は panic する)
+	newfs -I -O2 /dev/r$D > /dev/null 2>&1; mnt $D "-o discard" /mnt dv || return
+	dd if=/dev/zero of=/mnt/big bs=64k count=600 2> /dev/null; sync; rm /mnt/big; sync; sleep 3; um /mnt dv; fsckn $D dv
+}
+t_un() {	# 6. FS_UNCLEAN
+	show $D $N-before
+	mnt $D "" /mnt $N-ro0 && um /mnt $N-ro0
+	fsckp $D $N || fscky $D $N
+	show $D $N-fsck
+	mnt $D "" /mnt $N && { work /mnt; um /mnt $N; }
+	show $D $N; fsckn $D $N
+}
+t_un2() { t_un; }
+t_be() {	# 10. byte order が逆の fs の snapshot
+	newfs -I -O2 -B be /dev/r$D > $F 2>&1; mnt $D "" /mnt be || return
+	work /mnt; run be fssconfig fss0 /mnt /mnt/.snap
+	$B/dumpfs -s /mnt/.snap > $F 2>&1; grep -iE '^magic|^flags|endian' $F | head -4 | sed 's/^/T be snapdump | /'
+	dd if=/mnt/.snap bs=1 skip=$((65536 + 1312)) count=4 2> /dev/null | hexdump -C | head -1 | sed 's/^/T be fs_flags | /'
+	dd if=/dev/r$D bs=512 skip=128 count=16 2> /dev/null | dd bs=1 skip=1312 count=4 2> /dev/null | hexdump -C | head -1 | sed 's/^/T be fs_flags disk | /'
+	mount -t ffs -r /dev/fss0 /s > $F 2>&1; echo "T be mount snapshot exit $? $(tail -1 $F) $(ls /s/nb 2> /dev/null | wc -l)"; umount /s
+	$B/fsck_ffs -n -f /dev/rfss0 > $F 2>&1; echo "T be fsck -fn snapshot exit $? $(grep -vE '^\*\*|files,|^$' $F | head -4 | tr '\n' ';')"
+	run be fssconfig -u fss0; um /mnt be
+}
+t_sn() {	# 11. FreeBSD の snapshot が残る fs に書く
+	mnt $D "$O" /mnt $N || return
+	ls -lo /mnt/.snap | sed "s/^/T $N | /"
+	rm -rf /mnt/seed/man4; echo nb > /mnt/seed/x; work /mnt; for i in /mnt/seed/etc/*; do [ -f $i ] && echo appended >> $i; done
+	dd if=/dev/zero of=/mnt/fill bs=64k count=300 2> /dev/null; sync; rm /mnt/fill
+	um /mnt $N; dmsg 'snap|/mnt' $N; show $D $N; fsckn $D $N
+	mnt $D "" /mnt $N-2 && { mkdir -p /mnt/2; work /mnt/2; run $N rm -f /mnt/seed/etc/motd; um /mnt $N-2; }
+	fsckn $D $N-2
+}
+t_s1() { t_sn; }
+t_su() { t_sn; }
+t_snl() { O="-o log"; t_sn; O=; }
+t_plr() { t_pl2; }
+t_ndb() {	# 9. FreeBSD の tunefs -n disable の後
+	show $D ndb-before; mnt $D "" /mnt ndb && { mkdir -p /mnt/b; work /mnt/b; um /mnt ndb; }
+	show $D ndb; fsckn $D ndb
+}
+# OpenBSD との往復 (ffs-obsd-interop)。s/ の file の cksum が /SUMS に在る。
+chk() { (cd /mnt && for f in s/*; do echo "$f $(cksum < $f)"; done | cmp -s - SUMS && echo sums ok || echo SUMS DIFFER); }
+sums() { (cd /mnt && for f in s/*; do echo "$f $(cksum < $f)"; done > SUMS); }
+put() { mkdir -p /mnt/s; for j in 1 2 3 4 5; do dd if=/dev/urandom of=/mnt/s/$1$j bs=7777 count=$((j * 9)) 2> /dev/null; done; cp /bin/ls /mnt/s/$1ls; echo $1 >> /mnt/s/$1ls; sums; }
+t_o1() {
+	fsckn $D $N-before
+	if ! mnt $D "" /mnt $N; then
+		dmsg '/mnt|replay' $N; fsckp $D $N || fscky $D $N; mnt $D "" /mnt $N-2 || return
+	fi
+	echo "T $N $(chk)"; put nb; df -k /mnt | tail -1 | sed "s/^/T $N df /"; um /mnt $N
+	fsckn $D $N; mnt $D "" /mnt $N-3 && { echo "T $N $(chk)"; put nc; um /mnt $N-3; }
+	fsckn $D $N-3
+}
+for x in o1s o2 o4k o14k n1 n1l n4k pl2x plh; do eval "t_$x() { t_o1; }"; done
+t_plf() { mnt $D "-f" /mnt $N-f && { echo "T $N $(chk)"; put nf; um /mnt $N-f; }; fsckn $D $N; }
+t_n1c() {	# OpenBSD の fsck と rm が fs の中の log を消した後
+	mnt $D "-o log" /mnt $N || { fsckp $D $N; return; }
+	dmsg 'log' $N; echo "T $N $(chk)"; mkdir /mnt/w; work /mnt/w; sync; echo "T $N $(chk)"; um /mnt $N
+	fsckn $D $N
+}
+# 前もって作る組
+k_n1() { newfs -I -O1 /dev/r$D > /dev/null 2>&1; mnt $D "" /mnt $N && { put a; um /mnt $N; }; }
+k_n4k() { newfs -I -O2 /dev/r$D > /dev/null 2>&1; mnt $D "" /mnt $N && { put a; um /mnt $N; }; }
+k_n1c() { newfs -I -O1 /dev/r$D > /dev/null 2>&1; mnt $D "-o log" /mnt $N && { put a; um /mnt $N; }; show $D $N; }
+k_n1l() { newfs -I -O1 /dev/r$D > /dev/null 2>&1; mnt $D "-o log" $K $N && { mkdir $K/s; cp /bin/ls $K/s/; (cd $K && echo "s/ls $(cksum < s/ls)" > SUMS); work $K; sync; churn $K; }; show $D $N; }
+
+# 落とす組: $K に mount して書き続ける
+k_plain() { mnt $D "$O" $K $N && { work $K; sync; churn $K; }; }
+k_su2() { k_plain; }; k_su1() { k_plain; }; k_pl2() { k_plain; }; k_pl1() { k_plain; }; k_nd() { k_plain; }
+k_ld() { O="-o log"; k_plain; show $D $N; O=; }
+k_le() { k_ld; }
+k_lt() { run lt $B/tunefs -l 8m /dev/r$D; k_ld; }
+k_sn() { k_plain; }
+
+dn=0
+for N in $(cat /testnames); do
+	dn=$((dn + 1)); D=ld${dn}d; (cd /dev && [ -c rld${dn}d ] || sh MAKEDEV ld$dn fss0 fss1 > /dev/null 2>&1)
+	K=/k/$dn; mkdir -p $K; O=
+	echo "T == $N"
+	if [ $M = kill ]; then k_$N; else t_$N; fi
+done
+dmesg | grep -E 'log size|panic' | sed 's/^/T dmesg | /'
+if [ $M = kill ]; then sleep 6; echo "T KILLME"; sleep 600; fi
+echo "T END"; sync; halt -p
