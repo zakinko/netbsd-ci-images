@@ -8,8 +8,8 @@ on:
   workflow_dispatch:
     inputs:
       scenes:
-        description: 'JSON list of read, write, fill, kill, cut'
-        default: '["read","write","fill","kill","cut"]'
+        description: 'JSON list of read, write, fill, kill, cut, craft'
+        default: '["read","write","fill","kill","cut","craft"]'
       kernels:
         description: 'JSON list of kasan, plain'
         default: '["kasan","plain"]'
@@ -172,6 +172,7 @@ jobs:
         scene: ${{ fromJSON(inputs.scenes) }}
         exclude:
           - scene: read
+          - scene: craft
     name: ${{ matrix.scene }} on DragonFly (${{ matrix.v }})
     steps:
       - uses: actions/checkout@v4
