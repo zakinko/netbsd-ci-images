@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       only: { description: 'amd64 / sparc / all', default: all }
-concurrency: { group: lfs-mkimg, cancel-in-progress: true }
+concurrency: { group: "lfs-mkimg-${{ inputs.only }}", cancel-in-progress: true }
 jobs:
   amd64:
     if: inputs.only != 'sparc'
@@ -60,7 +60,7 @@ jobs:
           sudo apt-get -q update; sudo apt-get -qy install qemu-system-sparc
           gh release download images -p 'sparc-11.1.*'; cat sparc-11.1.qemu; ls -l sparc*
           MEM=256 KEEP=1 sh runvm.sh sparc-11.1
-          S=$(cat sparc-11.1.ssh); $S 'uname -a; df -h; sysctl hw.pagesize kern.rawpartition'
+          S=$(cat sparc-11.1.ssh); $S 'uname -a; df -h; /sbin/sysctl hw.pagesize kern.rawpartition'
           tar -cf - lfs-img | $S 'tar -xf - -C /root'
       - name: image
         run: |
