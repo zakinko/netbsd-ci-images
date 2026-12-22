@@ -1,6 +1,8 @@
 #!/bin/bash
 # Volumes made to hurt: craft.sh ENVDIR SHARE OUT FUZZFROM FUZZTO
 e=$1 s=$2 o=$3 h=$(dirname $0); mkdir -p $o
+# An oops ends the guest, rather than leave it to the timeout.
+export H2_APPEND='oops=panic panic=1'
 { echo ". /host/vars"; cat $h/job-craft.sh; } > $s/job.sh
 echo seed > $s/case; $h/qemu.sh $e $s 900 || { cat $s/job.log; exit 1; }
 cases="clone flush2 none namlen-nodata namlen-long inode-short pfs-namelen dataoff-range dataoff-header radix-63 radix-33 keybits keybits-ind loop size-neg size-huge symlink-size direct-size type-ino type-bref comp check inum-dup dir-self freemap-linear freemap-free"

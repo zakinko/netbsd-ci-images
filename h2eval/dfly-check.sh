@@ -44,5 +44,19 @@ for z in *.img.zst; do
 	look $n.fsck2 "fsck after writing"
 	vnconfig -u vn0; rm -f /var/h2/x.img
 done
+if [ -f f.want.TEST ]; then
+	echo "== a volume and its copy, both mounted"	# job-craft.sh does the same on Linux
+	truncate -s 1G $W/a.img; newfs_hammer2 -L TEST $W/a.img > /dev/null || bad newfs
+	vnconfig -c vn0 $W/a.img; mount_hammer2 /dev/vn0@TEST /mnt/a; echo seed > /mnt/a/seed; umount /mnt/a; vnconfig -u vn0
+	cp $W/a.img $W/b.img; mkdir -p /mnt/b
+	vnconfig -c vn0 $W/a.img; vnconfig -c vn1 $W/b.img
+	mount_hammer2 /dev/vn1@TEST /mnt/b; echo only-in-b > /mnt/b/who; umount /mnt/b
+	mount_hammer2 /dev/vn0@TEST /mnt/a; echo only-in-a > /mnt/a/who; umount /mnt/a
+	mount_hammer2 /dev/vn0@TEST /mnt/a; echo "mount a: $?"; mount_hammer2 /dev/vn1@TEST /mnt/b; echo "mount b: $?"
+	echo "a says: $(cat /mnt/a/who 2>&1)   b says: $(cat /mnt/b/who 2>&1)"
+	echo written-to-a > /mnt/a/new; sync; echo "in b: $(cat /mnt/b/new 2>&1)"
+	umount /mnt/b; umount /mnt/a
+	for v in vn0 vn1; do mount_hammer2 /dev/$v@TEST /mnt/a; echo "alone, $v: $(cat /mnt/a/who 2>&1) / $(cat /mnt/a/new 2>&1)"; umount /mnt/a; done
+fi
 echo "== kernel"; dmesg | grep -iE 'hammer2|chain|panic|CHECK' | sort | uniq -c | sort -rn | head -40
 exit $rc

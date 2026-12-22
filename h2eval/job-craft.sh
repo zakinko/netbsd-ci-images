@@ -43,9 +43,9 @@ if [ "$CASE" = flush2 ]; then
 	a=$(losetup -f --show /t/a.img); b=$(losetup -f --show /t/b.img)
 	newfs_hammer2 -L TEST $a $b || exit 1
 	mnt $a:$b@TEST || exit 1
-	for i in $(seq 1400); do head -c 1000000 /dev/urandom > $M/x$i || break; [ $((i % 100)) = 0 ] && sync; done
+	for i in $(seq 2500); do head -c 1000000 /dev/urandom > $M/x$i || break; [ $((i % 100)) = 0 ] && sync; done
 	f() { awk '{print $5 " writes, " $16 " flushes"}' /sys/block/${1#/dev/}/stat; }
-	echo "before: first $(f $a); second $(f $b)"
+	echo "used: $(df -k $M | tail -1)"; echo "before: first $(f $a); second $(f $b)"
 	for i in $(seq 50); do head -c 1000000 /dev/urandom > $M/y$i; sync -d $M/y$i; done
 	echo "after 50 synced files: first $(f $a); second $(f $b)"
 	umnt; rmmod hammer2; exit $rcall
