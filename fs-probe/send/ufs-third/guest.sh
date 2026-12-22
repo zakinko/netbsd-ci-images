@@ -64,12 +64,16 @@ T)	# fs_size の外、最後の cg の末尾の block を g に指させて消�
 	set -- $(poke tail $i); say "tail fragment $1 fs_size $2"
 	poke db $i /g 0 $1
 	run "rm $m/g; echo rm \$?; sync; head -c 30000 /dev/urandom > $m/n; echo write \$?; sync" ;;
-H)	# 2^32 fragment より先の cg に /.snap を置き、その下に書いて、mount し直して読む
-	l=$((ncg - 1))
-	say "last cg $l starts at fragment $((l * fpg))"
+H)	# 2^32 fragment より先の cg に /.snap を置き、その下に書いて、mount し直して読む。
+	# 32bit で掛けると cg l の場所は wf = l*fpg mod 2^32 へ折り返す。wf からの fpg 個と本来の場所を比べる
+	l=$((ncg - 1)) wf=$(((ncg - 1) * fpg % 4294967296))
+	say "last cg $l starts at fragment $((l * fpg)), 32-bit product gives $wf (in cg $((wf / fpg))), cg_magic $(poke cgmagic $i $l)"
+	say "before: wrapped $(poke hash $i $wf $fpg) true $(poke hash $i $((l * fpg)) $fpg)"
 	poke dirino $i /.snap $((l * ipg + 5))
 	head -c 30000 /dev/urandom > $w/src
+	say "after dirino: wrapped $(poke hash $i $wf $fpg) true $(poke hash $i $((l * fpg)) $fpg)"
 	run "ls -lia $m; cp $w/src $m/.snap/n2; echo write \$?; sync; ls -li $m/.snap"
+	say "after write: wrapped $(poke hash $i $wf $fpg) true $(poke hash $i $((l * fpg)) $fpg) cg_magic $(poke cgmagic $i $l)"
 	if mount -t ufs -o ro,ufstype=$t $i $m; then
 		cmp $w/src $m/.snap/n2 && say "read back same"; ls -lia $m $m/.snap 2>&1 | sed "s/^/R: $c:   /"; umount $m
 	fi ;;

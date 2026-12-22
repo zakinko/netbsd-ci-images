@@ -14,6 +14,8 @@
 #   mark <img> <frag>         frag を 0xaa で埋める
 #   peek <img> <frag>         frag の先頭 4 byte
 #   cg <img> <cg> <off> <n>   一つの cg の header の off の 32bit を n に
+#   cgmagic <img> <cg>        cg の header の cg_magic (64bit で数えた場所)
+#   hash <img> <frag> <n>     frag から n fragment の sha256 の頭
 import struct, sys
 cmd, img = sys.argv[1:3]
 f = open(img, 'r+b')
@@ -113,4 +115,9 @@ elif cmd == 'peek':
     print(rd(int(sys.argv[3]) * fsize, 4).hex())
 elif cmd == 'cg':
     f.seek(cgloc(int(sys.argv[3])) + int(sys.argv[4])); f.write(struct.pack('<I', int(sys.argv[5]) & 0xffffffff))
+elif cmd == 'cgmagic':
+    print(hex(struct.unpack('<I', rd(cgloc(int(sys.argv[3])) + 4, 4))[0]))
+elif cmd == 'hash':
+    import hashlib
+    print(hashlib.sha256(rd(int(sys.argv[3]) * fsize, int(sys.argv[4]) * fsize)).hexdigest()[:16])
 f.close()

@@ -1,19 +1,19 @@
 name: UFS の superblock と cg の値、三つ目の組
 
 # 手で回すだけ。base = linux-next + cssize-more 1〜4 + ufs-more 1〜4、
-# fix = base + ufs-third の当て物。細工ごとに VM を起こし直す。
+# fix4 = base + ufs-third 1〜4、fix = fix4 + 5 (64bit の cg の先頭)。細工ごとに VM を起こし直す。
 on:
   workflow_dispatch:
     inputs:
-      kernels: { description: '起こす kernel', default: 'base fix' }
-      big: { description: '2 TiB 余りの UFS2 も試す (FreeBSD の VM で newfs が 60 分で終わらず、今は使えない)', default: 'no' }
+      kernels: { description: '起こす kernel (base fix4 fix)', default: 'fix4 fix' }
+      big: { description: '2 TiB 余りの UFS2 (Ubuntu の makefs で疎に作る) も試す', default: 'yes' }
 
 concurrency: { group: ufs-third, cancel-in-progress: true }
 
 jobs:
   images:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 10
     steps:
       - uses: vmactions/freebsd-vm@v1
         with:
@@ -41,7 +41,7 @@ jobs:
   linux:
     needs: images
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -56,13 +56,26 @@ jobs:
           git -C $HOME/linux log -1 --format='%H %ad %s'
           git clone -q --depth 1 https://git.kernel.org/pub/scm/devel/sparse/sparse.git $HOME/sp && make -s -C $HOME/sp && sudo make -s -C $HOME/sp PREFIX=/usr/local install
           which sparse; sparse --version
-      - name: 2 TiB 余りの UFS2 を広げる
+      - name: 2 TiB 余りの UFS2 を作る
         if: inputs.big == 'yes'
+        timeout-minutes: 20
         run: |
           set -e
-          time tar -xf in/big.tar.zst --zstd -C $HOME; mv $HOME/big.img $HOME/big0.img; rm in/big.tar.zst
-          ls -ls $HOME/big0.img; df -h $HOME
+          # Debian の makefs は -Z が無く image を全部 0 で埋めるので、0 だけの write を seek に替えて疎のまま作る。
+          # 2200 GiB、fsize 512 で 2^32 fragment を越える。
+          sudo apt-get -qy install makefs
+          P=$GITHUB_WORKSPACE/fs-probe/send/ufs-third
+          gcc -O2 -shared -fPIC -o $HOME/skipzero.so $P/skipzero.c -ldl
+          mkdir -p $HOME/tree/.snap $HOME/tree/d; head -c 9000 /dev/urandom > $HOME/tree/f
+          sz=$((2200 * 1024 * 1024 * 1024))
+          time LD_PRELOAD=$HOME/skipzero.so makefs -t ffs -s $sz -o version=2,bsize=4096,fsize=512,density=1048576 $HOME/big0.img $HOME/tree | tail -5
+          truncate -s $sz $HOME/big0.img
+          ls -ls $HOME/big0.img; du -h $HOME/big0.img; df -h $HOME
+          set -- $(python3 $P/poke.py get $HOME/big0.img); echo "ncg $1 ipg $2 fpg $3 fsize $4 cssize $5"
+          echo "fragments $(($1 * $3)), 2^32 = 4294967296"; test $(($1 * $3)) -gt 4294967296
+          for g in 0 1 $(($1 / 2)) $(($1 - 1)); do echo "cg $g magic $(python3 $P/poke.py cgmagic $HOME/big0.img $g)"; done
       - name: 建てる
+        timeout-minutes: 35
         run: |
           set -e
           cd $HOME/linux
@@ -80,14 +93,18 @@ jobs:
           w next
           for x in 1 2 3 4 5 6 7 8; do ap $P/base/$x.patch; done; w base
           make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-base
-          for x in 1 2 3 4; do ap $P/$x.patch; done; w fix
+          for x in 1 2 3 4; do ap $P/$x.patch; done; w fix4
+          make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-fix4
+          ap $P/5.patch; w fix
           make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-fix
-          for x in next base fix; do echo "== $x: $(wc -l < $HOME/ws-$x) warnings"; done
-          echo "new in fix against base:"; comm -13 $HOME/ws-base $HOME/ws-fix
+          for x in next base fix4 fix; do echo "== $x: $(wc -l < $HOME/ws-$x) warnings"; done
+          echo "new in fix4 against base:"; comm -13 $HOME/ws-base $HOME/ws-fix4
+          echo "new in fix against fix4:"; comm -13 $HOME/ws-fix4 $HOME/ws-fix
           echo "new in base against next:"; comm -13 $HOME/ws-next $HOME/ws-base
           cat $HOME/ws-base
           ccache -s | head -8
       - name: 起こす
+        timeout-minutes: 60
         run: |
           mkdir -p out/img out/log && cp in/*.img out/img/
           u2="0 sb:sbsize:512 sb:sbsize:1024 sb:fpg:0 sb:ipg:0 sb:spc:0 sb:nsect:0
@@ -115,10 +132,7 @@ jobs:
                   grep -aE 'BUG: KASAN|UBSAN:|Oops:|general protection|divide error|BUG: unable|BUG: kernel NULL|WARNING:|ufs|UFS|Read of size|Write of size|RIP:|beyond end|I/O error' $l \
                     | grep -av '^R: ' | grep -avE 'Linux version|Command line|Speculative Return' | head -10 | cut -c1-200 | sed 's/^/    | /'
                 } | tee -a $s
-                if [ $t = big ]; then
-                  fsck.ufs -n out/img/big.img 2>&1 | tail -8 | sed 's/^/    fsck| /' | tee -a $s
-                  rm -f out/img/big.img
-                fi
+                if [ $t = big ]; then rm -f out/img/big.img; fi
               done
             done
           done
