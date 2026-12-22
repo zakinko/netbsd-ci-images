@@ -1,31 +1,72 @@
-From ed58b6195d8507d10c379acfbe8d2f76e334743f Mon Sep 17 00:00:00 2001
+From d61ea6cf38fea6ea7b4ec91c11dfd437d5396f52 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Wed, 23 Dec 2026 04:21:11 +0900
-Subject: [PATCH 4/8] ufs: leave the old uid and gid of a 44bsd inode alone
+Date: Wed, 23 Dec 2026 05:29:17 +0900
+Subject: [PATCH] ufs: leave the old uid and gid of a 44bsd inode alone
 
+A UFS1 inode had 16 bit ids at offset 4 once.  ufs still writes them for
+44bsd, but does not read them.  FreeBSD has di_freelink there, and
+di_dirdepth for a directory, which it takes the place of a new directory
+from and which its fsck checks.
+
+Write them only if fs_inodefmt says that the filesystem is from before
+4.4BSD.  There NetBSD still takes the ids from the old place.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
 ---
- fs/ufs/util.h | 3 +--
- 1 file changed, 1 insertion(+), 2 deletions(-)
+ fs/ufs/util.c |  9 +++++++++
+ fs/ufs/util.h | 12 ++++++++++--
+ 2 files changed, 19 insertions(+), 2 deletions(-)
 
+diff --git a/fs/ufs/util.c b/fs/ufs/util.c
+index dff6f7461..a2fee23a8 100644
+--- a/fs/ufs/util.c
++++ b/fs/ufs/util.c
+@@ -221,3 +221,12 @@ struct folio *ufs_get_locked_folio(struct address_space *mapping,
+ 		create_empty_buffers(folio, 1 << inode->i_blkbits, 0);
+ 	return folio;
+ }
++
++bool ufs_44bsd_has_old_ids(struct super_block *sb)
++{
++	struct ufs_sb_private_info *uspi = UFS_SB(sb)->s_uspi;
++	struct ufs_super_block_third *usb3 = ubh_get_usb_third(uspi);
++
++	return (s32)fs32_to_cpu(sb, usb3->fs_un2.fs_44.fs_inodefmt) <
++	       UFS_44INODEFMT;
++}
 diff --git a/fs/ufs/util.h b/fs/ufs/util.h
-index 391bb4f11..906db085e 100644
+index 391bb4f11..2be6f3c36 100644
 --- a/fs/ufs/util.h
 +++ b/fs/ufs/util.h
-@@ -202,8 +202,8 @@ ufs_set_inode_uid(struct super_block *sb, struct ufs_inode *inode, u32 value)
+@@ -197,13 +197,20 @@ ufs_get_inode_uid(struct super_block *sb, struct ufs_inode *inode)
+ 	}
+ }
+ 
++/*
++ * NetBSD takes the ids of a filesystem made before 4.4BSD from the old place.
++ * Later FreeBSD has put other things there.
++ */
++bool ufs_44bsd_has_old_ids(struct super_block *sb);
++
+ static inline void
+ ufs_set_inode_uid(struct super_block *sb, struct ufs_inode *inode, u32 value)
  {
  	switch (UFS_SB(sb)->s_flags & UFS_UID_MASK) {
  	case UFS_UID_44BSD:
-+		/* FreeBSD keeps other things in the place of the old ids */
  		inode->ui_u3.ui_44.ui_uid = cpu_to_fs32(sb, value);
 -		inode->ui_u1.oldids.ui_suid = cpu_to_fs16(sb, value);
++		if (ufs_44bsd_has_old_ids(sb))
++			inode->ui_u1.oldids.ui_suid = cpu_to_fs16(sb, value);
  		break;
  	case UFS_UID_EFT:
  		inode->ui_u3.ui_sun.ui_uid = cpu_to_fs32(sb, value);
-@@ -237,7 +237,6 @@ ufs_set_inode_gid(struct super_block *sb, struct ufs_inode *inode, u32 value)
+@@ -237,7 +244,8 @@ ufs_set_inode_gid(struct super_block *sb, struct ufs_inode *inode, u32 value)
  	switch (UFS_SB(sb)->s_flags & UFS_UID_MASK) {
  	case UFS_UID_44BSD:
  		inode->ui_u3.ui_44.ui_gid = cpu_to_fs32(sb, value);
 -		inode->ui_u1.oldids.ui_sgid =  cpu_to_fs16(sb, value);
++		if (ufs_44bsd_has_old_ids(sb))
++			inode->ui_u1.oldids.ui_sgid = cpu_to_fs16(sb, value);
  		break;
  	case UFS_UID_EFT:
  		inode->ui_u3.ui_sun.ui_gid = cpu_to_fs32(sb, value);

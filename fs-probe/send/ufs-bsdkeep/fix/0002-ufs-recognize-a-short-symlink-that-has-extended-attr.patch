@@ -1,9 +1,18 @@
-From 13a117db98f48673a268c439ef38544a849af13f Mon Sep 17 00:00:00 2001
+From f4a477d0ce9ff8706ba993bbffdf5368d254a19f Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Wed, 23 Dec 2026 04:20:35 +0900
-Subject: [PATCH 2/8] ufs: do not take a short symlink with extended attributes
- for a long one
+Date: Wed, 23 Dec 2026 05:29:17 +0900
+Subject: [PATCH] ufs: recognize a short symlink that has extended attributes
 
+ufs takes a symlink for one with its target in the inode when i_blocks is
+0.  The blocks of extended attributes are counted there too, so for a
+UFS2 symlink that has some it takes the text for block pointers.  Reading
+the link gives garbage or an error, and removing it frees whatever blocks
+the text names.
+
+Decide by fs_maxsymlinklen, as FreeBSD and NetBSD do, and by i_blocks only
+if the filesystem is too old to have that.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
 ---
  fs/ufs/inode.c | 22 ++++++++++++++++++----
  1 file changed, 18 insertions(+), 4 deletions(-)

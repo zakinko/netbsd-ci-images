@@ -1,8 +1,12 @@
-From 6b92eb530494652aecf907e366a4d5afdd1178e9 Mon Sep 17 00:00:00 2001
+From 1a4f23400b0c7544349eb262f4d115044fbf015b Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Wed, 23 Dec 2026 04:34:54 +0900
+Date: Wed, 23 Dec 2026 05:29:17 +0900
 Subject: [PATCH] ufs: mount a filesystem with snapshots read-write
 
+They are kept now.  If they cannot be, because one of them is damaged or
+in a format of long ago, the filesystem is still mounted read-only.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
 ---
  fs/ufs/super.c | 36 +++++++++++++++++++++++++++---------
  1 file changed, 27 insertions(+), 9 deletions(-)

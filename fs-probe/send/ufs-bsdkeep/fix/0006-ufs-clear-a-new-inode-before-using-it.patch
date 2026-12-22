@@ -1,8 +1,16 @@
-From ac439faf2f9544a61c4c9ede335977906d721035 Mon Sep 17 00:00:00 2001
+From 0568c05fcd6304cdd2662682ab9ec46ebb4c9daa Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Wed, 23 Dec 2026 04:21:11 +0900
-Subject: [PATCH 6/8] ufs: clear a new inode before using it
+Date: Wed, 23 Dec 2026 05:29:17 +0900
+Subject: [PATCH] ufs: clear a new inode before using it
 
+ufs_new_inode() writes only the fields that ufs knows, and the rest keep
+what the last owner of the inode had in them.  On UFS2 that includes the
+size and the pointers of its extended attributes, so that a new file can
+have the blocks of another one as its attributes.
+
+Clear all of it first.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
 ---
  fs/ufs/ialloc.c | 45 +++++++++++++++++++++++++++------------------
  1 file changed, 27 insertions(+), 18 deletions(-)

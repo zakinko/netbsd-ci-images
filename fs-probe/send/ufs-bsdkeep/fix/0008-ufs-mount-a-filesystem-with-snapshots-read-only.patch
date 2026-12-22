@@ -1,8 +1,16 @@
-From da6781c5fae180a3a5444598c2e20dfc3dd159b4 Mon Sep 17 00:00:00 2001
+From d5b4c13dedd012d5f1d14915c7833b99fe385679 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Wed, 23 Dec 2026 04:23:48 +0900
-Subject: [PATCH 8/8] ufs: mount a filesystem with snapshots read-only
+Date: Wed, 23 Dec 2026 05:29:17 +0900
+Subject: [PATCH] ufs: mount a filesystem with snapshots read-only
 
+In a snapshot of FreeBSD or NetBSD a block that has not changed since is
+not stored, but read from its place in the filesystem.  So it has to be
+copied to the snapshot before it is written or given to another file.
+ufs does not do that, and each write changes the snapshots too.
+
+Mount such a filesystem read-only, and refuse to make it read-write.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
 ---
  fs/ufs/super.c  | 28 ++++++++++++++++++++++++++++
  fs/ufs/ufs_fs.h |  6 +++++-

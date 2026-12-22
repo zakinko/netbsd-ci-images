@@ -13,6 +13,7 @@ mk() {	# img newfs-args
 um() { umount m; fsck_ffs -fn /dev/rvnd0d > o 2>&1 || true; echo "$i"; tail -3 o; vnconfig -u vnd0; }
 mk nq2.img -O 2 -q user -q group; um
 mk nq1.img -O 1 -q user -q group; um
+mk n0.img -O 0; um	# inodes of before 4.4BSD
 tree() { n=0; while [ $n -lt $2 ]; do mkdir -p m/$1$((n % 8)); rnd $(( (n * n * 137) % 150000 + 1 )) > m/$1$((n % 8))/$n; n=$((n + 1)); done; }
 snap() { fssconfig -c fss0 m m/.snap/$1; fssconfig -u fss0; }
 mks() {

@@ -1,8 +1,16 @@
-From e18d9a8db2bea3564230db5a8893f02c9ee204ec Mon Sep 17 00:00:00 2001
+From 499e904cf2e2fdc2dfe31c637955e113724f6be3 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Wed, 23 Dec 2026 04:23:48 +0900
-Subject: [PATCH 7/8] ufs: count the changes of an inode in di_modrev
+Date: Wed, 23 Dec 2026 05:29:17 +0900
+Subject: [PATCH] ufs: count the changes of an inode in di_modrev
 
+FreeBSD and NetBSD count the changes of an inode in di_modrev, and their
+NFS servers give it to the clients as the change attribute.  When it stays
+the same over a write on Linux, a client can go on using what it has
+cached.
+
+Add one whenever a new ctime is written.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
 ---
  fs/ufs/inode.c  | 19 +++++++++++++++++++
  fs/ufs/ufs_fs.h |  2 +-

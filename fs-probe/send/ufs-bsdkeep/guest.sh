@@ -7,7 +7,7 @@ info() { python3 $P/ufsinfo.py "$@" 2>&1 | while read l; do r "    $l"; done; }
 lst() { (cd $M; find . -type f ! -path './.snap/*' -exec sha256sum {} + | sort); }
 for i in $O/img/*.img; do
 	b=$(basename $i .img); r "== $k $b"
-	case $b in *1*) ty=44bsd ;; *) ty=ufs2 ;; esac
+	case $b in *1*|n0) ty=44bsd ;; *) ty=ufs2 ;; esac
 	info sb $i
 	info ino $i meta1 old1 old1/x eas eab eaw ealink eafifo d 2>&1
 	if ! mnt $i; then r "  no mount: $(dmesg | tail -2 | tr '\n' ' ')"; continue; fi

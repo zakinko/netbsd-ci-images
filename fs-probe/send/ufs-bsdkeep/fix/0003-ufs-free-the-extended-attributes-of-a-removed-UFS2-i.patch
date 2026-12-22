@@ -1,8 +1,18 @@
-From 8c058c84fcf440c2fb1e812c958be50eefa8f1c3 Mon Sep 17 00:00:00 2001
+From f80ae326ef61aa3a2a68d508941e89c4720ed365 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Wed, 23 Dec 2026 04:20:35 +0900
-Subject: [PATCH 3/8] ufs: free the extended attributes of a removed UFS2 inode
+Date: Wed, 23 Dec 2026 05:29:17 +0900
+Subject: [PATCH] ufs: free the extended attributes of a removed UFS2 inode
 
+The blocks of the extended attributes have pointers of their own in a
+UFS2 inode.  ufs does not look at them when it removes the inode, so the
+blocks stay allocated until fsck finds them.
+
+Free them after the data.  By then i_blocks counts nothing else, so it has
+to agree with di_extsize.  If it does not, leave them alone: fsck of
+NetBSD takes such blocks away from the inode, but not the pointers, and
+they can be part of another file by now.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
 ---
  fs/ufs/inode.c | 82 ++++++++++++++++++++++++++++++++++++++++++++++++++
  1 file changed, 82 insertions(+)

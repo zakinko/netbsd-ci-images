@@ -14,6 +14,7 @@ for i in ck/*.img; do
 		fsck_ffs -fn /dev/rvnd0d > o.txt 2>&1; echo "R   again fsck -fn $?"; lines ;; esac
 	if mount /dev/vnd0d m 2> e.txt; then
 		if [ -e ck/$b.sha ]; then (cd m; while read x f; do [ "$(h "$f")" = $x ] || echo "$f"; done < ../ck/$b.sha) > df.txt; echo "R   mounted, live files that differ: $(wc -l < df.txt) of $(wc -l < ck/$b.sha)"; fi
+		[ $o = n0 ] && (cd m; ls -lnd f3 meta1 meta2 new1 new2 nd1) 2>/dev/null | sed "s/^/R   /"
 		if [ -e $o.snapsha ]; then
 			while read n x; do
 				echo "R   $n: device $([ "$(sh1 $n)" = $x ] && echo same || echo DIFFERS)"

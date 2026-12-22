@@ -1,8 +1,16 @@
-From 36ba96f4a263b286e07fad515102aebf48748cd5 Mon Sep 17 00:00:00 2001
+From c2a7f93d8ced99c3a14070588e17bc9e0c83a774 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Wed, 23 Dec 2026 04:31:05 +0900
+Date: Wed, 23 Dec 2026 05:29:17 +0900
 Subject: [PATCH] ufs: allow allocating a block without an inode
 
+The next patch allocates blocks for snapshots, which it does not have
+struct inodes for.  Let ufs_alloc_fragments() and ufs_alloccg_block() take
+the superblock and leave out the accounting if there is no inode, and
+split __ufs_free_fragments() off for a caller that has s_lock.
+
+No functional change.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
 ---
  fs/ufs/balloc.c | 72 ++++++++++++++++++++++++++-----------------------
  1 file changed, 39 insertions(+), 33 deletions(-)
