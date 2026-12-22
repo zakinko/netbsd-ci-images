@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       kernels: { description: '起こす kernel', default: 'base fix' }
+      top: { description: 'fix を ufs-bsdkeep の全部 (next-20261221) に替える', default: '' }
 
 concurrency: { group: ufs-more, cancel-in-progress: true }
 
@@ -43,7 +44,7 @@ jobs:
           sudo apt-get -q update
           sudo apt-get -qy install virtme-ng qemu-system-x86 flex bison bc libelf-dev libssl-dev dwarves ccache
           sudo chmod 666 /dev/kvm
-          git clone -q --depth 1 https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git $HOME/linux
+          git clone -q --depth 1 ${{ inputs.top == 'yes' && '-b next-20261221' || '' }} https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git $HOME/linux
           git -C $HOME/linux log -1 --format='%H %ad %s'
           git clone -q --depth 1 https://git.kernel.org/pub/scm/devel/sparse/sparse.git $HOME/sp && make -s -C $HOME/sp && sudo make -s -C $HOME/sp PREFIX=/usr/local install
           which sparse; sparse --version
@@ -66,6 +67,11 @@ jobs:
           make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-base
           for x in 1 2 3 4; do ap $P/$x.patch; done; w fix
           make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-fix
+          if [ "${{ inputs.top }}" = yes ]; then
+            git checkout -q -- fs/ufs; git clean -fdq fs/ufs
+            for x in $GITHUB_WORKSPACE/fs-probe/send/ufs-bsdkeep/{base,fix,snap}/*.patch; do ap $x; done
+            make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-fix
+          fi
           for x in base fix; do echo "== $x: $(wc -l < $HOME/ws-$x) warnings"; done
           echo "new in fix against base:"; comm -13 $HOME/ws-base $HOME/ws-fix
           cat $HOME/ws-base
@@ -73,6 +79,8 @@ jobs:
       - name: 起こす
         run: |
           mkdir -p out/img out/log && cp in/*.img out/img/
+          # with the check hashes most of these would be read-only at once
+          if [ "${{ inputs.top }}" = yes ]; then for i in out/img/*ufs2*.img; do python3 fs-probe/send/ufs-suj-poke.py nohash $i; done; fi
           u2="0 F1 F2 sb:fshift:0 sb:fshift:8 sb:bshift:0 sb:bshift:20 sb:fmask:0 sb:bmask:0
               sb:frag:16 sb:frag:0 sb:fragshift:0 sb:fragshift:4 sb:inopb:0 sb:inopb:4096
               sb:cgsize:8192 sb:cgsize:32768 sb:contig:100000

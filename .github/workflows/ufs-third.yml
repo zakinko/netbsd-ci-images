@@ -8,6 +8,7 @@ on:
       kernels: { description: '起こす kernel (base fix4 fix)', default: 'fix4 fix' }
       big: { description: '2 TiB 余りの UFS2 (Ubuntu の makefs で疎に作る) も試す', default: 'yes' }
       small: { description: '小さい image の細工 (35 通り) も試す', default: 'no' }
+      top: { description: 'fix を ufs-bsdkeep の全部 (next-20261221) に替える', default: '' }
 
 concurrency: { group: ufs-third, cancel-in-progress: true }
 
@@ -57,7 +58,7 @@ jobs:
           sudo apt-get -qy install virtme-ng qemu-system-x86 flex bison bc libelf-dev libssl-dev dwarves ccache zstd
           sudo chmod 666 /dev/kvm
           vng --help | grep -iE -A3 -- '--disk' || { echo 'vng has no --disk'; exit 1; }
-          git clone -q --depth 1 https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git $HOME/linux
+          git clone -q --depth 1 ${{ inputs.top == 'yes' && '-b next-20261221' || '' }} https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git $HOME/linux
           git -C $HOME/linux log -1 --format='%H %ad %s'
           git clone -q --depth 1 https://git.kernel.org/pub/scm/devel/sparse/sparse.git $HOME/sp && make -s -C $HOME/sp && sudo make -s -C $HOME/sp PREFIX=/usr/local install
           which sparse; sparse --version
@@ -116,6 +117,11 @@ jobs:
           make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-fix4
           ap $P/7.patch; w fix
           make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-fix
+          if [ "${{ inputs.top }}" = yes ]; then
+            git checkout -q -- fs/ufs; git clean -fdq fs/ufs
+            for x in $GITHUB_WORKSPACE/fs-probe/send/ufs-bsdkeep/{base,fix,snap}/*.patch; do ap $x; done
+            make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-fix
+          fi
           for x in next base fix4 fix; do echo "== $x: $(wc -l < $HOME/ws-$x) warnings"; done
           echo "new in fix4 against base:"; comm -13 $HOME/ws-base $HOME/ws-fix4
           echo "new in fix against fix4:"; comm -13 $HOME/ws-fix4 $HOME/ws-fix
@@ -127,6 +133,8 @@ jobs:
         timeout-minutes: 85
         run: |
           mkdir -p out/img out/log && cp in/*.img out/img/
+          # with the check hashes most of these would be read-only at once
+          if [ "${{ inputs.top }}" = yes ]; then for i in out/img/*ufs2*.img; do python3 fs-probe/send/ufs-suj-poke.py nohash $i; done; fi
           u2="0 sb:sbsize:512 sb:sbsize:1024 sb:fpg:0 sb:ipg:0 sb:spc:0 sb:nsect:0
               cg:nclusterblks:0 cg:nclusterblks:1 cg:initediblk:0 I as:44bsd as:44bsd:inopb sb:fmask:0"
           u1="0 sb:sbsize:512 sb:sbsize:1024 sb:fpg:0 sb:ipg:0 sb:spc:0 sb:nsect:0 sb:npsect:0
