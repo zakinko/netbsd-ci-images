@@ -34,6 +34,7 @@ dmsg() {	# pattern label
 	dmesg | grep -E "$1" | tail -3 | sed "s/^/T $2 dmesg | /"
 }
 mkdir -p /mnt /k1 /k2 /k3 /k4 /k5 /r /s || echo "T ROOT NOT WRITABLE"
+case $M in suj*) . /etc/rc.suj ;; esac
 case $M in
 clean)
 	for x in "ld1 ck" "ld2 suj" "ld3 acl" "ld4 eop"; do

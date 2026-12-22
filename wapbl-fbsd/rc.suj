@@ -1,0 +1,103 @@
+# rc から読まれる。/testmode が suj* のときの試験 (SU+J と FS_DOSOFTDEP)。
+#  sujc: 正常に外す。sujk: 書いている最中に落とす。sujp: 落とした image を
+#  fsck -p だけで直す。sujd: rw mount 中の dump。sujb: FreeBSD が直した image を
+#  rw で mount して外す。
+names=$(cat /testnames)
+sf() {	# dev label: fs_flags と clean を一行で
+	$B/dumpfs -s /dev/r$1 > $F 2>&1
+	echo "T $2 flags: $(grep -E '^flags' $F | cut -f2-) $(grep -oE 'clean[[:space:]]+0x[0-9a-f]+' $F | head -1 | tr '\t' ' ') wapbl: $(grep -oE 'wapbl version 0x[0-9a-f]+' $F)"
+}
+how() {	# dev name dir: name の頭で mount の仕方を選ぶ
+	case $2 in
+	*log*)	mnt $1 "-o log" $3 $2 ;;
+	*up*)	mnt $1 "-r" $3 $2-ro || return 1
+		sf $1 $2-ro
+		mount -t ffs -u -o rw /dev/$1 $3 > $F 2>&1; r=$?
+		echo "T $2 mount -u rw exit $r $(tail -1 $F)"; return $r ;;
+	*force*) if mnt $1 "" $3 $2-noforce; then echo "T $2 PLAIN MOUNT WAS NOT REFUSED"; umount $3; fi
+		mnt $1 "-f" $3 $2 ;;
+	*)	mnt $1 "" $3 $2 ;;
+	esac
+}
+case $M in
+sujc)
+	n=0
+	for x in $names; do
+		n=$((n + 1)); d=ld${n}d
+		sf $d $x-before
+		how $d $x /mnt || continue
+		mount | grep ' /mnt ' | sed "s/^/T $x | /"
+		work /mnt; sync; sf $d $x-mounted
+		case $x in
+		*down*)	mount -t ffs -u -r /dev/$d /mnt > $F 2>&1; echo "T $x mount -u -r exit $? $(tail -1 $F)"
+			sf $d $x-downgraded ;;
+		esac
+		um /mnt $x; sf $d $x-after; fsckn $d $x
+	done
+	;;
+sujk)
+	n=0
+	for x in $names; do
+		n=$((n + 1)); d=ld${n}d; mkdir -p /m$n
+		sf $d $x-before
+		how $d $x /m$n || continue
+		work /m$n; sync
+		case $((n % 2)) in
+		1) (j=0; while :; do mkdir -p /m$n/w/$j; echo $j > /m$n/w/$j/f; j=$((j + 1)); done) & ;;
+		0) (j=0; while :; do mkdir -p /m$n/w/$j/a; echo $j > /m$n/w/$j/f; dd if=/dev/zero of=/m$n/w/$j/a/g bs=5000 count=3 2> /dev/null
+			[ $((j % 3)) = 0 ] && rm -rf /m$n/w/$((j / 2)); j=$((j + 1)); done) & ;;
+		esac
+	done
+	sleep 12; echo "T KILLME"; sleep 600
+	;;
+sujp)
+	n=0
+	for x in $names; do
+		n=$((n + 1)); d=ld${n}d
+		sf $d $x-crashed
+		$B/fsck_ffs -n -f /dev/r$d > $F 2>&1
+		echo "T $x damage before repair: $(grep -cE 'INCORRECT|BAD|MISSING|UNREF|UNALLOC|WRONG|DUP|ZERO|PARTIALLY|CHECK.HASH' $F) $(grep -E 'INCORRECT|MISSING|UNREF|UNALLOC|DUP|ZERO|PARTIALLY|CHECK.HASH' $F | sed 's/  *I=.*//' | sort | uniq -c | tr '\n' ';' | tr -s ' ' | cut -c1-160)"
+		$B/fsck_ffs -p /dev/r$d > $F 2>&1; r=$?
+		grep -vE '^$' $F | head -5 | sed "s/^/T $x -p | /"; tail -4 $F | sed "s/^/T $x -p ... | /"
+		echo "T $x fsck -p exit $r ($(wc -l < $F) lines)"
+		sf $d $x-repaired; fsckn $d $x-repaired
+		[ $r = 0 ] || continue
+		mnt $d "" /mnt $x || continue
+		echo "T $x files $(ls /mnt/nb | wc -l) w=$(ls /mnt/w | wc -l) last=$(ls /mnt/w | sort -n | tail -1)"
+		mkdir /mnt/after; work /mnt/after; um /mnt $x; sf $d $x-after; fsckn $d $x
+	done
+	;;
+sujb)
+	n=0
+	for x in $names; do
+		n=$((n + 1)); d=ld${n}d
+		sf $d $x-before
+		$B/fsck_ffs -p /dev/r$d > $F 2>&1; echo "T $x fsck -p exit $? $(tail -1 $F)"
+		sf $d $x-fsck
+		mnt $d "" /mnt $x || continue
+		mkdir /mnt/back; work /mnt/back; sf $d $x-mounted; um /mnt $x
+		sf $d $x-after; fsckn $d $x
+	done
+	;;
+sujd)
+	n=0
+	for x in $names; do
+		n=$((n + 1)); d=ld${n}d
+		how $d $x /mnt || continue
+		# 8 回、直前に 60 個作ってすぐ dump し、dump に無い物を数える
+		t=0; miss=0; bad=0
+		while [ $t -lt 8 ]; do
+			mkdir /mnt/d$t; i=0
+			while [ $i -lt 60 ]; do echo $i > /mnt/d$t/new$i; i=$((i + 1)); done
+			$B/dump -0 -a -f /var/shm/dmp /dev/r$d > $F 2>&1 || { bad=$((bad + 1)); tail -2 $F | sed "s/^/T $x dump | /"; }
+			restore -t -f /var/shm/dmp > /var/shm/toc 2>/dev/null
+			c=$(grep -cE "/d$t/new[0-9]+\$" /var/shm/toc)
+			miss=$((miss + 60 - c)); t=$((t + 1))
+		done
+		sf $d $x-mounted
+		echo "T $x dump failed $bad of 8, new files missing $miss of 480, toc lines $(wc -l < /var/shm/toc)"
+		rm -f /var/shm/dmp /var/shm/toc
+		um /mnt $x; sf $d $x-after
+	done
+	;;
+esac

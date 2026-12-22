@@ -6,12 +6,14 @@ name: FreeBSD の UFS に WAPBL (ffs-wapbl-fbsd)
 on:
   workflow_dispatch:
     inputs:
-      branch: { description: '試す branch (ctl 個前が対照)', type: string, default: 'ffs-wapbl-fbsd-v9' }
-      ctl: { description: '対照は branch の何個前か', type: string, default: '2' }
+      branch: { description: '試す branch (ctl 個前が対照)', type: string, default: 'ffs-wapbl-fbsd-v11' }
+      ctl: { description: '対照は branch の何個前か', type: string, default: '1' }
+      base: { description: '道具を建てる土台は何個前か (cache の鍵)', type: string, default: '7' }
       build_run: { description: '建てた run (空なら建てる)', type: string, default: '' }
       atf: { description: 'atf も回す', type: boolean, default: true }
+      old: { description: '前からの試験 (vm fbw vm2 freebsd) も回す', type: boolean, default: true }
 permissions: { contents: read, actions: read }
-concurrency: { group: ffs-wapbl-fbsd, cancel-in-progress: true }
+concurrency: { group: "ffs-wapbl-fbsd-${{ inputs.branch }}", cancel-in-progress: true }
 jobs:
   img:
     runs-on: ubuntu-24.04
@@ -36,6 +38,7 @@ jobs:
               mdconfig -d -u $m
               ./sbf img/$n.img > img/$n.sbf; sed "s/^/I $n /" img/$n.sbf | grep -vE 'sparecon64\[([1-9]|1[01])\] 0$'
             done
+            sh wapbl-fbsd/fbimg.sh
             ./sbf img/ck.img fsmnt > img/fsmnt.off; echo "I fs_fsmnt at $(cat img/fsmnt.off)"
             gzip -1 img/*.img
       - uses: actions/upload-artifact@v4
@@ -51,7 +54,7 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
           git clone -q --filter=blob:none -b ${{ inputs.branch }} https://github.com/zakinko/NetBSD-src.git $HOME/src
           git -C $HOME/src log -3 --format='%H %s'
-          echo "BASE=$(git -C $HOME/src rev-parse ${{ inputs.branch }}~$((4 + ${{ inputs.ctl }})))" >> $GITHUB_ENV
+          echo "BASE=$(git -C $HOME/src rev-parse ${{ inputs.branch }}~${{ inputs.base }})" >> $GITHUB_ENV
       - uses: actions/cache/restore@v4
         id: tools
         with: { path: ~/tools, key: 'netbsd-tools-gcc-amd64-ck-${{ env.BASE }}' }
@@ -90,15 +93,15 @@ jobs:
             git clean -fdxq sbin usr.sbin distrib sys/rump sys/modules
             cp -f sys/ufs/ufs/*.h $DEST/usr/include/ufs/ufs/; cp -f sys/ufs/ffs/*.h $DEST/usr/include/ufs/ffs/
             touch $HOME/stamp.$v; sleep 1
-            L="sbin/fsck_ffs sbin/fsdb sbin/tunefs sbin/resize_ffs sbin/fsirand usr.sbin/dumpfs sys/rump/fs/lib/libffs"
-            [ $v = v1 ] && L="$L distrib/utils/x_fsck_ffs sys/modules/ffs sbin/newfs usr.sbin/makefs sbin/dump"
+            L="sbin/fsck_ffs sbin/fsdb sbin/tunefs sbin/resize_ffs sbin/fsirand usr.sbin/dumpfs sys/rump/fs/lib/libffs sbin/dump"
+            [ $v = v1 ] && L="$L distrib/utils/x_fsck_ffs sys/modules/ffs sbin/newfs usr.sbin/makefs"
             for d in $L; do
               r=0; (cd $d && $HOME/tools/bin/nbmake-amd64 -j4 MKMAN=no dependall) > $HOME/l 2>&1 || r=$?
               grep -E 'warning:|error:' $HOME/l | sort -u || true
               [ $r = 0 ] || { grep -vE '^\s|^---|^#' $HOME/l | tail -25 | cut -c1-300; rc=1; }
               echo "BUILD $v $d exit $r"
             done
-            for b in sbin/fsck_ffs sbin/fsdb sbin/tunefs sbin/resize_ffs sbin/fsirand usr.sbin/dumpfs; do
+            for b in sbin/fsck_ffs sbin/fsdb sbin/tunefs sbin/resize_ffs sbin/fsirand usr.sbin/dumpfs sbin/dump; do
               f=$(find $b $HOME/obj.$v -path "*$b/*" -name $(basename $b) -type f -perm -u+x -newer $HOME/stamp.$v 2>/dev/null | head -1)
               [ -n "$f" ] || { echo "no $b"; exit 1; }
               cp $f $D/
@@ -112,7 +115,7 @@ jobs:
 
   vm:
     needs: [img, build]
-    if: ${{ !cancelled() && needs.img.result == 'success' && (needs.build.result == 'success' || inputs.build_run != '') }}
+    if: ${{ !cancelled() && inputs.old && needs.img.result == 'success' && (needs.build.result == 'success' || inputs.build_run != '') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -293,6 +296,96 @@ jobs:
               if mount -o ro /dev/$m /mnt 2> m.txt; then echo "F $b ro mount ok: $(ls /mnt | tr '\n' ' ')"; umount /mnt; else echo "F $b ro mount FAILED $(cat m.txt)"; fi
               mdconfig -d -u $m
             done
+
+  # SU+J と FS_DOSOFTDEP: NetBSD が外す・落とす・fsck -p だけで直す・dump する。
+  suj:
+    needs: [img, build]
+    if: ${{ !cancelled() && needs.img.result == 'success' && (needs.build.result == 'success' || inputs.build_run != '') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        if: inputs.build_run == ''
+        with: { name: wapbl-fbsd-build, path: in }
+      - uses: actions/download-artifact@v4
+        if: inputs.build_run != ''
+        with: { name: wapbl-fbsd-build, path: in, run-id: '${{ inputs.build_run }}', github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@v4
+        with: { name: wapbl-fbsd-img, path: img }
+      - run: |
+          sudo apt-get -q update; sudo apt-get -qy install qemu-system-x86 e2fsprogs; sudo chmod 666 /dev/kvm
+          gunzip img/*.img.gz; mkdir res
+          sh wapbl-fbsd/root.sh
+          H="sh wapbl-fbsd/host.sh"
+          for v in ctl v1; do
+            # clean
+            for x in suj:plain suj:log suj:up suj:down suj:force off:off off:offlog su2:su2; do cp img/${x%:*}.img res/$v-cl-${x#*:}.img; done
+            echo "::group::$v sujc"; $H $v sujc $(for x in plain log up down force off offlog su2; do echo res/$v-cl-$x.img; done); echo "::endgroup::"
+            # crash while writing
+            for x in suj:sp1 suj:sp2 suj:slog suj:sup sjc:sforce off:off su2:su2 su1:su1; do cp img/${x%:*}.img res/$v-fk-${x#*:}.img; done
+            echo "::group::$v sujk"; $H $v sujk $(for x in sp1 sp2 slog sup sforce off su2 su1; do echo res/$v-fk-$x.img; done); echo "::endgroup::"
+            for x in sp1 sp2 slog sup sforce off su2 su1; do cp res/$v-fk-$x.img res/$v-np-$x.img; done
+            echo "::group::$v sujp"; $H $v sujp $(for x in sp1 sp2 slog sup sforce off su2 su1; do echo res/$v-np-$x.img; done); echo "::endgroup::"
+            for x in suj:plain suj:log su1:su1 su1:su1log su2:su2 su2:su2log ck:ck; do cp img/${x%:*}.img dump-dm-${x#*:}.img; done
+            echo "::group::$v sujd"; $H $v sujd $(for x in plain log su1 su1log su2 su2log ck; do echo dump-dm-$x.img; done); echo "::endgroup::"
+          done
+          for f in c-*.log; do echo "== $f"; tr -d '\r' < $f | grep -E '^T|panic|trap'; done
+          gzip -1 res/*.img
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: wapbl-fbsd-suj, retention-days: 14, path: "res\nc-*.log" }
+
+  sujfb:
+    needs: suj
+    if: ${{ !cancelled() && needs.suj.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: wapbl-fbsd-suj, path: r }
+      - uses: actions/download-artifact@v4
+        with: { name: wapbl-fbsd-img, path: img }
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15.0"
+          run: |
+            cc -o sbf wapbl-fbsd/sbf.c; cc -o sbset wapbl-fbsd/sbset.c -lufs
+            sh wapbl-fbsd/fbsuj.sh crash r/res/*-fk-*.img.gz
+            sh wapbl-fbsd/fbsuj.sh clean r/res/*-cl-*.img.gz r/res/*-np-*.img.gz
+            rm -rf r img
+      - uses: actions/upload-artifact@v4
+        with: { name: wapbl-fbsd-sujfb, path: st, if-no-files-found: error, retention-days: 14 }
+
+  # FreeBSD が直した image を NetBSD が使って外し、また FreeBSD が mount する。
+  sujback:
+    needs: sujfb
+    if: ${{ !cancelled() && needs.sujfb.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        if: inputs.build_run == ''
+        with: { name: wapbl-fbsd-build, path: in }
+      - uses: actions/download-artifact@v4
+        if: inputs.build_run != ''
+        with: { name: wapbl-fbsd-build, path: in, run-id: '${{ inputs.build_run }}', github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@v4
+        with: { name: wapbl-fbsd-sujfb, path: st }
+      - run: |
+          sudo apt-get -q update; sudo apt-get -qy install qemu-system-x86 e2fsprogs; sudo chmod 666 /dev/kvm
+          gunzip st/*.img.gz; sh wapbl-fbsd/root.sh
+          for v in ctl v1; do sh wapbl-fbsd/host.sh $v sujb $(ls st/$v-fb-*.img); done
+          sudo rm -rf root r.raw in; gzip -1 st/*.img
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15.0"
+          copyback: false
+          run: |
+            cc -o sbf wapbl-fbsd/sbf.c
+            sh wapbl-fbsd/fbsuj.sh clean st/*-fb-*.img.gz
 
   atf:
     needs: build

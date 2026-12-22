@@ -4,6 +4,8 @@
 # in/<ver>/netbsd を起動する。kill は rc が KILLME と言ってから qemu を殺す。
 V=$1 M=$2; shift 2
 sudo sh -c "echo $V > root/testver; echo $M > root/testmode"
+# suj* の試験は image の名前 (<ver>-<組>-<名前>.img) で何をするかを決める
+for i in "$@"; do i=${i%.img}; echo ${i##*-}; done | sudo tee root/testnames > /dev/null
 rm -f r.raw; truncate -s 1500M r.raw
 sudo mke2fs -q -t ext2 -O none,filetype,sparse_super -I 128 -b 4096 -d root -F r.raw || exit 1
 sudo chmod 666 r.raw
@@ -25,7 +27,7 @@ qemu-system-x86_64 -M q35 -enable-kvm -cpu host -smp 2 -m 2048 -kernel in/$V/${K
 q=$!
 n=0
 while kill -0 $q 2>/dev/null && [ $n -lt 600 ]; do
-	if [ $M = kill ] && grep -q KILLME $L 2>/dev/null; then sleep 3; kill -9 $q; break; fi
+	if { [ $M = kill ] || [ $M = sujk ]; } && grep -q KILLME $L 2>/dev/null; then sleep 3; kill -9 $q; break; fi
 	sleep 1; n=$((n + 1))
 done
 kill -9 $q 2>/dev/null; wait $q 2>/dev/null
