@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       kernels: { description: '起こす kernel', default: 'base fix' }
-      big: { description: '2 TiB 余りの UFS2 も試す', default: 'yes' }
+      big: { description: '2 TiB 余りの UFS2 も試す (FreeBSD の VM で newfs が 60 分で終わらず、今は使えない)', default: 'no' }
 
 concurrency: { group: ufs-third, cancel-in-progress: true }
 
@@ -30,18 +30,11 @@ jobs:
             for o in 1 2; do mk fbsd-ufs$o-f512.img -O $o -b 4096 -f 512 -c 2048 -s 524288; done
             mk fbsd-ufs2-f512t.img -O 2 -b 4096 -f 512 -c 2048 -s 520000
             mk fbsd-ufs2-f1024.img -O 2 -b 8192 -f 1024 -s 524288
-            # 2^32 fragment を越える UFS2。疎な file のまま pax の sparse で運ぶ
-            df -h .
-            truncate -s 2264924160K big.img; md=$(mdconfig -a -t vnode -f big.img)
-            time newfs -O 2 -b 4096 -f 512 -i 1048576 /dev/$md > /dev/null
-            echo "== big.img"; dumpfs /dev/$md | head -14; mdconfig -d -u $md
-            time tar -cf big.tar.zst --zstd big.img; rm big.img; ls -l big.tar.zst
       - uses: actions/upload-artifact@v4
         with:
           name: ufs-third-img
           path: |
             *.img
-            big.tar.zst
           retention-days: 7
           if-no-files-found: error
 
