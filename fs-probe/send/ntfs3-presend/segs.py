@@ -29,11 +29,11 @@ def cmd_segs(v, *names):
 	recs = dict(records(v))
 	base = {}
 	for n, b in recs.items():
-		if struct.unpack_from('<Q', b, 0x20)[0] & 0xffffffffffff:
-			continue
+		# ntfs-3g moves $FILE_NAME out of a full base record too.
+		ref = struct.unpack_from('<Q', b, 0x20)[0] & 0xffffffffffff
 		for a in attrs(b):
-			if a['type'] == 0x30 and fname(a)[0] in names:
-				base[fname(a)[0]] = n
+			if a['type'] == 0x30 and not a['nonres'] and fname(a)[0] in names:
+				base[fname(a)[0]] = ref or n
 	for name in names:
 		if name not in base:
 			print('%s: no record' % name)
