@@ -1,0 +1,39 @@
+From 3c7b35d772236c44b7fdfce39f37d40b95c1e2cc Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Tue, 22 Dec 2026 10:59:17 +0900
+Subject: [PATCH 4/5] ufs: refuse a UFS2 cg_niblk larger than fs_ipg
+
+When ufs_new_inode() takes an inode at or past cg_initediblk on UFS2,
+and cg_initediblk is below cg_niblk, ufs2_init_inodes_chunk() zeroes
+the block of inodes at cg_initediblk and moves cg_initediblk on.  Both
+come from the cylinder group.  With cg_niblk above fs_ipg and
+cg_initediblk at fs_ipg, taking one of the last inodes of a group
+zeroes the first inode block of the next group, and for the last
+group a block past the end of the filesystem.
+
+newfs sets cg_niblk to fs_ipg.  Refuse a larger one at mount, with the
+other checks of the cylinder group header.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ufs/super.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/fs/ufs/super.c b/fs/ufs/super.c
+index 871863c240..692e165e76 100644
+--- a/fs/ufs/super.c
++++ b/fs/ufs/super.c
+@@ -510,8 +510,9 @@ static bool ufs_cg_maps_fit(struct super_block *sb,
+ 	     !ufs_cg_map_fits(fs32_to_cpu(sb, ucg->cg_u.cg_44.cg_clustersumoff),
+ 			      ((u64)uspi->s_contigsumsize + 1) * 4, end)))
+ 		return false;
++	/* ufs2_init_inodes_chunk() zeroes inode blocks up to cg_niblk */
+ 	if (uspi->fs_magic == UFS2_MAGIC)
+-		return true;
++		return fs32_to_cpu(sb, ucg->cg_u.cg_u2.cg_niblk) <= uspi->s_ipg;
+ 
+ 	/* adjust_free_blocks() indexes these by ufs_cbtocylno() */
+ 	if (!uspi->s_spc)
+-- 
+2.54.0 (Apple Git-157)
+

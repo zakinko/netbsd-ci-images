@@ -1,0 +1,41 @@
+From 80df07400eaafd99debf7bdbdf8e0e5cd84b36a7 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Tue, 22 Dec 2026 10:59:17 +0900
+Subject: [PATCH 3/5] ufs: check the rotational layout of UFS1 before writing
+
+When a block is freed or allocated on UFS1, adjust_free_blocks() finds
+its rotational position with ufs_cbtorpos() and updates the count at
+that position in the cylinder group.  The macro divides by fs_nsect,
+and outside the Sun layout by fs_npsect as well, and neither is
+checked: 0 divides by zero on the first write.  fs_nrpos is not
+checked either and is signed.  A negative one makes the length of the
+rotational position map that ufs_cg_maps_fit() checks wrap to a huge
+value, so the check passes, and the count is then updated far past
+the buffer heads of the group.
+
+ufs_cg_maps_fit() already refuses an fs_spc of 0 for the same macros.
+Refuse these there too.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ufs/super.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/fs/ufs/super.c b/fs/ufs/super.c
+index 9ee555d4e1..871863c240 100644
+--- a/fs/ufs/super.c
++++ b/fs/ufs/super.c
+@@ -516,6 +516,10 @@ static bool ufs_cg_maps_fit(struct super_block *sb,
+ 	/* adjust_free_blocks() indexes these by ufs_cbtocylno() */
+ 	if (!uspi->s_spc)
+ 		return false;
++	/* ufs_cbtorpos() divides by these, and s_nrpos is signed */
++	if (uspi->s_nrpos <= 0 || !uspi->s_nsect ||
++	    (!(UFS_SB(sb)->s_flags & UFS_CG_SUN) && !uspi->s_npsect))
++		return false;
+ 	ncyl = (u64)(uspi->s_fpg - 1) * uspi->s_nspf / uspi->s_spc + 1;
+ 	return ufs_cg_map_fits(fs32_to_cpu(sb, ucg->cg_btotoff),
+ 			       ncyl * 4, end) &&
+-- 
+2.54.0 (Apple Git-157)
+

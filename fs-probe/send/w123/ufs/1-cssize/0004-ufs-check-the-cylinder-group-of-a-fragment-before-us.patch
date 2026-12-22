@@ -1,0 +1,56 @@
+From b160505da4009a0d6ab64b7802655e500cb868c0 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Mon, 21 Dec 2026 21:10:32 +0900
+Subject: [PATCH 4/4] ufs: check the cylinder group of a fragment before using
+ it
+
+ufs_add_fragments() takes the fragment from the block pointer of the
+inode and looks up the summary of its cylinder group before anything
+has checked that the group exists.  A block pointer past the last
+cylinder group reads past the end of the summaries; ufs_load_cylinder()
+only refuses the group afterwards.  ufs_new_fragments() bounds the goal,
+often that same block pointer, only by fs_size, which nothing compares
+with the cylinder groups, and ufs_alloc_fragments() then indexes s_ucg[]
+with it.
+
+Check the group in ufs_add_fragments() first, the way
+ufs_free_fragments() does, and fall back to the inode's group when the
+goal is outside them.  Compare the 64-bit group number: a UFS2 block
+pointer can name a group past 2^32 that the unsigned cgno would wrap
+into range.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ufs/balloc.c | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/fs/ufs/balloc.c b/fs/ufs/balloc.c
+index 628edfde3a..bf218c29ca 100644
+--- a/fs/ufs/balloc.c
++++ b/fs/ufs/balloc.c
+@@ -398,7 +398,8 @@ u64 ufs_new_fragments(struct inode *inode, void *p, u64 fragment,
+ 		}
+ 	}
+ 
+-	if (goal >= uspi->s_size) 
++	/* fs_size is not checked against the cylinder groups */
++	if (goal >= uspi->s_size || ufs_dtog(uspi, goal) >= uspi->s_ncg)
+ 		goal = 0;
+ 	if (goal == 0) 
+ 		cgno = ufs_inotocg (inode->i_ino);
+@@ -510,6 +511,12 @@ static u64 ufs_add_fragments(struct inode *inode, u64 fragment,
+ 	uspi = UFS_SB(sb)->s_uspi;
+ 	count = newcount - oldcount;
+ 	
++	if (ufs_dtog(uspi, fragment) >= uspi->s_ncg) {
++		ufs_panic(sb, "ufs_add_fragments",
++			  "fragment %llu is outside device",
++			  (unsigned long long)fragment);
++		return 0;
++	}
+ 	cgno = ufs_dtog(uspi, fragment);
+ 	if (fs32_to_cpu(sb, UFS_SB(sb)->fs_cs(cgno).cs_nffree) < count)
+ 		return 0;
+-- 
+2.54.0 (Apple Git-157)
+

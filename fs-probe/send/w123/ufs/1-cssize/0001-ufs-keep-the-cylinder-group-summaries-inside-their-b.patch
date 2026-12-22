@@ -1,0 +1,66 @@
+From 99fcf8099c49604388bb4a05c0b393cfca1cc735 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Mon, 21 Dec 2026 18:52:25 +0900
+Subject: [PATCH 1/4] ufs: keep the cylinder group summaries inside their buffer
+
+ufs_read_cylinder_structures() allocates fs_cssize bytes for the
+summaries and copies whole fragments into them, as many as the size
+rounded up to fs_fsize, counted with fs_fshift.  Neither value is
+checked against the other.  A filesystem whose fs_cssize is not a
+multiple of the fragment size writes past the end of the allocation on
+a read-write mount, and ufs_put_super_internal() reads the same bytes
+back and writes them to the disk.  fs_cs() then indexes the summaries
+by cylinder group, so an fs_cssize smaller than fs_ncg summaries lets
+block and inode allocation read and write past them as well.
+
+Allocate the fragments that are copied, count them with the fragment
+size in both places, in 64 bits so that an fs_cssize close to 4G does
+not wrap to no fragments at all, and refuse a read-write mount when the
+summaries are too small for the cylinder groups.  newfs of FreeBSD,
+NetBSD and OpenBSD and mkfs of illumos make fs_cssize the summaries
+rounded up to a fragment, so this refuses nothing they make.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ufs/super.c | 18 +++++++++++++++---
+ 1 file changed, 15 insertions(+), 3 deletions(-)
+
+diff --git a/fs/ufs/super.c b/fs/ufs/super.c
+index ecf422e418..97033ffbdd 100644
+--- a/fs/ufs/super.c
++++ b/fs/ufs/super.c
+@@ -497,8 +497,20 @@ static int ufs_read_cylinder_structures(struct super_block *sb)
+ 	 * on the device. 
+ 	 */
+ 	size = uspi->s_cssize;
+-	blks = (size + uspi->s_fsize - 1) >> uspi->s_fshift;
+-	space = kmalloc(size, GFP_NOFS);
++	/* fs_cs() indexes the summaries by cylinder group */
++	if (size < (u64)uspi->s_ncg * sizeof(struct ufs_csum)) {
++		pr_err("%s(): fs_cssize %u too small for %u cylinder groups\n",
++		       __func__, size, uspi->s_ncg);
++		goto failed;
++	}
++	/*
++	 * The summaries are read and written in whole fragments.  Nothing
++	 * has checked that fs_cssize is a multiple of fs_fsize, or that
++	 * fs_fshift agrees with it, so count the fragments with s_fsize and
++	 * allocate all of them.
++	 */
++	blks = DIV_ROUND_UP_ULL(size, uspi->s_fsize);
++	space = kmalloc_array(blks, uspi->s_fsize, GFP_NOFS);
+ 	if (!space)
+ 		goto failed;
+ 	sbi->s_csp = (struct ufs_csum *)space;
+@@ -622,7 +634,7 @@ static void ufs_put_super_internal(struct super_block *sb)
+ 
+ 	ufs_put_cstotal(sb);
+ 	size = uspi->s_cssize;
+-	blks = (size + uspi->s_fsize - 1) >> uspi->s_fshift;
++	blks = DIV_ROUND_UP_ULL(size, uspi->s_fsize);
+ 	space = (char *)sbi->s_csp;
+ 	for (i = 0; i < blks; i++, space += uspi->s_fsize) {
+ 		struct buffer_head *bh = sb_bread(sb, uspi->s_csaddr + i);
+-- 
+2.54.0 (Apple Git-157)
+

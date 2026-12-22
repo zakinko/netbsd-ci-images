@@ -1,0 +1,64 @@
+From 87d8abb2aeb089be3cea7ad95d7da6d76ec885e3 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Mon, 21 Dec 2026 21:10:15 +0900
+Subject: [PATCH 2/4] ufs: refuse an fs_cssize larger than the summaries need
+
+fs_cssize is only checked against the number of cylinder groups from
+below.  A larger value makes ufs_read_cylinder_structures() allocate,
+read and keep every fragment it covers, and ufs_put_super_internal()
+writes them all back at unmount.  Those fragments lie past the
+summaries, where nothing marks them in use, so a file written in the
+meantime is overwritten with what the blocks held at mount.  A value
+close to 4G asks kmalloc() for 4G, which fails and refuses the mount,
+but only after a WARNING from the page allocator.
+
+newfs of FreeBSD, NetBSD and OpenBSD and mkfs of illumos make fs_cssize
+the summaries rounded up to a fragment, and FreeBSD's ffs_sbget()
+refuses any other value.  Refuse a read-write mount whose fs_cssize
+covers more fragments than that.  fs_ncg is taken from the disk as well,
+so a consistent pair of values can still ask for an absurd allocation;
+let that fail without the warning.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ufs/super.c | 17 ++++++++++++++++-
+ 1 file changed, 16 insertions(+), 1 deletion(-)
+
+diff --git a/fs/ufs/super.c b/fs/ufs/super.c
+index 97033ffbdd..9af4a632aa 100644
+--- a/fs/ufs/super.c
++++ b/fs/ufs/super.c
+@@ -503,6 +503,20 @@ static int ufs_read_cylinder_structures(struct super_block *sb)
+ 		       __func__, size, uspi->s_ncg);
+ 		goto failed;
+ 	}
++	/*
++	 * newfs makes fs_cssize the summaries rounded up to a fragment, and
++	 * FreeBSD refuses any other value.  Every fragment counted here is
++	 * read at mount and written back at unmount, so a larger fs_cssize
++	 * would put back stale copies of blocks the filesystem may since
++	 * have given to files.
++	 */
++	if (DIV_ROUND_UP_ULL(size, uspi->s_fsize) >
++	    DIV_ROUND_UP_ULL((u64)uspi->s_ncg * sizeof(struct ufs_csum),
++			     uspi->s_fsize)) {
++		pr_err("%s(): fs_cssize %u too large for %u cylinder groups\n",
++		       __func__, size, uspi->s_ncg);
++		goto failed;
++	}
+ 	/*
+ 	 * The summaries are read and written in whole fragments.  Nothing
+ 	 * has checked that fs_cssize is a multiple of fs_fsize, or that
+@@ -510,7 +524,8 @@ static int ufs_read_cylinder_structures(struct super_block *sb)
+ 	 * allocate all of them.
+ 	 */
+ 	blks = DIV_ROUND_UP_ULL(size, uspi->s_fsize);
+-	space = kmalloc_array(blks, uspi->s_fsize, GFP_NOFS);
++	/* fs_ncg comes from the disk too, so the size can still be absurd */
++	space = kmalloc_array(blks, uspi->s_fsize, GFP_NOFS | __GFP_NOWARN);
+ 	if (!space)
+ 		goto failed;
+ 	sbi->s_csp = (struct ufs_csum *)space;
+-- 
+2.54.0 (Apple Git-157)
+
