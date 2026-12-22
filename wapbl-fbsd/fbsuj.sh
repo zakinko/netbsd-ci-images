@@ -5,7 +5,8 @@
 #   直した image を st/<ver>-fb-<名前>.img に残す。
 # clean: NetBSD が外した (か直した) image の flags と mount。
 W=$1; shift
-fl() { dumpfs /dev/$m | grep -E '^flags' | cut -f2-; }
+# dumpfs は soft updates が無いと FS_SUJ を出さない (15.0)。生の値も出す
+fl() { f=$(sync; ./sbf /dev/$m | grep '^flags' | cut -d' ' -f2); echo "$f$(dumpfs /dev/$m | grep -E '^flags' | cut -f2- | sed 's/^/ /')"; }
 at() { m=$(mdconfig -a -t vnode -f $1); }
 dt() { mdconfig -d -u $m; }
 fsckfn() {
@@ -48,7 +49,7 @@ for z in "$@"; do
 	# 二つ目の守り: FS_NEEDSFSCK を落とし FS_DOSOFTDEP を立てても、fs_mtime が
 	# 違うので FreeBSD は古い journal を使わない
 	gunzip -c $z > w.img; at w.img
-	if ./sbf w.img | grep -q '^clean 0' && fl | grep -q 'journaled'; then
+	if [ $(( $(./sbf w.img | awk '/^flags/{print $2}') & 8 )) = 8 ] && ./sbf w.img | grep -q '^clean 0'; then
 		./sbset /dev/$m 0x4 0x2 | sed "s/^/$L bare: /"
 		r=0; fsck_ffs -p /dev/$m > n.txt 2>&1 || r=$?; echo "$L bare fsck -p exit $r journal: $(suj n.txt)"
 	fi

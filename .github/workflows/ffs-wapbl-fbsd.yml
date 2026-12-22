@@ -6,7 +6,7 @@ name: FreeBSD の UFS に WAPBL (ffs-wapbl-fbsd)
 on:
   workflow_dispatch:
     inputs:
-      branch: { description: '試す branch (ctl 個前が対照)', type: string, default: 'ffs-wapbl-fbsd-v11' }
+      branch: { description: '試す branch (ctl 個前が対照)', type: string, default: 'ffs-wapbl-fbsd-v12' }
       ctl: { description: '対照は branch の何個前か', type: string, default: '1' }
       base: { description: '道具を建てる土台は何個前か (cache の鍵)', type: string, default: '7' }
       build_run: { description: '建てた run (空なら建てる)', type: string, default: '' }
@@ -320,13 +320,13 @@ jobs:
           H="sh wapbl-fbsd/host.sh"
           for v in ctl v1; do
             # clean
-            for x in suj:plain suj:log suj:up suj:down suj:force off:off off:offlog su2:su2; do cp img/${x%:*}.img res/$v-cl-${x#*:}.img; done
-            echo "::group::$v sujc"; $H $v sujc $(for x in plain log up down force off offlog su2; do echo res/$v-cl-$x.img; done); echo "::endgroup::"
+            for x in suj:plain suj:log suj:up suj:down suj:force off:off off:offlog su2:su2 uncl:uncl; do cp img/${x%:*}.img res/$v-cl-${x#*:}.img; done
+            echo "::group::$v sujc"; $H $v sujc $(for x in plain log up down force off offlog su2 uncl; do echo res/$v-cl-$x.img; done); echo "::endgroup::"
             # crash while writing
-            for x in suj:sp1 suj:sp2 suj:slog suj:sup sjc:sforce off:off su2:su2 su1:su1; do cp img/${x%:*}.img res/$v-fk-${x#*:}.img; done
-            echo "::group::$v sujk"; $H $v sujk $(for x in sp1 sp2 slog sup sforce off su2 su1; do echo res/$v-fk-$x.img; done); echo "::endgroup::"
-            for x in sp1 sp2 slog sup sforce off su2 su1; do cp res/$v-fk-$x.img res/$v-np-$x.img; done
-            echo "::group::$v sujp"; $H $v sujp $(for x in sp1 sp2 slog sup sforce off su2 su1; do echo res/$v-np-$x.img; done); echo "::endgroup::"
+            for x in suj:sp1 suj:sp2 suj:slog suj:sup sjc:sforce off:off su2:su2 su1:su1 suj:big; do cp img/${x%:*}.img res/$v-fk-${x#*:}.img; done
+            echo "::group::$v sujk"; $H $v sujk $(for x in sp1 sp2 slog sup sforce off su2 su1 big; do echo res/$v-fk-$x.img; done); echo "::endgroup::"
+            for x in sp1 sp2 slog sup sforce off su2 su1 big; do cp res/$v-fk-$x.img res/$v-np-$x.img; done
+            echo "::group::$v sujp"; $H $v sujp $(for x in sp1 sp2 slog sup sforce off su2 su1 big; do echo res/$v-np-$x.img; done); echo "::endgroup::"
             for x in suj:plain suj:log su1:su1 su1:su1log su2:su2 su2:su2log ck:ck; do cp img/${x%:*}.img dump-dm-${x#*:}.img; done
             echo "::group::$v sujd"; $H $v sujd $(for x in plain log su1 su1log su2 su2log ck; do echo dump-dm-$x.img; done); echo "::endgroup::"
           done

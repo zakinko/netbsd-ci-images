@@ -9,6 +9,8 @@ sf() {	# dev label: fs_flags と clean を一行で
 }
 how() {	# dev name dir: name の頭で mount の仕方を選ぶ
 	case $2 in
+	big)	$B/tunefs -l 8m /dev/r$1 > $F 2>&1; echo "T big tunefs -l exit $? $(tail -1 $F)"
+		mnt $1 "-o log" $3 $2 ;;
 	*log*)	mnt $1 "-o log" $3 $2 ;;
 	*up*)	mnt $1 "-r" $3 $2-ro || return 1
 		sf $1 $2-ro
@@ -25,7 +27,11 @@ sujc)
 	for x in $names; do
 		n=$((n + 1)); d=ld${n}d
 		sf $d $x-before
-		how $d $x /mnt || continue
+		if ! how $d $x /mnt; then
+			$B/fsck_ffs -p /dev/r$d > $F 2>&1; r=$?
+			head -4 $F | sed "s/^/T $x refused, -p | /"; echo "T $x refused, fsck -p exit $r"
+			sf $d $x-after; continue
+		fi
 		mount | grep ' /mnt ' | sed "s/^/T $x | /"
 		work /mnt; sync; sf $d $x-mounted
 		case $x in

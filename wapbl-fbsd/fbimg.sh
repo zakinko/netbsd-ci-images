@@ -27,3 +27,8 @@ r=0; fsck_ffs -p /dev/$m > n.txt 2>&1 || r=$?
 head -12 n.txt | sed 's/^/J sjc -p | /'; echo "J sjc fsck -p exit $r"
 r=0; fsck_ffs -fn /dev/$m > n.txt 2>&1 || r=$?; echo "J sjc fsck -fn exit $r $(grep -vE '^\*\*|files,|^$' n.txt | head -3 | tr '\n' ';')"
 mdconfig -d -u $m; rm c.img
+# soft updates だけで落ち、fsck の前に rw で mount された形 (FS_UNCLEAN が残る)
+mk un 96m -O2 -U; i=0; while [ $i -lt 300 ]; do mkdir /mnt/seed/d$i; i=$((i + 1)); done
+cp img/un.img img/uncl.img; umount /mnt; mdconfig -d -u $m; rm img/un.img
+m=$(mdconfig -a -t vnode -f img/uncl.img); mount /dev/$m /mnt; umount /mnt; fl uncl
+./sbf img/uncl.img | grep -E '^(flags|clean)' | tr '\n' ' ' | sed 's/^/J uncl sbf /'; echo; mdconfig -d -u $m
