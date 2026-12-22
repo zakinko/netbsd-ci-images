@@ -1,0 +1,41 @@
+#!/bin/sh
+# Look at volumes written on Linux: dfly-check.sh DIR
+# For NAME.img.zst: NAME.want.LABEL is the list each label must match,
+# NAME.acks the promises of a cut volume, keep.ref its untouched files.
+h=$(cd $(dirname $0) && pwd); . $h/dfly-lib.sh; cd $1; rc=0
+bad() { echo "!! $*"; rc=1; }
+# The other volume headers may name blocks that have been used again since,
+# so the verdict is the newest one's and the rest is only told.
+look() {
+	fsck_hammer2 -b /dev/vn0 > $1 2>&1 && echo "$2 ok" || { bad "$2: $?"; grep -iE 'err|fail|mismatch|bad' $1 | head -8; }
+	fsck_hammer2 /dev/vn0 > $1.all 2>&1 || echo "   ($2 with the older headers: $?)"
+}
+for z in *.img.zst; do
+	n=${z%.img.zst}; echo "== $n"
+	unz $z $W/x.img; vnconfig -c vn0 $W/x.img || { bad "$n vn"; continue; }
+	look $n.fsck1 fsck
+	for w in $n.want.*; do
+		[ -f $w ] || continue
+		l=${w##*.}
+		mount_hammer2 /dev/vn0@$l /mnt/a || { bad "$n@$l does not mount"; continue; }
+		man /mnt/a $n.dfgot.$l; echo "-- $n@$l"
+		$py $h/manifest.py diff $w $n.dfgot.$l || rc=1
+		umount /mnt/a
+	done
+	mount_hammer2 /dev/vn0@TEST /mnt/a || { bad "$n does not mount"; vnconfig -u vn0; rm -f /var/h2/x.img; continue; }
+	if [ -f $n.acks ]; then
+		$py $h/crashck.py /mnt/a/crash $n.acks || bad "$n promises"
+		man /mnt/a/keep $W/k; $py $h/manifest.py diff keep.ref $W/k || bad "$n keep"
+	fi
+	mkdir /mnt/a/from-dfly; dd if=/dev/random of=/mnt/a/from-dfly/x bs=1m count=60 2>/dev/null || echo "write refused: $(df -k /mnt/a | tail -1)"
+	hammer2 bulkfree /mnt/a > $W/bf 2>&1 || bad "$n bulkfree"
+	tail -12 $W/bf
+	hammer2 bulkfree /mnt/a > $W/bf 2>&1 || bad "$n bulkfree"
+	man /mnt/a $W/m2; df -k /mnt/a | tail -1
+	umount /mnt/a || bad "$n umount"
+	if [ -f $n.want.TEST ]; then $py $h/manifest.py diff $n.want.TEST $W/m2 '' from-dfly || rc=1; fi
+	look $n.fsck2 "fsck after writing"
+	vnconfig -u vn0; rm -f /var/h2/x.img
+done
+echo "== kernel"; dmesg | grep -iE 'hammer2|chain|panic|CHECK' | sort | uniq -c | sort -rn | head -40
+exit $rc

@@ -1,0 +1,25 @@
+# vdb an empty 4G volume made on DragonFly.  Fill it, look, free, fill again.
+. /h2/lib.sh
+load $H2KO
+mnt /dev/vdb@TEST || exit 1
+mkdir $M/f /t/l
+for i in 1 2 3 4; do python3 $H/fill.py $M/f $i A /t/l & done; wait %1 %2 %3 %4
+df -k $M | tail -1
+timeout 300 sync; echo "sync $?"
+python3 $H/fillck.py $M/f /t/l || rcall=1
+note "remount while full"
+umnt || exit 1; mnt /dev/vdb@TEST || exit 1
+python3 $H/fillck.py $M/f /t/l || rcall=1
+note "remove while full"
+ls $M/f | awk 'NR % 2 || /^A1/' > /t/l/gone
+(cd /mnt/h2/f && xargs rm < /t/l/gone) || bad "rm while full"; echo "removed $(wc -l < /t/l/gone)"
+sync; timeout 1200 hammer2 -s $M bulkfree $M > /dev/null 2>&1 || bad bulkfree
+timeout 1200 hammer2 -s $M bulkfree $M > /dev/null 2>&1 || bad bulkfree
+df -k $M | tail -1
+note "fill again"
+python3 $H/fill.py $M/f 5 B /t/l; python3 $H/fill.py $M/f 6 B /t/l
+python3 $H/fillck.py $M/f /t/l || rcall=1
+umnt || exit 1; mnt /dev/vdb@TEST || exit 1
+python3 $H/fillck.py $M/f /t/l || rcall=1
+man $M /host/lx.fill; umnt; rmmod hammer2 || bad rmmod
+exit $rcall

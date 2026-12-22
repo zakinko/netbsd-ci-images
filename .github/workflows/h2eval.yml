@@ -1,0 +1,192 @@
+# A third party's Linux module for HAMMER2 against DragonFly BSD itself.
+#
+# The module is built and loaded only in a qemu guest that has no network;
+# its source is fetched by commit and nothing in it is run on the runner.
+name: h2eval
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenes:
+        description: 'JSON list of read, write, fill, kill, cut'
+        default: '["read","write","fill","kill","cut"]'
+      kernels:
+        description: 'JSON list of kasan, plain'
+        default: '["kasan","plain"]'
+      seed:
+        default: '1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: h2eval-${{ github.run_id }}
+
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        v: ${{ fromJSON(inputs.kernels) }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - id: c
+        uses: actions/cache@v4
+        with:
+          path: env
+          key: h2eval-kernel-${{ matrix.v }}-${{ hashFiles('h2eval/kernel.sh', 'h2eval/pins.sh') }}
+      - if: steps.c.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get -q update; sudo apt-get -qy install flex bison libelf-dev libssl-dev bc zstd
+          h2eval/kernel.sh ${{ matrix.v }} env
+      - uses: actions/upload-artifact@v4
+        with: { name: 'kernel-${{ matrix.v }}', path: env, include-hidden-files: true, compression-level: 0 }
+
+  utils:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - id: c
+        uses: actions/cache@v4
+        with:
+          path: env
+          key: h2eval-utils-${{ hashFiles('h2eval/utils.sh', 'h2eval/pins.sh') }}
+      - if: steps.c.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get -q update
+          sudo apt-get -qy install autoconf automake libtool-bin uuid-dev xfslibs-dev libaio-dev libacl1-dev libattr1-dev libfuse3-dev pkg-config zstd
+          h2eval/utils.sh env
+      - uses: actions/upload-artifact@v4
+        with: { name: utils, path: env, compression-level: 0 }
+
+  volumes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - id: c
+        uses: actions/cache@v4
+        with:
+          path: vol
+          key: h2eval-vol-${{ hashFiles('h2eval/dfly-make.sh', 'h2eval/gen.py', 'h2eval/manifest.py') }}
+      - if: steps.c.outputs.cache-hit != 'true'
+        uses: vmactions/dragonflybsd-vm@v1
+        with:
+          release: '6.4.2'
+          prepare: sh h2eval/dfly-pkg.sh
+          run: sh h2eval/dfly-make.sh vol
+      - uses: actions/upload-artifact@v4
+        with: { name: volumes, path: vol, compression-level: 0 }
+
+  module:
+    needs: [kernel, utils]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        v: ${{ fromJSON(inputs.kernels) }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: qemu
+        run: |
+          sudo apt-get -q update; sudo apt-get -qy install qemu-system-x86 zstd fuse3
+          sudo chmod 666 /dev/kvm; df -h / /mnt; qemu-system-x86_64 --version | head -1
+      - uses: actions/download-artifact@v4
+        with: { name: 'kernel-${{ matrix.v }}', path: env }
+      - uses: actions/download-artifact@v4
+        with: { name: utils, path: env }
+      - run: h2eval/mkroot.sh env
+      - name: build the module in the guest
+        run: |
+          mkdir -p share/src; . h2eval/pins.sh
+          curl -fsSL https://codeload.github.com/jdmanring/linux_hammer2/tar.gz/$H2_SHA | tar xz -C share/src --strip-components 1
+          cp h2eval/job-build.sh share/job.sh
+          h2eval/qemu.sh env share 1500; r=$?; cat share/job.log; exit $r
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: module-${{ matrix.v }}
+          path: |
+            share/*.ko
+            share/*.log
+
+  linux:
+    needs: [module, volumes]
+    if: ${{ !cancelled() && needs.volumes.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        v: ${{ fromJSON(inputs.kernels) }}
+        scene: ${{ fromJSON(inputs.scenes) }}
+    name: ${{ matrix.scene }} (${{ matrix.v }})
+    env:
+      # The assertions with KASAN, the module as shipped on the plain kernel.
+      KO: ${{ matrix.v == 'kasan' && 'inv' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: qemu
+        run: |
+          sudo apt-get -q update; sudo apt-get -qy install qemu-system-x86 zstd fuse3
+          sudo chmod 666 /dev/kvm; df -h / /mnt
+      - uses: actions/download-artifact@v4
+        with: { name: 'kernel-${{ matrix.v }}', path: env }
+      - uses: actions/download-artifact@v4
+        with: { name: utils, path: env }
+      - uses: actions/download-artifact@v4
+        with: { name: 'module-${{ matrix.v }}', path: share }
+      - uses: actions/download-artifact@v4
+        with: { name: volumes, path: vol }
+      - run: |
+          h2eval/mkroot.sh env
+          cp vol/df.* share/; echo ${{ inputs.seed }} > share/seed; mkdir -p out
+      - name: ${{ matrix.scene }}
+        run: h2eval/scene.sh ${{ matrix.scene }} ${{ inputs.seed }} 2>&1 | tee out/log.txt; exit ${PIPESTATUS[0]}
+      - if: always()
+        run: |
+          sudo chown -R $(id -u) share out
+          cp share/*.log share/lx.* share/fsx.* out/ 2>/dev/null; { echo '```'; tail -c 60000 out/log.txt; echo '```'; } >> $GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'out-${{ matrix.scene }}-${{ matrix.v }}', path: out, compression-level: 1 }
+
+  dragonfly:
+    needs: linux
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        v: ${{ fromJSON(inputs.kernels) }}
+        scene: ${{ fromJSON(inputs.scenes) }}
+        exclude:
+          - scene: read
+    name: ${{ matrix.scene }} on DragonFly (${{ matrix.v }})
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: 'out-${{ matrix.scene }}-${{ matrix.v }}', path: in }
+      - uses: vmactions/dragonflybsd-vm@v1
+        with:
+          release: '6.4.2'
+          prepare: sh h2eval/dfly-pkg.sh
+          run: |
+            sh h2eval/dfly-check.sh in > in/dragonfly.txt 2>&1; echo $? > in/dragonfly.rc; rm -f in/*.zst
+            cat in/dragonfly.txt; exit $(cat in/dragonfly.rc)
+      - if: always()
+        run: '{ echo "```"; tail -c 60000 in/dragonfly.txt; echo "```"; } >> $GITHUB_STEP_SUMMARY; find in -name "*.zst" -delete'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'dragonfly-${{ matrix.scene }}-${{ matrix.v }}', path: in }
