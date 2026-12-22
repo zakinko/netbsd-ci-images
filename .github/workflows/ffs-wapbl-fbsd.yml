@@ -6,9 +6,9 @@ name: FreeBSD の UFS に WAPBL (ffs-wapbl-fbsd)
 on:
   workflow_dispatch:
     inputs:
-      branch: { description: '試す branch (ctl 個前が対照)', type: string, default: 'ffs-wapbl-fbsd-v13' }
+      branch: { description: '試す branch (ctl 個前が対照)', type: string, default: 'ffs-wapbl-fbsd-v14' }
       ctl: { description: '対照は branch の何個前か', type: string, default: '1' }
-      base: { description: '道具を建てる土台は何個前か (cache の鍵)', type: string, default: '7' }
+      base: { description: '道具を建てる土台は何個前か (cache の鍵)', type: string, default: '8' }
       build_run: { description: '建てた run (空なら建てる)', type: string, default: '' }
       atf: { description: 'atf も回す', type: boolean, default: true }
       old: { description: '前からの試験 (vm fbw vm2 freebsd) も回す', type: boolean, default: true }
@@ -292,7 +292,7 @@ jobs:
               m=$(mdconfig -a -t vnode -f $i)
               echo "F $b $(dumpfs /dev/$m | grep -E '^flags')"
               r=0; fsck_ffs -n -f /dev/$m > n.txt 2>&1 || r=$?
-              echo "F $b fsck -fn exit $r, $(grep -cE 'INCORRECT|BAD|MISSING|UNREF|UNALLOC|WRONG|DUP|ZERO|PARTIALLY|CHECK.HASH' n.txt) complaints $(grep -vE '^\*\*|files,|^$' n.txt | head -4 | tr '\n' ';')"
+              echo "F $b fsck -fn exit $r, $(grep -cE 'INCORRECT|BAD|MISSING|UNREF|UNALLOC|WRONG|DUP|ZERO|PARTIALLY|LINK COUNT|CHECK.HASH' n.txt) complaints $(grep -vE '^\*\*|files,|^$' n.txt | head -4 | tr '\n' ';')"
               if mount -o ro /dev/$m /mnt 2> m.txt; then echo "F $b ro mount ok: $(ls /mnt | tr '\n' ' ')"; umount /mnt; else echo "F $b ro mount FAILED $(cat m.txt)"; fi
               mdconfig -d -u $m
             done

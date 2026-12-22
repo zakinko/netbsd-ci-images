@@ -11,7 +11,7 @@ at() { m=$(mdconfig -a -t vnode -f $1); }
 dt() { mdconfig -d -u $m; }
 fsckfn() {
 	r=0; fsck_ffs -f -n /dev/$m > n.txt 2>&1 || r=$?
-	echo "$1 fsck -fn exit $r, $(grep -cE 'INCORRECT|BAD|MISSING|UNREF|UNALLOC|WRONG|DUP|ZERO|PARTIALLY|CHECK.HASH' n.txt) complaints $(grep -vE '^\*\*|files,|^$|DIRECTORY DEPTH' n.txt | head -4 | tr '\n' ';')"
+	echo "$1 fsck -fn exit $r, $(grep -cE 'INCORRECT|BAD|MISSING|UNREF|UNALLOC|WRONG|DUP|ZERO|PARTIALLY|LINK COUNT|CHECK.HASH' n.txt) complaints $(grep -vE '^\*\*|files,|^$|DIRECTORY DEPTH' n.txt | head -4 | tr '\n' ';')"
 }
 mrw() {	# label
 	if mount /dev/$m /mnt 2> e.txt; then
@@ -39,7 +39,7 @@ for z in "$@"; do
 	echo "$L fsck -p exit $r ($(wc -l < n.txt | tr -d ' ') lines) journal: $(suj n.txt)"
 	echo "$L flags after -p: $(fl)"
 	if [ $r != 0 ]; then
-		r=0; fsck_ffs -y /dev/$m > n.txt 2>&1 || r=$?; echo "$L fsck -y exit $r"; echo "$L flags after -y: $(fl)"
+		r=0; fsck_ffs -y /dev/$m > n.txt 2>&1 || r=$?; echo "$L fsck -y exit $r $(grep -iE 'rerun|MARKED' n.txt | tr '\n' ';')"; r=0; fsck_ffs -y /dev/$m > n.txt 2>&1 || r=$?; echo "$L second fsck -y exit $r $(grep -vE '^\*\*|files,|^$' n.txt | head -3 | tr '\n' ';')"; echo "$L flags after -y: $(fl)"
 	fi
 	fsckfn "$L"
 	cp w.img st/${b%%-*}-fb-${b##*-}.img
