@@ -17,7 +17,7 @@ jobs:
       - if: steps.c.outputs.cache-hit != 'true'
         run: |
           sudo apt-get -q update >/dev/null; sudo apt-get -qy install libelf-dev bc bison flex >/dev/null
-          mkdir -p work k; curl -sSfL https://github.com/torvalds/linux/archive/refs/tags/v7.4-rc6.tar.gz | tar xz --strip-components=1 -C k; cd k
+          mkdir -p work; T=v7.4-rc6; for u in https://github.com/torvalds/linux.git https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux; do rm -rf k; git clone -q --depth 1 -b $T $u k && break; sleep 20; done; cd k
           export KBUILD_BUILD_USER=ci KBUILD_BUILD_HOST=ci; make -s x86_64_defconfig kvm_guest.config
           ./scripts/kconfig/merge_config.sh -m .config ../lab/frag >/dev/null; make -s olddefconfig; grep -E 'CONFIG_(MD_|DLM|DM_LOG|BLK_DEV_(LOOP|IO_TR))' .config
           make -s -j$(nproc) bzImage 2>&1 | tail -30; cp arch/x86/boot/bzImage ../work/
