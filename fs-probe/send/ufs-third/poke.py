@@ -21,9 +21,11 @@ cmd, img = sys.argv[1:3]
 f = open(img, 'r+b')
 for sb in (65536, 8192):
     f.seek(sb + 1372)
-    if struct.unpack('<I', f.read(4))[0] in (0x19540119, 0x011954):
+    magic = struct.unpack('<I', f.read(4))[0]
+    if magic in (0x19540119, 0x011954):
         break
-ufs2 = sb == 65536
+# makefs 20190105 puts the UFS2 superblock at 8192, so go by the magic
+ufs2 = magic == 0x19540119
 def rd(o, n):
     f.seek(o); return f.read(n)
 def u32(o):

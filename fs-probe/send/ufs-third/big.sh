@@ -1,11 +1,11 @@
 #!/bin/sh
 # 2 TiB 余りの UFS2 を disk として受け取って、2^32 fragment より先の cg を読み書きする。
-#   big.sh <host が数えた値の file> <9p 越しの同じ image>
-# 結果は "R: " で始まる行。
+#   big.sh <host が数えた値の file> <9p 越しの同じ image> <結果の file>
+# 結果は "R: " で始まる行を標準出力と結果の file へ (console は先頭を落とすことがある)。
 here=$(cd "$(dirname "$0")" && pwd)
 . "$1"			# hsize hsb hcgl l ncg ipg fpg fsum
-nine=$2
-say() { echo "R: $*"; }
+nine=$2 res=$3
+say() { echo "R: $*"; echo "R: $*" >> $res; }
 poke() { python3 $here/poke.py "$@"; }
 w=/run/w; mkdir -p $w && mount -t tmpfs -o size=1g none $w && mkdir -p $w/m; m=$w/m
 d=$(readlink -f /dev/disk/by-id/*virtme_disk_big 2>/dev/null | head -1)
@@ -14,7 +14,7 @@ if [ ! -b "$d" ]; then
 		[ $(($(cat $b/size) * 512)) = "$hsize" ] && d=/dev/${b##*/}
 	done
 fi
-say "disk $d"; ls -l /dev/disk/by-id/ 2>&1 | sed 's/^/R:   /'
+say "disk $d"; ls /sys/block | tr '\n' ' ' | sed 's/^/R:   /'; echo
 [ -b "$d" ] || { say "no disk"; exit 0; }
 gs=$(blockdev --getsize64 $d)
 gsb=$(poke get $d | cut -d' ' -f1-3); gcg=$(poke cgmagic $d $l)

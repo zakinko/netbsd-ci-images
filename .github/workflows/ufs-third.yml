@@ -76,6 +76,9 @@ jobs:
           echo '8eccb0ea343d45091b105dd34cfffcf9438bee07  makefs_20190105.orig.tar.gz' | sha1sum -c
           tar xzf makefs_20190105.orig.tar.gz; B=$HOME/makefs/src
           sed -i 's/((daddr_t)((fs)->fs_fpg \* (c)))/((daddr_t)(fs)->fs_fpg * (c))/' $B/sys/ufs/ffs/fs.h
+          # UFS2 の superblock を 8192 でなく 65536 に置く (Linux の ufstype=ufs2 は 65536 しか見ない)
+          sed -i 's|^#if 0 /\* XXX makefs is used for small filesystems. \*/|#if 1|' $B/usr.sbin/makefs/ffs/mkfs.c
+          grep -n -A1 '^#if 1' $B/usr.sbin/makefs/ffs/mkfs.c | grep SBLOCK_UFS2
           grep -n 'define.cgbase(fs, c).((daddr_t)(fs)->fs_fpg' $B/sys/ufs/ffs/fs.h
           ( cd $B/usr.sbin/makefs
             export CPPFLAGS="-include $P/makefs-glue.h" CFLAGS=-O2
@@ -165,13 +168,15 @@ jobs:
           { echo "hsize=$(stat -c %s $HOME/big0.img)"; echo "hsb='$1 $2 $3'"; echo "hcgl=$(python3 $P/poke.py cgmagic $HOME/big0.img $l)"
             echo "l=$l ncg=$ncg ipg=$ipg fpg=$fpg fsum=$(sha256sum $HOME/tree/f | cut -c1-16)"; } > out/hostvals
           cat out/hostvals
+          python3 -c "import struct,sys; f=open(sys.argv[1],'rb'); [print(o, hex(struct.unpack('<I', (f.seek(o+1372), f.read(4))[1])[0])) for o in (8192, 65536)]" $HOME/big0.img
           for k in ${{ inputs.kernels }}; do
+            : > out/$k-big.res
             cp --sparse=always $HOME/big0.img $HOME/big.img
             cp --sparse=always $HOME/big0.img out/img/big9.img
             r=0
             timeout 600 vng -v --run $HOME/bz-$k --user root --memory 2G --cpus 2 --append kasan_multi_shot --rwdir=$PWD/out \
-              --disk $HOME/big.img -- sh $P/big.sh $PWD/out/hostvals $PWD/out/img/big9.img < /dev/null > out/log/$k-big.log 2>&1 || r=$?
-            { echo "## $k big (exit $r)"; grep -a '^R: ' out/log/$k-big.log | cut -c1-220
+              --disk $HOME/big.img -- sh $P/big.sh $PWD/out/hostvals $PWD/out/img/big9.img $PWD/out/$k-big.res < /dev/null > out/log/$k-big.log 2>&1 || r=$?
+            { echo "## $k big (exit $r)"; cat out/$k-big.res
               echo "   KASAN $(grep -ac 'BUG: KASAN' out/log/$k-big.log) UBSAN $(grep -ac 'UBSAN:' out/log/$k-big.log) Oops $(grep -acE 'Oops:|general protection|BUG: unable|BUG: kernel NULL' out/log/$k-big.log)"
               grep -aE 'ufs|UFS|BUG|Oops|RIP:|I/O error|beyond end' out/log/$k-big.log | grep -av '^R: ' | grep -avE 'Linux version|Command line' | head -12 | cut -c1-200 | sed 's/^/    | /'
             } | tee -a out/$k.txt
