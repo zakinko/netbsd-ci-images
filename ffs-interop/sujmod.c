@@ -38,7 +38,7 @@ int main(int c, char **v) {
 	else if (!strcmp(m, "stale")) { *u64(sb + 1208) = mt + 1; sbd = 1; }
 	else if (!strcmp(m, "none")) for (size_t i = 0; i < n; i++) *u64(seg[i] + 24) = mt - 1;
 	else if (!strcmp(m, "snap")) { *u32(sb + 1116) = 9; sbd = 1; }
-	else if (!strcmp(m, "rand")) for (int i = 0; i < 20 && n; i++) { size_t s = seg[random() % n]; im[s + random() % unit] ^= 1 << random() % 8; }
+	else if (!strcmp(m, "rand")) for (int i = 0; i < 20 && n; i++) { size_t s; do s = seg[random() % n]; while (*u64(s) < old); im[s + random() % unit] ^= 1 << random() % 8; }
 	if (sbd && *u32(sb + 1312) & 0x200) { *u32(sb + 1304) = 0; *u32(sb + 1304) = crc(im + sb, *u32(sb + 104)); }
 	puts(r || !want ? "ok" : "NOT FOUND"); rewind(f); return fwrite(im, 1, sz, f) != sz || fclose(f);
 }
