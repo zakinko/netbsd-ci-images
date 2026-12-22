@@ -1,0 +1,167 @@
+name: FreeBSD の UFS の残りの直し (ffs-fbsd-interop)
+# FreeBSD 15.0 が作った image を NetBSD が rw で使い、また FreeBSD が見る。
+# link 数、di_modrev、64bit quota、ACL、TRIM、UNCLEAN、fs_clean と softdep、log の
+# 大きさ、tunefs -n disable、snapshot。対照 (ctl) は branch の inputs.ctl 個前。
+on:
+  workflow_dispatch:
+    inputs:
+      branch: { description: '試す branch', type: string, default: 'ffs-fbsd-interop-v1' }
+      ctl: { description: '対照の ref (origin の branch 名か commit)', type: string, default: 'ffs-wapbl-fbsd-v15' }
+      toolskey: { description: '道具の cache の鍵の commit', type: string, required: true }
+      build_run: { description: '建てた run (空なら建てる)', type: string, default: '' }
+      img_run: { description: 'image を作った run (空なら作る)', type: string, default: '' }
+permissions: { contents: read, actions: read }
+concurrency: { group: "ffs-fbsd-interop-${{ inputs.branch }}", cancel-in-progress: true }
+jobs:
+  img:
+    if: inputs.img_run == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: vmactions/freebsd-vm@v1
+        with: { release: "15.0", run: "sh ffs-interop/fbimg.sh" }
+      - uses: actions/upload-artifact@v4
+        with: { name: interop-img, path: img, if-no-files-found: error, retention-days: 14 }
+
+  build:
+    if: inputs.build_run == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - run: |
+          sudo apt-get -q update; sudo apt-get -qy install zlib1g-dev
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          git clone -q --filter=blob:none -b ${{ inputs.branch }} https://github.com/zakinko/NetBSD-src.git $HOME/src
+          git -C $HOME/src fetch -q --filter=blob:none origin ${{ inputs.ctl }}:refs/heads/ctl-ref
+      - uses: actions/cache/restore@v4
+        id: tools
+        with: { path: ~/tools, key: 'netbsd-tools-gcc-amd64-ck-${{ inputs.toolskey }}' }
+      - name: 道具
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          cd $HOME/src; git checkout -q ${{ inputs.toolskey }}
+          ./build.sh -U -u -m amd64 -j4 -O $HOME/obj -T $HOME/tools -D $HOME/dest tools > $HOME/tools.log 2>&1 || { tail -60 $HOME/tools.log; exit 1; }
+      - uses: actions/cache/save@v4
+        if: steps.tools.outputs.cache-hit != 'true'
+        with: { path: ~/tools, key: 'netbsd-tools-gcc-amd64-ck-${{ inputs.toolskey }}' }
+      - name: ctl と v1
+        run: |
+          cd $HOME/src
+          DEST=$HOME/dest; mkdir -p $DEST $GITHUB_WORKSPACE/out
+          for SNAP in $(curl --retry 8 --retry-all-errors --retry-delay 30 -fsSL https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/ | grep -oE '20[0-9]{12}Z' | sort -ur); do
+            curl -fsI https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/$SNAP/amd64/binary/sets/tests.tar.xz >/dev/null 2>&1 && break
+          done
+          echo $SNAP > $GITHUB_WORKSPACE/out/snap
+          for s in base comp; do curl --retry 8 --retry-all-errors --retry-delay 30 -sSfL https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/$SNAP/amd64/binary/sets/$s.tar.xz | tar -xJf - -C $DEST; done
+          chmod -R u+w $DEST/usr/include
+          rc=0
+          for v in ctl v1; do
+            case $v in ctl) git checkout -q ctl-ref ;; v1) git checkout -q ${{ inputs.branch }} ;; esac
+            git log -1 --format="$v %H %s"
+            D=$GITHUB_WORKSPACE/out/$v; mkdir -p $D/lib
+            for k in GENERIC NOWAPBL; do
+              printf 'include "arch/amd64/conf/GENERIC"\nno options WAPBL\n' > sys/arch/amd64/conf/NOWAPBL
+              ./build.sh -U -u -V BUILDID= -m amd64 -j4 -O $HOME/obj.$v -T $HOME/tools -D $HOME/dest -V NOGCCERROR=yes kernel=$k > $HOME/k.log 2>&1 || { grep -E 'error' $HOME/k.log | head -20; tail -30 $HOME/k.log; exit 1; }
+              grep -E 'warning:' $HOME/k.log | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort -u > $HOME/kw.$k.$v
+              [ $v != v1 ] || { echo "new $k kernel warnings: $(comm -13 $HOME/kw.$k.ctl $HOME/kw.$k.$v | wc -l)"; comm -13 $HOME/kw.$k.ctl $HOME/kw.$k.$v; }
+              [ $k != GENERIC ] || cp $HOME/obj.$v/sys/arch/amd64/compile/GENERIC/netbsd $D/
+              rm -rf $HOME/obj.$v/sys/arch/amd64/compile
+            done
+            git clean -fdxq sbin usr.sbin lib distrib sys/rump sys/modules
+            cp -f sys/ufs/ufs/*.h $DEST/usr/include/ufs/ufs/; cp -f sys/ufs/ffs/*.h $DEST/usr/include/ufs/ffs/
+            touch $HOME/stamp.$v; sleep 1
+            L="lib/libquota sbin/fsck_ffs sbin/fsdb sbin/tunefs usr.sbin/dumpfs usr.sbin/quotacheck usr.sbin/quotaon"
+            [ $v = v1 ] && L="$L sbin/resize_ffs sbin/fsirand sbin/dump sbin/restore sbin/newfs usr.sbin/makefs usr.sbin/edquota usr.sbin/repquota usr.sbin/pstat usr.sbin/quot sys/rump/fs/lib/libffs sys/modules/ffs distrib/utils/x_fsck_ffs"
+            for d in $L; do
+              r=0; (cd $d && $HOME/tools/bin/nbmake-amd64 -j4 MKMAN=no dependall) > $HOME/l 2>&1 || r=$?
+              grep -E 'warning:|error:' $HOME/l | sort -u || true
+              [ $r = 0 ] || { grep -vE '^\s|^---|^#' $HOME/l | tail -25 | cut -c1-300; rc=1; }
+              echo "BUILD $v $d exit $r"
+            done
+            for b in sbin/fsck_ffs sbin/fsdb sbin/tunefs usr.sbin/dumpfs usr.sbin/quotacheck usr.sbin/quotaon; do
+              f=$(find $b $HOME/obj.$v -path "*$b/*" -name $(basename $b) -type f -perm -u+x -newer $HOME/stamp.$v 2>/dev/null | head -1)
+              [ -n "$f" ] || { echo "no $b"; rc=1; continue; }
+              cp $f $D/
+            done
+            f=$(find lib/libquota $HOME/obj.$v -name 'libquota.so.*.*' -type f -newer $HOME/stamp.$v | head -1); cp $f $D/lib/; n=$(basename $f); cp $f $D/lib/${n%.*}
+            sha256sum $D/* 2> /dev/null || true
+          done
+          exit $rc
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: interop-build, path: out, if-no-files-found: error, retention-days: 14 }
+
+  nb:
+    needs: [img, build]
+    if: ${{ !cancelled() && (needs.img.result == 'success' || inputs.img_run != '') && (needs.build.result == 'success' || inputs.build_run != '') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy: { fail-fast: false, matrix: { v: [ctl, v1] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: interop-build, path: in, run-id: '${{ inputs.build_run || github.run_id }}', github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@v4
+        with: { name: interop-img, path: img, run-id: '${{ inputs.img_run || github.run_id }}', github-token: '${{ github.token }}' }
+      - env: { v: '${{ matrix.v }}' }
+        run: |
+          sudo apt-get -q update; sudo apt-get -qy install qemu-system-x86 e2fsprogs; sudo chmod 666 /dev/kvm
+          mkdir res; for z in img/*.img.gz; do n=$(basename $z .gz); gunzip -c $z | dd of=img/$n bs=1M conv=sparse 2> /dev/null; rm $z; done
+          sh ffs-interop/root.sh $v
+          H="sh ffs-interop/host.sh"
+          put() { p=$1; shift; for x in "$@"; do s=${x%:*}; d=${x#*:}; cp --sparse=always img/$s.img res/$v-$p$d.img; done; }
+          names() { p=$1; shift; for x in "$@"; do echo res/$v-$p${x#*:}.img; done; }
+          truncate -s 96m img/nx.img; truncate -s 96m img/be.img
+          A="nl nl1 mr qt pa na ea nx tr"; put r- $A; echo "tr before $(du -k res/$v-r-tr.img | cut -f1)"
+          T=a $H $v run $(names r- $A); echo "T $v tr image KB after $(du -k res/$v-r-tr.img | cut -f1)" | tee -a c-$v-run-a.log
+          A="un un2 be sn s1 su sn:snl"; put r- $A; T=b $H $v run $(names r- $A)
+          A="su2 su1 pl2 pl1 nd ld lt le sn"; put k- $A; T=c $H $v kill $(names k- $A)
+          rm -f res/$v-r-nx.img res/$v-r-be.img img/*.img; gzip -1 res/*.img; ls -ls res
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'interop-nb-${{ matrix.v }}', retention-days: 14, path: "res\nc-*.log" }
+
+  fb:
+    needs: nb
+    if: ${{ !cancelled() && needs.nb.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy: { fail-fast: false, matrix: { v: [ctl, v1] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: 'interop-nb-${{ matrix.v }}', path: r }
+      - uses: actions/download-artifact@v4
+        with: { name: interop-img, path: img, run-id: '${{ inputs.img_run || github.run_id }}', github-token: '${{ github.token }}' }
+      - run: rm -f img/*.gz
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15.0"
+          run: |
+            sh ffs-interop/fbchk.sh run r/res/*-r-*.img.gz
+            sh ffs-interop/fbchk.sh kill r/res/*-k-*.img.gz
+            rm -rf r img
+      - uses: actions/upload-artifact@v4
+        with: { name: 'interop-fb-${{ matrix.v }}', path: st, if-no-files-found: error, retention-days: 14 }
+
+  # FreeBSD が fsck と tunefs -n disable をした後の image を NetBSD が使って外す。
+  back:
+    needs: fb
+    if: ${{ !cancelled() && needs.fb.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy: { fail-fast: false, matrix: { v: [ctl, v1] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: interop-build, path: in, run-id: '${{ inputs.build_run || github.run_id }}', github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@v4
+        with: { name: 'interop-fb-${{ matrix.v }}', path: st }
+      - run: |
+          sudo apt-get -q update; sudo apt-get -qy install qemu-system-x86 e2fsprogs; sudo chmod 666 /dev/kvm
+          gunzip st/*.gz; sh ffs-interop/root.sh ${{ matrix.v }}
+          sh ffs-interop/host.sh ${{ matrix.v }} run st/${{ matrix.v }}-ndb.img
+          sudo rm -rf root r.raw in; gzip -1 st/*.img
+      - uses: vmactions/freebsd-vm@v1
+        with: { release: "15.0", copyback: false, run: "sh ffs-interop/fbchk.sh run st/*.img.gz" }
