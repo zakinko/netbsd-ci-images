@@ -1,0 +1,38 @@
+From 858dc2d42af9f7070e8cf8823eb0d0a405999a3b Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Tue, 22 Dec 2026 19:51:49 +0900
+Subject: [PATCH 3/7] ufs: refuse an fs_fpg of zero
+
+fs_fpg is the divisor of ufs_dtog() and ufs_dtogd(), which turn a
+fragment number into its cylinder group and the offset within it, and
+nothing checks it.  With 0 on UFS2, creating a file fails because no
+cylinder group loads, but appending to one that exists divides by zero
+in ufs_new_fragments().
+
+Refuse it at mount.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ufs/super.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/fs/ufs/super.c b/fs/ufs/super.c
+index 9ee555d4e1..df4eab4d7f 100644
+--- a/fs/ufs/super.c
++++ b/fs/ufs/super.c
+@@ -1296,6 +1296,12 @@ magic_found:
+ 		goto failed;
+ 	}
+ 
++	/* ufs_dtog() and ufs_dtogd() divide by it */
++	if (!uspi->s_fpg) {
++		pr_err("%s(): no fragments per cylinder group\n", __func__);
++		goto failed;
++	}
++
+ 	uspi->s_root_blocks = mul_u64_u32_div(uspi->s_dsize,
+ 					      uspi->s_minfree, 100);
+ 	if (uspi->s_minfree <= 5) {
+-- 
+2.54.0 (Apple Git-157)
+

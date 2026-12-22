@@ -1,0 +1,43 @@
+From d44dcf83cbfbb505b989e0b8880b82e9566847bd Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Tue, 22 Dec 2026 08:35:38 +0900
+Subject: [PATCH 1/7] ufs: refuse an fs_fmask that does not match fs_fsize
+
+ubh_bread_uspi() tests the size it is asked to read against fs_fmask
+and counts the buffer heads with fs_fshift, and get_usb_offset(),
+ubh_get_addr() and ubh_scanc() take the offset within a buffer as
+x & ~fs_fmask.  fs_fshift is checked against fs_fsize, fs_fmask is
+not.  With an fs_fmask of 0 the offset is not reduced at all and the
+maps of a cylinder group are read and written up to fs_cgsize bytes
+past the fragment their buffer holds; with a mask finer than the
+fragment, a superblock size that is not a whole number of fragments
+passes the test, fewer buffer heads are read than its parts need, and
+the mount dereferences a NULL one.
+
+Refuse an fs_fmask other than ~(fs_fsize - 1), as FreeBSD does at
+mount, before the superblock is read again with it.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ufs/super.c | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/fs/ufs/super.c b/fs/ufs/super.c
+index ec38782bf1..d1df491b75 100644
+--- a/fs/ufs/super.c
++++ b/fs/ufs/super.c
+@@ -1142,6 +1142,11 @@ magic_found:
+ 		       __func__, uspi->s_fshift, uspi->s_fsize);
+ 		goto failed;
+ 	}
++	if (uspi->s_fmask != ~(uspi->s_fsize - 1)) {
++		pr_err("%s(): fragment mask 0x%x does not match size %u\n",
++		       __func__, uspi->s_fmask, uspi->s_fsize);
++		goto failed;
++	}
+ 	if (uspi->s_fsize != block_size || uspi->s_sbsize != super_block_size) {
+ 		ubh_brelse_uspi(uspi);
+ 		ubh = NULL;
+-- 
+2.54.0 (Apple Git-157)
+

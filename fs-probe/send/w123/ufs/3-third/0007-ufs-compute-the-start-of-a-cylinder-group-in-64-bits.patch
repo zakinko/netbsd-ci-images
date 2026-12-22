@@ -1,0 +1,53 @@
+From 6765c30d2d333fd84a03821980699e6e3722a6ca Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Tue, 22 Dec 2026 19:51:49 +0900
+Subject: [PATCH 7/7] ufs: compute the start of a cylinder group in 64 bits
+
+ufs_cgbase() multiplies fs_fpg by the group number in 32 bits.  On a
+UFS2 filesystem of 2^32 fragments or more, 2 TiB with 512-byte
+fragments, the groups past that point wrap to fragments near the
+start.  ufs_inotofsba() widens ufs_cgimin() only after the wrap, so
+ufs_iget() reads the inodes of those groups from the wrong place on a
+read-only mount, and a read-write mount fails because the group
+headers it reads from the wrapped place are not cylinder groups.
+
+Do the multiplication in 64 bits, as the fragment numbers already are,
+and the one in ufs_alloc_fragments() that turns the bit it found back
+into a fragment number; once those groups load, that one would wrap
+in the same way.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ufs/balloc.c | 2 +-
+ fs/ufs/ufs_fs.h | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/fs/ufs/balloc.c b/fs/ufs/balloc.c
+index 91ba1c2df4..39eeef0398 100644
+--- a/fs/ufs/balloc.c
++++ b/fs/ufs/balloc.c
+@@ -688,7 +688,7 @@ succed:
+ 		ubh_sync_block(UCPI_UBH(ucpi));
+ 	ufs_mark_sb_dirty(sb);
+ 
+-	result += cgno * uspi->s_fpg;
++	result += (u64)cgno * uspi->s_fpg;
+ 	UFSD("EXIT3, result %llu\n", (unsigned long long)result);
+ 	return result;
+ }
+diff --git a/fs/ufs/ufs_fs.h b/fs/ufs/ufs_fs.h
+index b8dc354ae9..43c009e392 100644
+--- a/fs/ufs/ufs_fs.h
++++ b/fs/ufs/ufs_fs.h
+@@ -212,7 +212,7 @@ typedef __u16 __bitwise __fs16;
+  * Cylinder group macros to locate things in cylinder groups.
+  * They calc file system addresses of cylinder group data structures.
+  */
+-#define	ufs_cgbase(c)	(uspi->s_fpg * (c))
++#define	ufs_cgbase(c)	((u64)uspi->s_fpg * (c))
+ #define ufs_cgstart(c)	((uspi)->fs_magic == UFS2_MAGIC ?  ufs_cgbase(c) : \
+ 	(ufs_cgbase(c)  + uspi->s_cgoffset * ((c) & ~uspi->s_cgmask)))
+ #define	ufs_cgsblock(c)	(ufs_cgstart(c) + uspi->s_sblkno)	/* super blk */
+-- 
+2.54.0 (Apple Git-157)
+

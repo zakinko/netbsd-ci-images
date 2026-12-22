@@ -1,0 +1,49 @@
+From b51817c797892f2c7f553ed8aa7115a72102bc38 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Tue, 22 Dec 2026 19:51:49 +0900
+Subject: [PATCH 5/7] ufs: refuse a block past cg_nclusterblks in
+ ufs_clusteracct()
+
+ufs_clusteracct() caps its forward search at cg_nclusterblks and takes
+the distance from the block as the length of the cluster after it.
+When the block is not below cg_nclusterblks that length is negative,
+and the cluster summary is updated at a negative offset from
+cg_clustersumoff.  With cg_nclusterblks set to 0 in every group of a
+UFS2 image, the first blocks of a write overwrote the header of the
+cylinder group, and the write failed with "bad magic number on cg 0".
+A block further into the group gives an offset before the start of the
+group, which ubh_get_addr() turns into an index far past its buffer
+heads.  cg_nclusterblks comes from the disk, and even when it is right,
+nothing keeps a block past fs_size in the last group from being freed:
+the free paths check only that the group exists.
+
+Report the block and leave the cluster accounting alone when it is not
+below cg_nclusterblks.  Checking cg_nclusterblks at mount would not be
+enough, for the second reason.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ufs/balloc.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/fs/ufs/balloc.c b/fs/ufs/balloc.c
+index 29ce8a9fc8..91ba1c2df4 100644
+--- a/fs/ufs/balloc.c
++++ b/fs/ufs/balloc.c
+@@ -859,6 +859,13 @@ static void ufs_clusteracct(struct super_block * sb,
+ 	
+ 	if (uspi->s_contigsumsize <= 0)
+ 		return;
++	/* the cluster lengths below are counted up to c_nclusterblks */
++	if (blkno >= ucpi->c_nclusterblks) {
++		ufs_error(sb, "ufs_clusteracct",
++			  "block %u past the %u clusters of cg %u\n",
++			  blkno, ucpi->c_nclusterblks, ucpi->c_cgx);
++		return;
++	}
+ 
+ 	if (cnt > 0)
+ 		ubh_setbit(UCPI_UBH(ucpi), ucpi->c_clusteroff, blkno);
+-- 
+2.54.0 (Apple Git-157)
+
