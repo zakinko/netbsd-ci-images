@@ -301,7 +301,10 @@ fk -f -n x.img
 
 }
 # R1.. は査読の指摘の再現。対照は直す前の branch (workflow の ctl)。
-case $T in *" R"*) cc -O2 -I$P/v5/include -I$P/v5/src -o $P/sbp $P/sbp.c || echo "sbp did not build";; esac
+case $T in *" R"*)
+	for d in $P/v5 $P/v6; do [ -d $d/include ] && break; done
+	cc -O2 -I$d/include -I$d/src -o $P/sbp $P/sbp.c || echo "sbp did not build";;
+esac
 bad() { fsck_ffs -f -n $1 > k.out 2>&1; echo "fsck_ffs -f -n $1 rc=$? check-hash lines: $(grep -c 'CHECK HASH' k.out) other: $(q < k.out | grep -vE 'CHECK HASH|files,|^\*\*' | head -6 | tr '\n' ';')"; }
 want R1 && {
 echo "===== R1 resize_ffs shrinks it, then the inode check-hashes"
