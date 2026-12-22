@@ -5,8 +5,9 @@ def M(t):
     with ml: mark.w(t.encode().ljust(512,b'\0'),0)
 wr('/proc/sys/dev/raid/speed_limit_max',str(C.get('speed',200000))); wr('/proc/sys/dev/raid/speed_limit_min',str(min(1000,C.get('speed',1000))))
 sp=disks[n:] if C.get('spare') else []
-sh('yes | mdadm --create /dev/md0 --run --homehost=none --name=t --uuid=00112233:44556677:8899aabb:ccddeeff %s --raid-devices=%d %s %s'%(C['args'],n,'--spare-devices=%d'%len(sp) if sp else '',' '.join(disks[:n]+sp)))
+sh('yes | mdadm --create /dev/md0 --run --homehost=none --name=t --uuid=00112233:44556677:8899aabb:ccddeeff %s --raid-devices=%d %s %s'%(C['args'],n,'--write-journal=%s'%disks[n] if C.get('jr') else '--spare-devices=%d'%len(sp) if sp else '',' '.join(disks[:n]+sp)))
 wr(MD+'safe_mode_delay','0.020')
+if C.get('jmode'): wr(MD+'journal_mode',C['jmode'])
 if os.path.exists(MD+'bitmap/time_base'): wr(MD+'bitmap/time_base','1')
 size=int(rd('/sys/block/md0/size')); BL=[b*8 for b in range(0,size//8,max(1,size//8//C.get('blocks',96)))]
 stamp=lambda b,v:(b'B%06dV%07d\n'%(b,v))*256
