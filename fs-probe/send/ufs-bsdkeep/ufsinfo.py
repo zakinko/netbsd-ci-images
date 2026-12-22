@@ -59,6 +59,7 @@ def entries(ino):
 def lookup(path):
     ino = 2
     for c in path.strip('/').split('/'):
+        if not c: continue
         ino = next(n for n, m in entries(ino) if m == c)
     return ino
 def zero(b, o): return b[:o] + b'\0\0\0\0' + b[o + 4:]

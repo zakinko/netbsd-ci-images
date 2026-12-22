@@ -39,7 +39,7 @@ for i in $O/img/*.img; do
 	info hash $i; info sb $i
 	info ino $i meta1 meta2 meta3 new1 new2 new3 new4 nd1 nd2 nd3 nl old4
 	mnt $i ro && { lst | cmp -s - $O/$k-$b.sha && r "  read back same" || r "  READ BACK DIFFERS"; umount $M; }
-	r "  dmesg: $(dmesg -c | grep -iE 'ufs:|ufs_|KASAN|UBSAN|WARNING|BUG|Oops|lock|I/O error' | grep -viE 'locks held|loop' | head -4 | tr '\n' ' ')"
+	r "  dmesg: $(dmesg -c | grep -iE 'ufs:|ufs_|KASAN|UBSAN|WARNING|BUG|Oops|lock|I/O error' | grep -viE 'locks held|Command line|loop: module' | head -4 | tr '\n' ' ')"
 done
 # what is wrong on purpose, kernel with the check hashes only
 if [ -d $O/bad ] && [ $k != base ]; then
@@ -50,7 +50,7 @@ if [ -d $O/bad ] && [ $k != base ]; then
 		[ $(st) = rw ] || { mount -o remount,rw $M 2>/dev/null; r "  remount rw exit $? $(st)"; }
 		for n in 1 2 3; do mkdir $M/w$n && head -c 300000 /dev/urandom > $M/w$n/x; done 2>&1 | head -2
 		sync; r "  after writing $(st)"; umount $M
-		dmesg | grep -iE 'ufs|KASAN|UBSAN|BUG' | grep -v loop | head -4 | while read l; do r "    | $l"; done
+		dmesg | grep -iE 'ufs|KASAN|UBSAN|BUG' | grep -v 'Command line' | head -4 | while read l; do r "    | $l"; done
 		info hash $i
 	done
 fi

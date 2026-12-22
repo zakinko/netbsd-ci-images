@@ -1,4 +1,4 @@
-From c3fa1ccb96777dbe8503187288fa0166f5a7c9ad Mon Sep 17 00:00:00 2001
+From 6b4a2a1fc4296c7251a594fe8f14ea2b1a750eda Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
 Date: Wed, 23 Dec 2026 04:34:40 +0900
 Subject: [PATCH] ufs: keep the snapshots of FreeBSD and NetBSD
@@ -357,7 +357,7 @@ index 59856d15f..7705e2ea1 100644
  		       lock_buffer(bh);
 diff --git a/fs/ufs/snapshot.c b/fs/ufs/snapshot.c
 new file mode 100644
-index 000000000..4fe79cf4d
+index 000000000..44b5c5b61
 --- /dev/null
 +++ b/fs/ufs/snapshot.c
 @@ -0,0 +1,421 @@
@@ -690,8 +690,8 @@ index 000000000..4fe79cf4d
 +	/* Without anything after the last block it is of an old format. */
 +	if (!S_ISREG(mode) || !(flags & UFS_SF_SNAPSHOT) ||
 +	    (flags & UFS_SF_SNAPINVAL) ||
-+	    size >> uspi->s_bshift <= DIV_ROUND_UP_ULL(uspi->s_size,
-+						       uspi->s_fpb))
++	    size <= (u64)DIV_ROUND_UP_ULL(uspi->s_size, uspi->s_fpb) <<
++		    uspi->s_bshift)
 +		return false;
 +
 +	/* These are written without ufs_snap_copy(). */

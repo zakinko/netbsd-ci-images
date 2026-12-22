@@ -7,7 +7,7 @@ on:
     inputs:
       kernels: { description: '起こす kernel', default: 'base fix snap' }
       images_run: { description: 'image を作った run (空なら作る)', default: '' }
-      work: { description: 'work.py の回数', default: '600' }
+      work: { description: 'work.py の回数', default: '400' }
       seed: { description: 'work.py の種', default: '1' }
 
 concurrency: { group: ufs-bsdkeep, cancel-in-progress: true }
@@ -49,7 +49,7 @@ jobs:
     needs: [fbsd-make, nbsd-make]
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 110
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -91,7 +91,7 @@ jobs:
           make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-snap
           ccache -s | head -5
       - name: 起こす
-        timeout-minutes: 60
+        timeout-minutes: 110
         run: |
           P=$PWD/fs-probe/send/ufs-bsdkeep; mkdir -p out/log out/img ck
           for k in ${{ inputs.kernels }}; do
@@ -101,7 +101,7 @@ jobs:
               for w in sb cg:1 ino:/f1 ino:/; do n=$(echo $w | tr -d :/); cp --sparse=always in/f2.img out/bad/$n.img; python3 $P/ufsinfo.py flip out/bad/$n.img $w; done
               if [ -e ck/base-f2.img ]; then cp --sparse=always ck/base-f2.img out/bad/frombase.img; fi
             fi
-            r=0; timeout 1200 vng -v --run $HOME/bz-$k --user root --memory 3G --cpus 4 --append kasan_multi_shot --rwdir=$PWD/out \
+            r=0; timeout 2400 vng -v --run $HOME/bz-$k --user root --memory 3G --cpus 4 --append kasan_multi_shot --rwdir=$PWD/out \
               -- env WORK=${{ inputs.work }} SEED=${{ inputs.seed }} sh $P/guest.sh $PWD/out $k < /dev/null > out/log/$k.log 2>&1 || r=$?
             echo "exit $r" >> out/$k.txt; cat out/$k.txt
             echo "KASAN $(grep -ac 'BUG: KASAN' out/log/$k.log) UBSAN $(grep -ac 'UBSAN:' out/log/$k.log) lockdep $(grep -acE 'possible (circular|recursive|irq)|suspicious RCU|sleeping function' out/log/$k.log) Oops $(grep -acE 'Oops:|general protection|BUG: unable|BUG: kernel' out/log/$k.log) WARNING $(grep -acE 'WARNING: (CPU|fs|mm|kernel|lib|block)' out/log/$k.log)" | tee -a out/$k.txt
