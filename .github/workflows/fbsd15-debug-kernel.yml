@@ -1,0 +1,21 @@
+# FreeBSD 15.0 amd64 kernel with INVARIANTS and WITNESS, unmodified source.
+name: fbsd15-debug-kernel
+on:
+  push:
+    branches: [fbsd15-debug-kernel]
+concurrency:
+  group: fbsd15-debug-kernel
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15.0"
+          usesh: true
+          run: sh build.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: kernel, path: out, if-no-files-found: error, retention-days: 30 }
