@@ -33,6 +33,12 @@ for z in *.img.zst; do
 	dmesg | tail -30 | grep -E 'ERR\(0[01]\)' | tail -2 | sed 's/^/   freemap: /'
 	hammer2 bulkfree /mnt/a > $W/bf 2>&1 || bad "$n bulkfree"
 	man /mnt/a $W/m2; df -k /mnt/a | tail -1
+	if [ $n = f ]; then	# filled on Linux: fill what is left, then remove
+		i=0; while dd if=/dev/random of=/mnt/a/from-dfly/y$i bs=1m count=60 2>/dev/null; do i=$((i + 1)); [ $i -lt 100 ] || break; done
+		df -k /mnt/a | tail -1; ls /mnt/a/f | wc -l
+		(cd /mnt/a/f && ls | xargs rm) 2>&1 | head -3; sync
+		echo "rm on a full volume, on DragonFly: $(ls /mnt/a/f | wc -l) files left"
+	fi
 	umount /mnt/a || bad "$n umount"
 	if [ -f $n.want.TEST ]; then $py $h/manifest.py diff $n.want.TEST $W/m2 '' from-dfly || rc=1; fi
 	look $n.fsck2 "fsck after writing"

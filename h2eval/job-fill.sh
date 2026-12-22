@@ -12,7 +12,22 @@ umnt || exit 1; mnt /dev/vdb@TEST || exit 1
 python3 $H/fillck.py $M/f /t/l || rcall=1
 note "remove while full"
 ls $M/f | awk 'NR % 2 || /^A1/' > /t/l/gone
-(cd /mnt/h2/f && xargs rm < /t/l/gone) || bad "rm while full"; echo "removed $(wc -l < /t/l/gone)"
+try() { (cd /mnt/h2/f && xargs rm -f < /t/l/gone) 2>&1 | sed "s/'.*':/FILE:/" | sort | uniq -c
+	echo "$1: $(cd /mnt/h2/f && ls | grep -cxFf /t/l/gone) of $(wc -l < /t/l/gone) still there"; }
+try "rm while full"
+[ $(cd /mnt/h2/f && ls | grep -cxFf /t/l/gone) = 0 ] || {
+	bad "rm while full"
+	# DragonFly lets a full volume be emptied.  See what does here.
+	x=$(head -1 /t/l/gone)
+	truncate -s 0 $M/f/$x; echo "truncate: $?"
+	umnt; mnt /dev/vdb@TEST || exit 1
+	try "after a remount"
+	timeout 1200 hammer2 -s $M bulkfree $M > /dev/null 2>&1; echo "bulkfree: $?"
+	try "after bulkfree"
+	hammer2 -s $M emergency-mode-enable $M; echo "emergency mode: $?"
+	try "in emergency mode"
+	hammer2 -s $M emergency-mode-disable $M
+}
 sync; timeout 1200 hammer2 -s $M bulkfree $M > /dev/null 2>&1 || bad bulkfree
 timeout 1200 hammer2 -s $M bulkfree $M > /dev/null 2>&1 || bad bulkfree
 df -k $M | tail -1
