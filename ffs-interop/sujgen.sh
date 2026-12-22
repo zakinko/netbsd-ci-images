@@ -10,15 +10,15 @@ load() {	# 種 作業 の組み合わせ。/mnt の下だけを触る
 	while :; do
 		i=$((i + 1)); j=$((i % 7))
 		mkdir -p $d/a$j/b/c/d || return
-		dd if=/dev/random of=$d/a$j/f$i bs=$((1000 + i * 137 % 50000)) count=$((1 + i % 5)) 2> /dev/null || return
-		dd if=/dev/random of=$d/big$j bs=32k count=$((20 + i % 40)) 2> /dev/null
+		yes "$s $i data" | dd of=$d/a$j/f$i iflag=fullblock bs=$((1000 + i * 137 % 50000)) count=$((1 + i % 5)) 2> /dev/null || return
+		yes "$s $i big" | dd iflag=fullblock of=$d/big$j bs=32k count=$((20 + i % 40)) 2> /dev/null
 		truncate -s $((i * 7919 % 900000)) $d/big$j
 		echo more >> $d/a$j/f$((i > 3 ? i - 3 : i))
 		ln $d/a$j/f$i $d/ln$i; mv $d/ln$i $d/a$j/b/mv$i; ln -s f$i $d/a$j/sl$i
 		[ $((i % 3)) != 0 ] || rm -f $d/a$j/f$((i - 2)) $d/a$(((i - 1) % 7))/f$((i - 1))
 		[ $((i % 5)) != 0 ] || mv $d/a$j $d/a$j.x && [ -d $d/a$j.x ] && rm -rf $d/a$j.x
 		[ $((i % 11)) != 0 ] || fsync $d/big$j
-		[ $((i % 13)) != 0 ] || { (exec 3<> $d/open$i; dd if=/dev/random bs=32k count=30 >&3 2> /dev/null; rm $d/open$i; sleep 30) & }
+		[ $((i % 13)) != 0 ] || { (exec 3<> $d/open$i; yes open | dd iflag=fullblock bs=32k count=30 >&3 2> /dev/null; rm $d/open$i; sleep 30) & }
 		[ $((i % 17)) != 0 ] || sync
 	done
 }
