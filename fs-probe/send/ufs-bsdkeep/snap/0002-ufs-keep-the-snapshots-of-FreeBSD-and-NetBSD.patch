@@ -1,6 +1,6 @@
-From f87f2f180b05fba910a6916f427e593ba9f38fc8 Mon Sep 17 00:00:00 2001
+From e2433fb076ae78ed1020d021e2e6d9f0d8bc2772 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Wed, 23 Dec 2026 05:29:17 +0900
+Date: Wed, 23 Dec 2026 06:13:49 +0900
 Subject: [PATCH] ufs: keep the snapshots of FreeBSD and NetBSD
 
 A snapshot is a file with a pointer for every block of the filesystem,

@@ -1,6 +1,6 @@
-From 1a4f23400b0c7544349eb262f4d115044fbf015b Mon Sep 17 00:00:00 2001
+From 5302f252bdd56a8782b3d8a1dd5ba24e1e52cf93 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Wed, 23 Dec 2026 05:29:17 +0900
+Date: Wed, 23 Dec 2026 06:13:49 +0900
 Subject: [PATCH] ufs: mount a filesystem with snapshots read-write
 
 They are kept now.  If they cannot be, because one of them is damaged or

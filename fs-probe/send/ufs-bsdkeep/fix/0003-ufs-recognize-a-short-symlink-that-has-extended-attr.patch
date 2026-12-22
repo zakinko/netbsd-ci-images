@@ -1,6 +1,6 @@
-From f4a477d0ce9ff8706ba993bbffdf5368d254a19f Mon Sep 17 00:00:00 2001
+From ce8eba7e124375227b575d3cda00552cff1fc2f4 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Wed, 23 Dec 2026 05:29:17 +0900
+Date: Wed, 23 Dec 2026 06:13:49 +0900
 Subject: [PATCH] ufs: recognize a short symlink that has extended attributes
 
 ufs takes a symlink for one with its target in the inode when i_blocks is

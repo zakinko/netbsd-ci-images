@@ -1,6 +1,6 @@
-From 499e904cf2e2fdc2dfe31c637955e113724f6be3 Mon Sep 17 00:00:00 2001
+From 40039e074535744dda7e4c0e6820ab50f8566ec5 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Wed, 23 Dec 2026 05:29:17 +0900
+Date: Wed, 23 Dec 2026 06:13:49 +0900
 Subject: [PATCH] ufs: count the changes of an inode in di_modrev
 
 FreeBSD and NetBSD count the changes of an inode in di_modrev, and their

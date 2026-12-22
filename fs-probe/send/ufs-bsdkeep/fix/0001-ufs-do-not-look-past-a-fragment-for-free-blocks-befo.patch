@@ -1,0 +1,96 @@
+From 38d77712e8586f3b9ef437122d165309e8a6d990 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Wed, 23 Dec 2026 06:13:49 +0900
+Subject: [PATCH] ufs: do not look past a fragment for free blocks before one
+
+When a block is freed or allocated, ufs_clusteracct() looks for how many
+free ones are before it, going down the bitmap.  If the bitmap begins in
+one fragment of the cylinder group and ends in the next,
+_ubh_find_last_zero_bit_() goes on in the lower fragment with the bit
+after its last one.  That is a byte outside the buffer, and the lowest bit
+of the upper fragment is not looked at.  KASAN reports it as a
+use-after-free in adjust_free_blocks(), with a filesystem from newfs of
+NetBSD 11, which has fragments of 1K.  The count can also come out wrong
+and go into cg_clustersum.
+
+Take the bits one by one.  There are at most fs_contigsumsize of them.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ufs/util.h | 57 +++++++++------------------------------------------
+ 1 file changed, 10 insertions(+), 47 deletions(-)
+
+diff --git a/fs/ufs/util.h b/fs/ufs/util.h
+index 391bb4f11..3cb160b8c 100644
+--- a/fs/ufs/util.h
++++ b/fs/ufs/util.h
+@@ -400,56 +400,19 @@ static inline unsigned _ubh_find_next_zero_bit_(
+ 	return (base << uspi->s_bpfshift) + pos - begin;
+ } 	
+ 
+-static inline unsigned find_last_zero_bit (unsigned char * bitmap,
+-	unsigned size, unsigned offset)
++/* Going down from @start.  Returns @end, which is not looked at, if none is 0. */
++#define ubh_find_last_zero_bit(ubh, begin, start, end)			\
++	_ubh_find_last_zero_bit_(uspi, ubh, begin, start, end)
++static inline int _ubh_find_last_zero_bit_(struct ufs_sb_private_info *uspi,
++					   struct ufs_buffer_head *ubh,
++					   unsigned int begin, int start,
++					   int end)
+ {
+-	unsigned bit, i;
+-	unsigned char * mapp;
+-	unsigned char map;
+-
+-	mapp = bitmap + (size >> 3);
+-	map = *mapp--;
+-	bit = 1 << (size & 7);
+-	for (i = size; i > offset; i--) {
+-		if ((map & bit) == 0)
+-			break;
+-		if ((i & 7) != 0) {
+-			bit >>= 1;
+-		} else {
+-			map = *mapp--;
+-			bit = 1 << 7;
+-		}
+-	}
+-	return i;
++	while (start > end && ubh_isset(ubh, begin, start))
++		start--;
++	return start;
+ }
+ 
+-#define ubh_find_last_zero_bit(ubh,begin,size,offset) _ubh_find_last_zero_bit_(uspi,ubh,begin,size,offset)
+-static inline unsigned _ubh_find_last_zero_bit_(
+-	struct ufs_sb_private_info * uspi, struct ufs_buffer_head * ubh,
+-	unsigned begin, unsigned start, unsigned end)
+-{
+-	unsigned base, count, pos, size;
+-
+-	size = start - end;
+-	begin <<= 3;
+-	start += begin;
+-	base = start >> uspi->s_bpfshift;
+-	start &= uspi->s_bpfmask;
+-	for (;;) {
+-		count = min_t(unsigned int,
+-			    size + (uspi->s_bpf - start), uspi->s_bpf)
+-			- (uspi->s_bpf - start);
+-		size -= count;
+-		pos = find_last_zero_bit (ubh->bh[base]->b_data,
+-			start, start - count);
+-		if (pos > start - count || !size)
+-			break;
+-		base--;
+-		start = uspi->s_bpf;
+-	}
+-	return (base << uspi->s_bpfshift) + pos - begin;
+-} 	
+-
+ static inline int ubh_isblockset(struct ufs_sb_private_info *uspi,
+ 	struct ufs_cg_private_info *ucpi, unsigned int frag)
+ {
+-- 
+2.54.0 (Apple Git-157)
+

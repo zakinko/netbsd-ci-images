@@ -97,8 +97,8 @@ jobs:
           for k in ${{ inputs.kernels }}; do
             cp --sparse=always in/*.img out/img/
             if [ $k != base ]; then
-              mkdir out/bad
-              for w in sb cg:1 ino:/f1 ino:/; do n=$(echo $w | tr -d :/); cp --sparse=always in/f2.img out/bad/$n.img; python3 $P/ufsinfo.py flip out/bad/$n.img $w; done
+              rm -rf out/bad; mkdir out/bad
+              for w in sb cg:0 cg:1 ino:/f1 ino:/; do n=$(echo $w | tr -d :/); cp --sparse=always in/f2.img out/bad/$n.img; python3 $P/ufsinfo.py flip out/bad/$n.img $w; done
               if [ -e ck/base-f2.img ]; then cp --sparse=always ck/base-f2.img out/bad/frombase.img; fi
             fi
             r=0; timeout 2400 vng -v --run $HOME/bz-$k --user root --memory 3G --cpus 4 --append kasan_multi_shot --rwdir=$PWD/out \

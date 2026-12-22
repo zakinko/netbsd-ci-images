@@ -5,6 +5,7 @@ mnt() { mount -t ufs -o loop,ufstype=$ty${2:+,$2} $1 $M 2>&1 | head -2; mountpoi
 st() { awk -v m=$M '$2 == m { split($4, a, ","); print a[1] }' /proc/mounts; }
 info() { python3 $P/ufsinfo.py "$@" 2>&1 | while read l; do r "    $l"; done; }
 lst() { (cd $M; find . -type f ! -path './.snap/*' -exec sha256sum {} + | sort); }
+dmesg -C
 for i in $O/img/*.img; do
 	b=$(basename $i .img); r "== $k $b"
 	case $b in *1*|n0) ty=44bsd ;; *) ty=ufs2 ;; esac
