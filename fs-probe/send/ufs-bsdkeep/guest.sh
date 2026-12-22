@@ -26,8 +26,15 @@ for i in $O/img/*.img; do
 	head -c 3000000 /dev/urandom > $M/big2; head -c 5000 /dev/urandom >> $M/f2
 	dd if=/dev/urandom of=$M/f3 bs=5000 seek=100 count=30 conv=notrunc 2>/dev/null
 	truncate -s 2500000 $M/f3; truncate -s 100 $M/f1
-	python3 $P/work.py $M ${WORK:-200}
-	sync; lst > $O/$k-$b.sha
+	for x in $M/.snap/s[123]; do	# must be refused, and reading must not touch it
+		[ -e $x ] || continue
+		cat $x > /dev/null; e=; echo x 2>/dev/null >> $x || e="$e append"; truncate -s 100 $x 2>/dev/null || e="$e truncate"
+		unlink $x 2>/dev/null || e="$e unlink"; chmod 600 $x 2>/dev/null || e="$e chmod"; ln $x $M/hl 2>/dev/null || e="$e link"
+		mv $x $M/mv 2>/dev/null || e="$e rename"; r "  $(basename $x): refused$e"
+	done
+	case $b in *full) dd if=/dev/zero of=$M/fill bs=64k count=$(( $(stat -f -c '%a * %S' $M) / 65536 - 30 )) 2>&1 | grep -v rec; sync; r "  filled: $(stat -f -c '%f of %S' $M)" ;; esac
+	python3 $P/work.py $M ${WORK:-200} ${SEED:-1} 2>&1 | tail -3 | while read l; do r "  work: $l"; done
+	sync; echo 3 > /proc/sys/vm/drop_caches; r "  still $(st), $(stat -f -c '%f free' $M)"; lst > $O/$k-$b.sha
 	umount $M || r "  umount failed"
 	info hash $i; info sb $i
 	info ino $i meta1 meta2 meta3 new1 new2 new3 new4 nd1 nd2 nd3 nl old4

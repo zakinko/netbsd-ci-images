@@ -1,0 +1,82 @@
+From 90538ee7be10f3a97df7bc960bc6069c88e8feeb Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Wed, 23 Dec 2026 04:34:54 +0900
+Subject: [PATCH] ufs: mount a filesystem with snapshots read-write
+
+---
+ fs/ufs/super.c | 36 +++++++++++++++++++++++++++---------
+ 1 file changed, 27 insertions(+), 9 deletions(-)
+
+diff --git a/fs/ufs/super.c b/fs/ufs/super.c
+index 63a2970d2..8d1c41d19 100644
+--- a/fs/ufs/super.c
++++ b/fs/ufs/super.c
+@@ -717,6 +717,18 @@ static bool ufs_has_snapshots(struct super_block *sb)
+ 	return usb3->fs_un2.fs_44.fs_snapinum[0];
+ }
+ 
++static bool ufs_load_snapshots(struct super_block *sb)
++{
++	int err;
++
++	if (!ufs_has_snapshots(sb))
++		return true;
++	mutex_lock(&UFS_SB(sb)->s_lock);
++	err = ufs_snap_load(sb);
++	mutex_unlock(&UFS_SB(sb)->s_lock);
++	return !err;
++}
++
+ /*
+  * FreeBSD's fsck takes the soft updates journal as current when the time
+  * kept with it is fs_mtime, and then skips the full check.  FreeBSD sets
+@@ -1300,14 +1312,6 @@ magic_found:
+ 		sb->s_flags |= SB_RDONLY;
+ 	}
+ 
+-	if (ufs_has_snapshots(sb)) {
+-		if (!sb_rdonly(sb))
+-			pr_err("%s(): fs has snapshots, mounting it read-only\n",
+-			       __func__);
+-		sbi->s_only_ro = true;
+-		sb->s_flags |= SB_RDONLY;
+-	}
+-
+ 	/*
+ 	 * Check, if file system was correctly unmounted.
+ 	 * If not, make it read only.
+@@ -1511,9 +1515,17 @@ magic_found:
+ 	/*
+ 	 * Read cylinder group structures
+ 	 */
+-	if (!sb_rdonly(sb))
++	if (!sb_rdonly(sb)) {
+ 		if (!ufs_read_cylinder_structures(sb))
+ 			goto failed;
++		if (!ufs_load_snapshots(sb)) {
++			pr_err("%s(): cannot keep the snapshots, mounting read-only\n",
++			       __func__);
++			ufs_free_cylinder_structures(sb);
++			sbi->s_only_ro = true;
++			sb->s_flags |= SB_RDONLY;
++		}
++	}
+ 
+ 	/* create the root dentry last, once UFS_SB(sb) is fully set up */
+ 	inode = ufs_iget(sb, UFS_ROOTINO);
+@@ -1623,6 +1635,12 @@ static int ufs_reconfigure(struct fs_context *fc)
+ 			mutex_unlock(&UFS_SB(sb)->s_lock);
+ 			return -EPERM;
+ 		}
++		if (ufs_has_snapshots(sb) && ufs_snap_load(sb)) {
++			pr_err("cannot keep the snapshots, not remounting read-write\n");
++			ufs_free_cylinder_structures(sb);
++			mutex_unlock(&UFS_SB(sb)->s_lock);
++			return -EROFS;
++		}
+ 		ufs_44bsd_set_active(sb);
+ 		sb->s_flags &= ~SB_RDONLY;
+ #endif
+-- 
+2.54.0 (Apple Git-157)
+

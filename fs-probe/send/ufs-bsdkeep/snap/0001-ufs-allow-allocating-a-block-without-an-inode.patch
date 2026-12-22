@@ -1,0 +1,196 @@
+From 36ba96f4a263b286e07fad515102aebf48748cd5 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Wed, 23 Dec 2026 04:31:05 +0900
+Subject: [PATCH] ufs: allow allocating a block without an inode
+
+---
+ fs/ufs/balloc.c | 72 ++++++++++++++++++++++++++-----------------------
+ 1 file changed, 39 insertions(+), 33 deletions(-)
+
+diff --git a/fs/ufs/balloc.c b/fs/ufs/balloc.c
+index 384b13d7e..eb7e227a7 100644
+--- a/fs/ufs/balloc.c
++++ b/fs/ufs/balloc.c
+@@ -27,8 +27,10 @@
+ #define INVBLOCK ((u64)-1L)
+ 
+ static u64 ufs_add_fragments(struct inode *, u64, unsigned, unsigned);
+-static u64 ufs_alloc_fragments(struct inode *, unsigned, u64, unsigned, int *);
+-static u64 ufs_alloccg_block(struct inode *, struct ufs_cg_private_info *, u64, int *);
++static u64 ufs_alloc_fragments(struct super_block *, struct inode *,
++			       unsigned int, u64, unsigned int);
++static u64 ufs_alloccg_block(struct super_block *, struct inode *,
++			     struct ufs_cg_private_info *, u64);
+ static u64 ufs_bitmap_search (struct super_block *, struct ufs_cg_private_info *, u64, unsigned);
+ static unsigned char ufs_fragtable_8fpb[], ufs_fragtable_other[];
+ static void ufs_clusteracct(struct super_block *, struct ufs_cg_private_info *, unsigned, int);
+@@ -56,28 +58,22 @@ static void adjust_free_blocks(struct super_block *sb,
+ 	}
+ }
+ 
+-/*
+- * Free 'count' fragments from fragment number 'fragment'
+- */
+-void ufs_free_fragments(struct inode *inode, u64 fragment, unsigned count)
++/* The part of ufs_free_fragments() under s_lock. */
++static void __ufs_free_fragments(struct inode *inode, u64 fragment,
++				 unsigned int count)
+ {
+-	struct super_block * sb;
+-	struct ufs_sb_private_info * uspi;
++	struct super_block *sb = inode->i_sb;
++	struct ufs_sb_private_info *uspi = UFS_SB(sb)->s_uspi;
+ 	struct ufs_cg_private_info * ucpi;
+ 	struct ufs_cylinder_group * ucg;
+ 	unsigned cgno, bit, end_bit, bbase, blkmap, i;
+-	
+-	sb = inode->i_sb;
+-	uspi = UFS_SB(sb)->s_uspi;
+-	
++
+ 	UFSD("ENTER, fragment %llu, count %u\n",
+ 	     (unsigned long long)fragment, count);
+ 	
+ 	if (ufs_fragnum(fragment) + count > uspi->s_fpb)
+ 		ufs_error (sb, "ufs_free_fragments", "internal error");
+ 
+-	mutex_lock(&UFS_SB(sb)->s_lock);
+-	
+ 	if (ufs_dtog(uspi, fragment) >= uspi->s_ncg) {
+ 		ufs_panic (sb, "ufs_free_fragments", "freeing blocks are outside device");
+ 		goto failed;
+@@ -129,14 +125,23 @@ void ufs_free_fragments(struct inode *inode, u64 fragment, unsigned count)
+ 		ubh_sync_block(UCPI_UBH(ucpi));
+ 	ufs_mark_sb_dirty(sb);
+ 
+-	mutex_unlock(&UFS_SB(sb)->s_lock);
+ 	UFSD("EXIT\n");
+ 	return;
+ 
+ failed:
+-	mutex_unlock(&UFS_SB(sb)->s_lock);
+ 	UFSD("EXIT (FAILED)\n");
+-	return;
++}
++
++/*
++ * Free 'count' fragments from fragment number 'fragment'
++ */
++void ufs_free_fragments(struct inode *inode, u64 fragment, unsigned int count)
++{
++	struct ufs_sb_info *sbi = UFS_SB(inode->i_sb);
++
++	mutex_lock(&sbi->s_lock);
++	__ufs_free_fragments(inode, fragment, count);
++	mutex_unlock(&sbi->s_lock);
+ }
+ 
+ /*
+@@ -430,7 +435,7 @@ u64 ufs_new_fragments(struct inode *inode, void *p, u64 fragment,
+ 	 * allocate new fragment
+ 	 */
+ 	if (oldcount == 0) {
+-		result = ufs_alloc_fragments (inode, cgno, goal, count, err);
++		result = ufs_alloc_fragments(sb, inode, cgno, goal, count);
+ 		if (result) {
+ 			ufs_clear_frags(inode, result + oldcount,
+ 					newcount - oldcount, locked_folio != NULL);
+@@ -479,7 +484,7 @@ u64 ufs_new_fragments(struct inode *inode, void *p, u64 fragment,
+ 			ufs_mark_usb_dirty(sb);
+ 		}
+ 	}
+-	result = ufs_alloc_fragments (inode, cgno, goal, request, err);
++	result = ufs_alloc_fragments(sb, inode, cgno, goal, request);
+ 	if (result) {
+ 		ufs_clear_frags(inode, result + oldcount, newcount - oldcount,
+ 				locked_folio != NULL);
+@@ -507,7 +512,11 @@ u64 ufs_new_fragments(struct inode *inode, void *p, u64 fragment,
+ 
+ static bool try_add_frags(struct inode *inode, unsigned frags)
+ {
+-	unsigned size = frags * i_blocksize(inode);
++	unsigned int size;
++
++	if (!inode)
++		return true;
++	size = frags * i_blocksize(inode);
+ 	spin_lock(&inode->i_lock);
+ 	__inode_add_bytes(inode, size);
+ 	if (unlikely((u32)inode->i_blocks != inode->i_blocks)) {
+@@ -604,10 +613,10 @@ static u64 ufs_add_fragments(struct inode *inode, u64 fragment,
+ 		if (fs32_to_cpu(sb, ucg->cg_frsum[k])) \
+ 			goto cg_found; 
+ 
+-static u64 ufs_alloc_fragments(struct inode *inode, unsigned cgno,
+-			       u64 goal, unsigned count, int *err)
++/* @inode is NULL when the caller counts the blocks. */
++static u64 ufs_alloc_fragments(struct super_block *sb, struct inode *inode,
++			       unsigned int cgno, u64 goal, unsigned int count)
+ {
+-	struct super_block * sb;
+ 	struct ufs_sb_private_info * uspi;
+ 	struct ufs_cg_private_info * ucpi;
+ 	struct ufs_cylinder_group * ucg;
+@@ -615,9 +624,8 @@ static u64 ufs_alloc_fragments(struct inode *inode, unsigned cgno,
+ 	u64 result;
+ 	
+ 	UFSD("ENTER, ino %llu, cgno %u, goal %llu, count %u\n",
+-	     inode->i_ino, cgno, (unsigned long long)goal, count);
++	     inode ? inode->i_ino : 0, cgno, (unsigned long long)goal, count);
+ 
+-	sb = inode->i_sb;
+ 	uspi = UFS_SB(sb)->s_uspi;
+ 	oldcg = cgno;
+ 	
+@@ -661,7 +669,7 @@ cg_found:
+ 			"internal error, bad magic number on cg %u", cgno);
+ 
+ 	if (count == uspi->s_fpb) {
+-		result = ufs_alloccg_block (inode, ucpi, goal, err);
++		result = ufs_alloccg_block(sb, inode, ucpi, goal);
+ 		if (result == INVBLOCK)
+ 			return 0;
+ 		goto succed;
+@@ -672,7 +680,7 @@ cg_found:
+ 			break;
+ 	
+ 	if (allocsize == uspi->s_fpb) {
+-		result = ufs_alloccg_block (inode, ucpi, goal, err);
++		result = ufs_alloccg_block(sb, inode, ucpi, goal);
+ 		if (result == INVBLOCK)
+ 			return 0;
+ 		goal = ufs_dtogd(uspi, result);
+@@ -680,7 +688,8 @@ cg_found:
+ 			ubh_setbit (UCPI_UBH(ucpi), ucpi->c_freeoff, goal + i);
+ 		i = uspi->s_fpb - count;
+ 
+-		inode_sub_bytes(inode, i << uspi->s_fshift);
++		if (inode)
++			inode_sub_bytes(inode, i << uspi->s_fshift);
+ 		fs32_add(sb, &ucg->cg_cs.cs_nffree, i);
+ 		uspi->cs_total.cs_nffree += i;
+ 		fs32_add(sb, &UFS_SB(sb)->fs_cs(cgno).cs_nffree, i);
+@@ -717,18 +726,15 @@ succed:
+ 	return result;
+ }
+ 
+-static u64 ufs_alloccg_block(struct inode *inode,
+-			     struct ufs_cg_private_info *ucpi,
+-			     u64 goal, int *err)
++static u64 ufs_alloccg_block(struct super_block *sb, struct inode *inode,
++			     struct ufs_cg_private_info *ucpi, u64 goal)
+ {
+-	struct super_block * sb;
+ 	struct ufs_sb_private_info * uspi;
+ 	struct ufs_cylinder_group * ucg;
+ 	u64 result;
+ 
+ 	UFSD("ENTER, goal %llu\n", (unsigned long long)goal);
+ 
+-	sb = inode->i_sb;
+ 	uspi = UFS_SB(sb)->s_uspi;
+ 	ucg = ubh_get_ucg(UCPI_UBH(ucpi));
+ 
+-- 
+2.54.0 (Apple Git-157)
+

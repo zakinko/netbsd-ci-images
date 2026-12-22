@@ -5,9 +5,10 @@ name: Linux の UFS が BSD の知らない欄を壊さないか
 on:
   workflow_dispatch:
     inputs:
-      kernels: { description: '起こす kernel', default: 'base fix' }
+      kernels: { description: '起こす kernel', default: 'base fix snap' }
       images_run: { description: 'image を作った run (空なら作る)', default: '' }
-      work: { description: 'work.py の回数', default: '200' }
+      work: { description: 'work.py の回数', default: '600' }
+      seed: { description: 'work.py の種', default: '1' }
 
 concurrency: { group: ufs-bsdkeep, cancel-in-progress: true }
 
@@ -48,7 +49,7 @@ jobs:
     needs: [fbsd-make, nbsd-make]
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -58,7 +59,10 @@ jobs:
       - run: |
           sudo apt-get -q update
           sudo apt-get -qy install virtme-ng qemu-system-x86 flex bison bc libelf-dev libssl-dev dwarves ccache
-          sudo chmod 666 /dev/kvm; gunzip in/*.gz; ls -l in
+          sudo chmod 666 /dev/kvm; gunzip in/*.gz
+          for i in s2 ns2; do for f in in/$i.*; do cp --sparse=always $f in/${i}full.${f#in/$i.}; done; done; ls -l in
+          git clone -q --depth 1 https://git.kernel.org/pub/scm/devel/sparse/sparse.git $HOME/sparse
+          make -s -C $HOME/sparse -j$(nproc) HAVE_LLVM=no HAVE_SQLITE=no sparse; mkdir -p $HOME/bin; cp $HOME/sparse/sparse $HOME/bin/
           git clone -q --depth 1 -b next-20261221 https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git $HOME/linux
       - name: 建てる
         timeout-minutes: 50
@@ -68,21 +72,26 @@ jobs:
           export CCACHE_DIR=$HOME/.cache/ccache CCACHE_MAXSIZE=2G CCACHE_COMPILERCHECK=content
           export KBUILD_BUILD_TIMESTAMP=2026-12-22 KBUILD_BUILD_USER=ci KBUILD_BUILD_HOST=ci
           make() { command make CC='ccache gcc' "$@"; }
-          ap() { for p in $1/*.patch; do patch -p1 -F0 -s -f -i $p < /dev/null; done; }
+          # each patch has to compile alone
+          ap() { for p in $1/*.patch; do patch -p1 -F0 -s -f -i $p < /dev/null
+            [ $1 = $P/base ] || { perl scripts/checkpatch.pl --strict --no-tree $p | grep -E '^(ERROR|WARNING|CHECK|total)' | sed "s/^/$(basename $p | cut -c1-20) /"; make -s -j4 fs/ufs/; }; done; }
           make -s x86_64_defconfig kvm_guest.config
           scripts/config -e BLK_DEV_LOOP -e MISC_FILESYSTEMS -e UFS_FS -e UFS_FS_WRITE -e TMPFS -e KASAN -e KASAN_GENERIC \
             -e UBSAN -e UBSAN_BOUNDS -e UBSAN_SHIFT -e UBSAN_DIV_ZERO -e PROVE_LOCKING -e DEBUG_ATOMIC_SLEEP -e DEBUG_LIST
           make -s olddefconfig; grep -E 'CONFIG_UFS_FS|CONFIG_KASAN=|CONFIG_UBSAN=|CONFIG_PROVE_LOCKING' .config
           make -s -j$(nproc) prepare
-          w() { touch fs/ufs/*.c; make -j4 W=1 fs/ufs/ 2>&1 | grep -E 'warning:|error:' | sed -E 's/:[0-9]+(:[0-9]+)?:/:/' | sort -u > $HOME/ws-$1 || true; }
+          w() { touch fs/ufs/*.c; rm -f fs/ufs/*.o; make -j4 W=123 C=2 CHECK=$HOME/bin/sparse fs/ufs/ 2>&1 | grep -E 'warning:|error:' | sed -E 's/:[0-9]+(:[0-9]+)?:/:/' | sort -u > $HOME/ws-$1 || true; }
           ap $P/base; w base
           make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-base
           ap $P/fix; w fix
-          echo "W=1, new in fix:"; comm -13 $HOME/ws-base $HOME/ws-fix
+          echo "W=123 C=2, new in fix:"; comm -13 $HOME/ws-base $HOME/ws-fix
           make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-fix
+          ap $P/snap; w snap
+          echo "W=123 C=2, new in snap:"; comm -13 $HOME/ws-fix $HOME/ws-snap
+          make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-snap
           ccache -s | head -5
       - name: 起こす
-        timeout-minutes: 45
+        timeout-minutes: 60
         run: |
           P=$PWD/fs-probe/send/ufs-bsdkeep; mkdir -p out/log out/img ck
           for k in ${{ inputs.kernels }}; do
@@ -93,7 +102,7 @@ jobs:
               if [ -e ck/base-f2.img ]; then cp --sparse=always ck/base-f2.img out/bad/frombase.img; fi
             fi
             r=0; timeout 1200 vng -v --run $HOME/bz-$k --user root --memory 3G --cpus 4 --append kasan_multi_shot --rwdir=$PWD/out \
-              -- env WORK=${{ inputs.work }} sh $P/guest.sh $PWD/out $k < /dev/null > out/log/$k.log 2>&1 || r=$?
+              -- env WORK=${{ inputs.work }} SEED=${{ inputs.seed }} sh $P/guest.sh $PWD/out $k < /dev/null > out/log/$k.log 2>&1 || r=$?
             echo "exit $r" >> out/$k.txt; cat out/$k.txt
             echo "KASAN $(grep -ac 'BUG: KASAN' out/log/$k.log) UBSAN $(grep -ac 'UBSAN:' out/log/$k.log) lockdep $(grep -acE 'possible (circular|recursive|irq)|suspicious RCU|sleeping function' out/log/$k.log) Oops $(grep -acE 'Oops:|general protection|BUG: unable|BUG: kernel' out/log/$k.log) WARNING $(grep -acE 'WARNING: (CPU|fs|mm|kernel|lib|block)' out/log/$k.log)" | tee -a out/$k.txt
             grep -aE -A25 'BUG: KASAN|UBSAN:|possible (circular|recursive)|Oops:|WARNING: (CPU|fs)' out/log/$k.log | head -80 || true
