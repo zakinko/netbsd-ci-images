@@ -4,7 +4,7 @@
 # KILLME と言ってから 3 秒後に qemu を殺す。
 V=$1 M=$2; shift 2
 echo $V | sudo tee root/testver > /dev/null; echo $M | sudo tee root/testmode > /dev/null
-for i in "$@"; do i=${i%.img}; echo ${i##*-}; done | sudo tee root/testnames > /dev/null
+for i in "$@"; do i=${i%.img}; i=${i##*/}; echo ${i##*-}; done | sudo tee root/testnames > /dev/null
 rm -f r.raw; truncate -s 1500M r.raw
 sudo mke2fs -q -t ext2 -O none,filetype,sparse_super -I 128 -b 4096 -d root -F r.raw || exit 1
 sudo chmod 666 r.raw

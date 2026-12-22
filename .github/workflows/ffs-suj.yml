@@ -3,10 +3,14 @@ name: FreeBSD の journal の回復 (ffs-suj)
 # それを FreeBSD の fsck が直した物を作る。
 on:
   workflow_dispatch:
+    inputs:
+      build_run: { description: 'ffs-fbsd-interop で建てた run (空なら image だけ)', type: string, default: '' }
+      img_run: { description: 'image を作った run (空なら作る)', type: string, default: '' }
 permissions: { contents: read, actions: read }
 concurrency: { group: ffs-suj, cancel-in-progress: true }
 jobs:
   gen:
+    if: ${{ inputs.img_run == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -16,3 +20,24 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: suj-img, path: suj, if-no-files-found: error, retention-days: 14 }
+
+  # NetBSD の fsck_ffs が journal で直す。4096 byte の sector の image は 4K の disk で渡す。
+  nb:
+    needs: gen
+    if: ${{ !cancelled() && inputs.build_run != '' && (needs.gen.result == 'success' || inputs.img_run != '') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: interop-build, path: in, run-id: '${{ inputs.build_run }}', github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@v4
+        with: { name: suj-img, path: suj, run-id: '${{ inputs.img_run || github.run_id }}', github-token: '${{ github.token }}' }
+      - run: |
+          sudo apt-get -q update; sudo apt-get -qy install qemu-system-x86 e2fsprogs; sudo chmod 666 /dev/kvm
+          mkdir res; for z in suj/*.img.gz; do s=$(basename $z .img.gz); k=; [ $(cat suj/$s.sec) = 512 ] || k=4k; gunzip -c $z > res/$s$k.img; rm $z; done
+          sh ffs-interop/root.sh v1
+          T=a sh ffs-interop/host.sh v1 suj $(ls res/*.img | head -12); T=b sh ffs-interop/host.sh v1 suj $(ls res/*.img | tail -n +13)
+          sudo rm -rf root r.raw in
+      - uses: vmactions/freebsd-vm@v1
+        with: { release: "15.0", copyback: false, run: "sh ffs-interop/sujchk.sh" }

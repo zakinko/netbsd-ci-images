@@ -154,6 +154,10 @@ t_n1c() {	# OpenBSD の fsck と rm が fs の中の log を消した後
 	dmsg 'log' $N; echo "T $N $(chk)"; mkdir /mnt/w; work /mnt/w; sync; echo "T $N $(chk)"; um /mnt $N
 	fsckn $D $N
 }
+t_suj() {	# FreeBSD の journal の回復 (ffs-suj)
+	$B/fsck_ffs -p /dev/r$D > $F 2>&1; r=$?; echo "T $N fsck -p exit $r $(sed 's/^[^ ]*: //' $F | head -9 | tr '\n' ';')"
+	fsckn $D $N; mnt $D "-r" /mnt $N && { echo "T $N tree $(hash /mnt)"; um /mnt $N; }
+}
 # 前もって作る組
 k_n1() { newfs -I -O1 /dev/r$D > /dev/null 2>&1; mnt $D "" /mnt $N && { put a; um /mnt $N; }; }
 k_n4k() { newfs -I -O2 /dev/r$D > /dev/null 2>&1; mnt $D "" /mnt $N && { put a; um /mnt $N; }; }
@@ -173,7 +177,7 @@ for N in $(cat /testnames); do
 	dn=$((dn + 1)); D=ld${dn}d; (cd /dev && [ -c rld${dn}d ] || sh MAKEDEV ld$dn fss0 fss1 > /dev/null 2>&1)
 	K=/k/$dn; mkdir -p $K; O=
 	echo "T == $N"
-	if [ $M = kill ]; then k_$N; else t_$N; fi
+	if [ $M = kill ]; then k_$N; elif [ $M = suj ]; then t_suj; else t_$N; fi
 done
 dmesg | grep -E 'log size|panic' | sed 's/^/T dmesg | /'
 if [ $M = kill ]; then sleep 6; echo "T KILLME"; sleep 600; fi
