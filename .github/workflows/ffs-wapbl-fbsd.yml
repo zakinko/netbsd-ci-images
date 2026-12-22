@@ -6,7 +6,7 @@ name: FreeBSD の UFS に WAPBL (ffs-wapbl-fbsd)
 on:
   workflow_dispatch:
     inputs:
-      branch: { description: '試す branch (ctl 個前が対照)', type: string, default: 'ffs-wapbl-fbsd-v12' }
+      branch: { description: '試す branch (ctl 個前が対照)', type: string, default: 'ffs-wapbl-fbsd-v13' }
       ctl: { description: '対照は branch の何個前か', type: string, default: '1' }
       base: { description: '道具を建てる土台は何個前か (cache の鍵)', type: string, default: '7' }
       build_run: { description: '建てた run (空なら建てる)', type: string, default: '' }
@@ -327,6 +327,9 @@ jobs:
             echo "::group::$v sujk"; $H $v sujk $(for x in sp1 sp2 slog sup sforce off su2 su1 big; do echo res/$v-fk-$x.img; done); echo "::endgroup::"
             for x in sp1 sp2 slog sup sforce off su2 su1 big; do cp res/$v-fk-$x.img res/$v-np-$x.img; done
             echo "::group::$v sujp"; $H $v sujp $(for x in sp1 sp2 slog sup sforce off su2 su1 big; do echo res/$v-np-$x.img; done); echo "::endgroup::"
+            # SU+J で check hash だけ壊れた形 (fs_fsmnt の 1 byte): fsck -p が直した後に mount できるか
+            cp img/suj.img res/$v-hb-hash.img; printf 'Z' | dd of=res/$v-hb-hash.img bs=1 seek=$((65536 + $(cat img/fsmnt.off) + 5)) conv=notrunc 2> /dev/null
+            echo "::group::$v sujb"; $H $v sujb res/$v-hb-hash.img; echo "::endgroup::"
             for x in suj:plain suj:log su1:su1 su1:su1log su2:su2 su2:su2log ck:ck; do cp img/${x%:*}.img dump-dm-${x#*:}.img; done
             echo "::group::$v sujd"; $H $v sujd $(for x in plain log su1 su1log su2 su2log ck; do echo dump-dm-$x.img; done); echo "::endgroup::"
           done
@@ -353,7 +356,7 @@ jobs:
           run: |
             cc -o sbf wapbl-fbsd/sbf.c; cc -o sbset wapbl-fbsd/sbset.c -lufs
             sh wapbl-fbsd/fbsuj.sh crash r/res/*-fk-*.img.gz
-            sh wapbl-fbsd/fbsuj.sh clean r/res/*-cl-*.img.gz r/res/*-np-*.img.gz
+            sh wapbl-fbsd/fbsuj.sh clean r/res/*-cl-*.img.gz r/res/*-np-*.img.gz r/res/*-hb-*.img.gz
             rm -rf r img
       - uses: actions/upload-artifact@v4
         with: { name: wapbl-fbsd-sujfb, path: st, if-no-files-found: error, retention-days: 14 }
