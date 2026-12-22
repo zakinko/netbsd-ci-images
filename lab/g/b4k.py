@@ -7,7 +7,7 @@ def go(name,ver,args,n,opt,sz=M8,rest=True):
         if rd(MD+'array_state') in('clear','inactive'): unloop(ds); return
         print('LBS',name,rd('/sys/block/md0/queue/logical_block_size'),rd('/sys/block/md0/queue/physical_block_size'),rd(MD+'logical_block_size'),'size',rd('/sys/block/md0/size'))
         with Trace() as t2: stamps(pos4(),1); time.sleep(1)
-        L=[l for l in t2.t if 'issue' in l and ' + ' in l]; dev=rd('/sys/block/%s/dev'%ds[0][5:]).replace(':',','); L=[l for l in L if l.split()[1]==dev]
+        L=[l for l in t2.t if 'issue' in l and ' + ' in l]; dev=rd('/sys/block/%s/dev'%ds[0][5:]).replace(':',','); L=[l for l in L if l.split()[2]==dev]
         print('WRITES to member 0 below the data and flushes:'); [print('  ',l) for l in L[:4]+L[-12:]]
         for d in ds: sh('mdadm -E %s | grep -iE "block|version|offset|size|checksum|bitmap"'%d,ok=False)
         wr(MD+'safe_mode_delay','100'); stamps([0,800],2); os.sync(); save('k-'+name+'-dirty',fs)
