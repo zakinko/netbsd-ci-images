@@ -30,6 +30,10 @@ for b in batch.??; do
 	echo "$b: $(grep -c ' on /dev/vd' $s/job.log) volumes, $(grep -c '^SAME' $s/job.log) checks same, $(grep -c '^DIFF' $s/job.log) differ"
 	grep -E '^!!|LOST|^DIFF' $s/job.log | head -30; cat $o/qemu.$b
 done
+echo x000 > $s/list
+$h/qemu.sh $e $s 1000 -drive file=cuts/x000.img,format=raw,if=virtio,snapshot=on > /dev/null
+echo "control, a volume older than its promises: $(grep -c LOST $s/job.log) losses told"
+grep -q LOST $s/job.log || { echo "!! the checker sees nothing"; rc=1; }
 k=0
 for i in cuts/r*.img; do
 	n=$(basename $i .img); k=$((k + 1))

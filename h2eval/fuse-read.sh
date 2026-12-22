@@ -14,7 +14,8 @@ rc=0
 for i in $(seq 20); do sudo mountpoint -q $m && break; sleep 1; done
 if sudo mountpoint -q $m; then
 	sudo python3 $h/manifest.py make $m > $m.list; echo "-- fuse $2@$3 | $4"
-	python3 $h/manifest.py diff $4 $m.list || rc=1
+	# He gives whole seconds and nine mode bits, and lists no SHA192 directory.
+	python3 $h/manifest.py diff $4 $m.list type,uid,gid,nlink,size,data,ino k_sha192 || rc=1
 	[ -z "$KEEP" ] || cp $m.list $KEEP
 	sudo umount $m
 else

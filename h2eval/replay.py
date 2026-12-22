@@ -101,6 +101,11 @@ for n, c in enumerate(sorted(pts)):
     with open('%s/r%03d.acks' % (out, n), 'w') as g:
         for a in acks.values():
             g.write(json.dumps(a) + '\n')
+    if n == 0:                          # the control: old blocks, all promises
+        subprocess.check_call(['cp', '--sparse=always', img, out + '/x000.img'])
     print('r%03d: cut at %d of %d, %d writes after the last flush, %d acknowledgments' %
           (n, c, len(ents), len(tail), len(acks)))
+with open(out + '/x000.acks', 'w') as g:
+    for a in acks.values():
+        g.write(json.dumps(a) + '\n')
 os.unlink(stable)

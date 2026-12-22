@@ -26,4 +26,4 @@ for i in $(seq 0 $n); do
 	truncate -s 0 k$i.img
 	[ $rc = 0 ] || break
 done
-cp $s/keep.ref $o/; [ $r = 0 ] || rc=1; exit $rc
+cp $s/keep.ref $o/; echo "last guest: $r, job.rc $(cat $s/job.rc)"; [ $r = 0 ] || rc=1; exit $rc

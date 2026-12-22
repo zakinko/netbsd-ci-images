@@ -6,7 +6,7 @@ e=$(realpath $1); s=$(realpath $2); t=$3; shift 3
 rm -f "${s:?}/job.rc"
 timeout -s KILL $t qemu-system-x86_64 -enable-kvm -cpu host -m ${H2_MEM:-6144} -smp ${H2_CPUS:-4} \
 	-kernel $e/bzImage -append "root=/dev/vda rw init=/h2init console=ttyS0 kasan_multi_shot ignore_loglevel panic=0 $H2_APPEND" \
-	-drive file=$e/root.ext4,format=raw,if=virtio,snapshot=on,cache=unsafe \
+	-drive file=$e/root.ext4,format=raw,if=none,id=root,snapshot=on,cache=unsafe -device virtio-blk-pci,drive=root \
 	-virtfs local,path=$s,mount_tag=host,security_model=none,multidevs=remap \
 	-nic none -display none -monitor none -serial file:$s/console.log -no-reboot "$@"
 q=$?
