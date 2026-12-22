@@ -1,0 +1,18 @@
+name: FreeBSD の journal の回復 (ffs-suj)
+# FreeBSD 15.0 の SU+J の fs を書いている途中で止めた image と、
+# それを FreeBSD の fsck が直した物を作る。
+on:
+  workflow_dispatch:
+permissions: { contents: read, actions: read }
+concurrency: { group: ffs-suj, cancel-in-progress: true }
+jobs:
+  gen:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: vmactions/freebsd-vm@v1
+        with: { release: "15.0", run: "sh ffs-interop/sujgen.sh" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: suj-img, path: suj, if-no-files-found: error, retention-days: 14 }
