@@ -70,7 +70,6 @@ volmp)
 	if g3; then
 		mkdir $w/m/d1 $w/m/d2 $w/m/d3 $w/m/d4
 		run "setfattr -h -n system.ntfs_reparse_data -v 0x$r_v1 $w/m/d1; setfattr -h -n system.ntfs_reparse_data -v 0x$r_v2 $w/m/d2; setfattr -h -n system.ntfs_reparse_data -v 0x$r_j1 $w/m/d3; setfattr -h -n system.ntfs_reparse_data -v 0x$r_j3 $w/m/d4"
-		run "getfattr -h -e hex -n system.ntfs_reparse_data $w/m/d1 | grep -v '^#'; stat -c '%n %F' $w/m/d1 $w/m/d4"
 		g3um
 		links="$links d1 d2 d3 d4"
 	fi
@@ -82,7 +81,7 @@ volmp)
 		run "ls -d $w/m/$l/"
 		kdmesg 8
 	done
-	for l in v1 j1 j3; do
+	for l in v1 v2 j1 j3; do
 		sleep 6; dmesg -C
 		i=0; while [ $i -lt 40 ]; do readlink $w/m/$l > /dev/null 2>&1; i=$((i + 1)); done
 		note "  40 readlink of $l: kernel log lines $(dmesg | grep -c ntfs3), of them 'missing drive separator' $(dmesg | grep -c 'missing drive separator'), 'suppressed' $(dmesg | grep -c suppressed)"
@@ -98,7 +97,7 @@ segs)
 	mkdir $w/m/s $w/m/c
 	run "setfattr -h -v 0x00000810 -n system.ntfs_attrib_be $w/m/c"
 	head -c 8192 /dev/urandom > $w/m/plain
-	yes 'a line that compresses well' | head -c 65536 > $w/m/c/small
+	yes 'a line that compresses well' 2> /dev/null | head -c 65536 > $w/m/c/small
 	# Fragment the free space: 2 KiB files, a file that takes the rest,
 	# then every other small file goes.
 	python3 -I -c '
@@ -117,14 +116,14 @@ for i in range(0, 8000, 2):
 	dd if=/dev/urandom of=$w/m/dense bs=64k count=32 status=none 2>> $w/e; note "  dense write rc $?"
 	printf x | dd of=$w/m/dense bs=1 seek=$((200 * 1024 * 1024)) conv=notrunc status=none 2>> $w/e; note "  dense far byte rc $?"
 	# 3/3: a compressed file whose runs need more than one record.
-	yes 'a line that compresses well' | head -c 3000000 > $w/m/c/comp; note "  comp write rc $?"
+	yes 'a line that compresses well' 2> /dev/null | head -c 3000000 > $w/m/c/comp; note "  comp write rc $?"
 	(cd $w/m && sha256sum dense c/comp plain c/small) > $w/h1
 	(cd $w/m && stat -c '%n size %s blocks %b' dense c/comp plain c/small) | sed 's/^/  ntfs-3g: /' | tee -a $sum
 	g3um
 	segs $p segs dense comp plain small
 	cp $w/d.raw $w/d0.raw
 	note "## read with ntfs3"
-	nm
+	nm $w/m force
 	(cd $w/m && sha256sum dense c/comp plain c/small) > $w/h2 2> $w/e2
 	sed 's/^/  /' $w/e2 | tee -a $sum
 	for f in dense c/comp plain c/small; do
@@ -137,13 +136,13 @@ for i in range(0, 8000, 2):
 	um; kdmesg
 	segs $p segs dense comp
 	run "ntfsfix -n $p"
-	nm; run "stat -c '%n size %s' $w/m/dense $w/m/c/comp; cat $w/m/dense"; um; kdmesg
+	nm $w/m force; run "stat -c '%n size %s' $w/m/dense $w/m/c/comp; cat $w/m/dense"; um; kdmesg
 	losetup -d $p
 	note "## the only \$DATA segment moved to start at vcn 16"
 	cp $w/d0.raw $w/d.raw; p=$(losetup -f --show $w/d.raw)
 	segs $p movevcn plain 16
 	segs $p movevcn small 16
-	nm
+	nm $w/m force
 	run "wc -c < $w/m/plain"
 	run "wc -c < $w/m/c/small"
 	um; kdmesg

@@ -7,15 +7,23 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 from ntfspoke import Vol, attrs, fname, build
 
 def records(v):
-	n = 16
-	while True:
-		try:
-			b = v.rec(n)
-		except SystemExit:
-			return
-		if len(b) == v.rs and b[:4] == b'FILE' and (b[0x16] & 1):
+	"""Every record in use, found by its signature: $MFT itself may have
+	grown into more segments than Vol follows."""
+	v.f.seek(0)
+	img = v.f.read()
+	for off in range(0, len(img) - v.rs + 1, 512):
+		if img[off:off + 4] != b'FILE':
+			continue
+		b = bytearray(img[off:off + v.rs])
+		uo, uc = struct.unpack_from('<HH', b, 4)
+		if uo + 2 * uc > v.rs or uc != v.rs // v.bps + 1:
+			continue
+		for i in range(1, uc):
+			e = i * v.bps - 2
+			b[e:e + 2] = b[uo + 2 * i:uo + 2 * i + 2]
+		n = struct.unpack_from('<I', b, 0x2c)[0]
+		if n >= 16 and (b[0x16] & 1):
 			yield n, b
-		n += 1
 
 def cmd_segs(v, *names):
 	recs = dict(records(v))
