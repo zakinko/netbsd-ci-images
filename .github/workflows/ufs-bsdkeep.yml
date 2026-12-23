@@ -123,6 +123,11 @@ jobs:
               -- sh $P/crash.sh $ty $t $n < /dev/null > out/log/crash$t-$i.log 2>&1 || true
             echo "R crash$t-$i: $(grep -ac '^stopping' out/log/crash$t-$i.log) stopped, $(cmp -l in/$i.img $c | wc -l) bytes changed, $(grep -acE 'BUG|ufs: error' out/log/crash$t-$i.log) errors; $(python3 $P/ufsinfo.py sb $c)"
           done; done
+          # the snapshots, block by block, against what the BSD left
+          for i in s1 s1s s2 s2s s2full ns1 ns2 ns2s ns2full; do for c in ck/*-$i.img; do
+            [ -e $c ] || continue
+            echo "R == view $(basename $c .img)"; python3 $P/snapview.py in/$i.img $c || true
+          done; done 2>&1 | tee out/view.txt
           mkdir -p ckf ckn; mv ck/*-n* ckn/; mv ck/* ckf/; cp in/*sha ckf/; cp in/*sha ckn/; gzip -1 ckf/*.img ckn/*.img
       - uses: actions/upload-artifact@v4
         if: always()
@@ -152,7 +157,7 @@ jobs:
     needs: linux
     if: ${{ !cancelled() && needs.linux.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
