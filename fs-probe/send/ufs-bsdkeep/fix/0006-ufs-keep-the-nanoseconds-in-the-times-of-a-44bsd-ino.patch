@@ -1,6 +1,6 @@
-From e664dfabebd4cc811a0c286e7ee8b560bd3dadb3 Mon Sep 17 00:00:00 2001
+From cef7443f02cca6915c5eb5d77e17e00f63acb348 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Wed, 23 Dec 2026 06:13:49 +0900
+Date: Wed, 23 Dec 2026 19:11:14 +0900
 Subject: [PATCH] ufs: keep the nanoseconds in the times of a 44bsd inode
 
 ufs reads the times of a UFS1 inode in whole seconds and writes 0 for the

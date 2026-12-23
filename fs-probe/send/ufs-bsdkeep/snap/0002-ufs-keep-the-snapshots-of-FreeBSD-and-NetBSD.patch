@@ -1,6 +1,6 @@
-From e2433fb076ae78ed1020d021e2e6d9f0d8bc2772 Mon Sep 17 00:00:00 2001
+From 25bd2715bbd5933ac4c8accc01f5c5ff4924822a Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Wed, 23 Dec 2026 06:13:49 +0900
+Date: Wed, 23 Dec 2026 19:11:14 +0900
 Subject: [PATCH] ufs: keep the snapshots of FreeBSD and NetBSD
 
 A snapshot is a file with a pointer for every block of the filesystem,
@@ -18,9 +18,9 @@ groups when they make the snapshot, so check that these are there, and
 do not write if they are not.
 
 The copy and the pointer to it are on the disk before the write goes on.
-The last 64 blocks are only for copies that removing or truncating a file
-needs, so that a full filesystem can be emptied.  Swap files are refused,
-as swap does not go through ->writepages().
+The last 64 blocks are only for copies that removing, renaming or
+truncating a file needs, so that a full filesystem can be emptied.  Swap
+files are refused, as swap does not go through ->writepages().
 Snapshots cannot be made or removed here, and their files are immutable.
 
 This is not used until the next patch.
@@ -29,13 +29,16 @@ Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
 ---
  fs/ufs/Makefile   |   2 +-
  fs/ufs/balloc.c   |  57 +++++-
+ fs/ufs/dir.c      |  19 +-
  fs/ufs/ialloc.c   |  54 +++++-
- fs/ufs/inode.c    | 118 ++++++++++++
+ fs/ufs/inode.c    | 123 ++++++++++++-
+ fs/ufs/namei.c    |   7 +
  fs/ufs/snapshot.c | 446 ++++++++++++++++++++++++++++++++++++++++++++++
  fs/ufs/super.c    |   1 +
- fs/ufs/ufs.h      |  13 ++
+ fs/ufs/ufs.h      |  15 ++
  fs/ufs/ufs_fs.h   |   6 +
- 8 files changed, 687 insertions(+), 10 deletions(-)
+ fs/ufs/util.h     |   5 +-
+ 11 files changed, 719 insertions(+), 16 deletions(-)
  create mode 100644 fs/ufs/snapshot.c
 
 diff --git a/fs/ufs/Makefile b/fs/ufs/Makefile
@@ -174,6 +177,64 @@ index eb7e227a7..1ccb9609b 100644
  static bool try_add_frags(struct inode *inode, unsigned frags)
  {
  	unsigned int size;
+diff --git a/fs/ufs/dir.c b/fs/ufs/dir.c
+index 199298568..c07fd75a5 100644
+--- a/fs/ufs/dir.c
++++ b/fs/ufs/dir.c
+@@ -91,7 +91,7 @@ int ufs_set_link(struct inode *dir, struct ufs_dir_entry *de,
+ 	int err;
+ 
+ 	folio_lock(folio);
+-	err = ufs_prepare_chunk(folio, pos, len);
++	err = ufs_prepare_chunk(folio, pos, len, true);
+ 	if (unlikely(err)) {
+ 		folio_unlock(folio);
+ 		return err;
+@@ -107,6 +107,17 @@ int ufs_set_link(struct inode *dir, struct ufs_dir_entry *de,
+ 	return ufs_handle_dirsync(dir);
+ }
+ 
++/*
++ * Give the snapshots the block with entry @de.  Then changing @de cannot fail
++ * for want of space.
++ */
++int ufs_prepare_entry(struct inode *dir, struct ufs_dir_entry *de,
++		      struct folio *folio)
++{
++	return ufs_snap_prepare_range(dir, folio_pos(folio) +
++				      offset_in_folio(folio, de), 1, true);
++}
++
+ static bool ufs_check_folio(struct folio *folio, char *kaddr)
+ {
+ 	struct inode *dir = folio->mapping->host;
+@@ -362,7 +373,7 @@ int ufs_add_link(struct dentry *dentry, struct inode *inode)
+ 
+ got_it:
+ 	pos = folio_pos(folio) + offset_in_folio(folio, de);
+-	err = ufs_prepare_chunk(folio, pos, rec_len);
++	err = ufs_prepare_chunk(folio, pos, rec_len, false);
+ 	if (err)
+ 		goto out_unlock;
+ 	if (de->d_ino) {
+@@ -516,7 +527,7 @@ int ufs_delete_entry(struct inode *inode, struct ufs_dir_entry *dir,
+ 		from = offset_in_folio(folio, pde);
+ 	pos = folio_pos(folio) + from;
+ 	folio_lock(folio);
+-	err = ufs_prepare_chunk(folio, pos, to - from);
++	err = ufs_prepare_chunk(folio, pos, to - from, true);
+ 	if (unlikely(err)) {
+ 		folio_unlock(folio);
+ 		return err;
+@@ -543,7 +554,7 @@ int ufs_make_empty(struct inode * inode, struct inode *dir)
+ 	if (IS_ERR(folio))
+ 		return PTR_ERR(folio);
+ 
+-	err = ufs_prepare_chunk(folio, 0, chunk_size);
++	err = ufs_prepare_chunk(folio, 0, chunk_size, false);
+ 	if (err) {
+ 		folio_unlock(folio);
+ 		goto fail;
 diff --git a/fs/ufs/ialloc.c b/fs/ufs/ialloc.c
 index f4038b577..c58fe36c1 100644
 --- a/fs/ufs/ialloc.c
@@ -254,7 +315,7 @@ index f4038b577..c58fe36c1 100644
  	fs32_sub(sb, &ucg->cg_cs.cs_nifree, 1);
  	uspi->cs_total.cs_nifree--;
 diff --git a/fs/ufs/inode.c b/fs/ufs/inode.c
-index 59856d15f..49a9254bf 100644
+index 59856d15f..abf78fa3b 100644
 --- a/fs/ufs/inode.c
 +++ b/fs/ufs/inode.c
 @@ -339,6 +339,9 @@ static u64 ufs_inode_getblock(struct inode *inode, u64 ind_block,
@@ -267,12 +328,13 @@ index 59856d15f..49a9254bf 100644
  
  	if (index && (uspi->fs_magic == UFS2_MAGIC ?
  		      (tmp = fs64_to_cpu(sb, ((__fs64 *)bh->b_data)[index-1])) :
-@@ -446,9 +449,87 @@ done:
+@@ -446,9 +449,88 @@ done:
  	return 0;
  }
  
 +/* Give the snapshots the blocks that this part of a file is in. */
-+static int ufs_snap_prepare_range(struct inode *inode, loff_t pos, size_t len)
++int ufs_snap_prepare_range(struct inode *inode, loff_t pos, size_t len,
++			   bool must)
 +{
 +	struct super_block *sb = inode->i_sb;
 +	struct ufs_sb_private_info *uspi = UFS_SB(sb)->s_uspi;
@@ -288,7 +350,7 @@ index 59856d15f..49a9254bf 100644
 +
 +		/* ufs_new_fragments() does this for a new one */
 +		if (phys64)
-+			err = ufs_snap_prepare_write(sb, phys64, false);
++			err = ufs_snap_prepare_write(sb, phys64, must);
 +	}
 +	return err;
 +}
@@ -330,7 +392,7 @@ index 59856d15f..49a9254bf 100644
 +			continue;
 +		}
 +		err = ufs_snap_prepare_range(inode, folio_pos(folio),
-+					     folio_size(folio));
++					     folio_size(folio), false);
 +		if (err) {
 +			ufs_drop_dirty_buffers(folio);
 +			mapping_set_error(mapping, err);
@@ -355,29 +417,34 @@ index 59856d15f..49a9254bf 100644
  	return mpage_writepages(mapping, wbc, ufs_getfrag_block);
  }
  
-@@ -459,6 +540,10 @@ static int ufs_read_folio(struct file *file, struct folio *folio)
+@@ -457,8 +539,14 @@ static int ufs_read_folio(struct file *file, struct folio *folio)
+ 	return block_read_full_folio(folio, ufs_getfrag_block);
+ }
  
- int ufs_prepare_chunk(struct folio *folio, loff_t pos, unsigned len)
+-int ufs_prepare_chunk(struct folio *folio, loff_t pos, unsigned len)
++/* @must is for removing or replacing an entry, see ufs_snap_copy(). */
++int ufs_prepare_chunk(struct folio *folio, loff_t pos, unsigned int len,
++		      bool must)
  {
-+	int err = ufs_snap_prepare_range(folio->mapping->host, pos, len);
++	int err = ufs_snap_prepare_range(folio->mapping->host, pos, len, must);
 +
 +	if (err)
 +		return err;
  	return __block_write_begin(folio, pos, len, ufs_getfrag_block);
  }
  
-@@ -481,6 +566,10 @@ static int ufs_write_begin(const struct kiocb *iocb,
+@@ -481,6 +569,10 @@ static int ufs_write_begin(const struct kiocb *iocb,
  {
  	int ret;
  
 +	/* so that a full filesystem is found here and not at writeback */
-+	ret = ufs_snap_prepare_range(mapping->host, pos, len);
++	ret = ufs_snap_prepare_range(mapping->host, pos, len, false);
 +	if (ret)
 +		return ret;
  	ret = block_write_begin(mapping, pos, len, foliop, ufs_getfrag_block);
  	if (unlikely(ret))
  		ufs_write_failed(mapping, pos + len);
-@@ -503,6 +592,9 @@ static int ufs_write_end(const struct kiocb *iocb,
+@@ -503,6 +595,9 @@ static int ufs_write_end(const struct kiocb *iocb,
  
  static sector_t ufs_bmap(struct address_space *mapping, sector_t block)
  {
@@ -387,7 +454,7 @@ index 59856d15f..49a9254bf 100644
  	return generic_block_bmap(mapping,block,ufs_getfrag_block);
  }
  
-@@ -729,6 +821,11 @@ struct inode *ufs_iget(struct super_block *sb, unsigned long ino)
+@@ -729,6 +824,11 @@ struct inode *ufs_iget(struct super_block *sb, unsigned long ino)
  	ufsi->i_osync = 0;
  
  	ufs_set_inode_ops(inode);
@@ -399,7 +466,7 @@ index 59856d15f..49a9254bf 100644
  
  	UFSD("EXIT\n");
  	unlock_new_inode(inode);
-@@ -846,6 +943,7 @@ static int ufs_update_inode(struct inode * inode, int do_sync)
+@@ -846,6 +946,7 @@ static int ufs_update_inode(struct inode * inode, int do_sync)
  	struct super_block *sb = inode->i_sb;
  	struct ufs_sb_private_info *uspi = UFS_SB(sb)->s_uspi;
  	struct buffer_head * bh;
@@ -407,7 +474,7 @@ index 59856d15f..49a9254bf 100644
  
  	UFSD("ENTER, ino %llu\n", inode->i_ino);
  
-@@ -860,6 +958,15 @@ static int ufs_update_inode(struct inode * inode, int do_sync)
+@@ -860,6 +961,15 @@ static int ufs_update_inode(struct inode * inode, int do_sync)
  		ufs_warning (sb, "ufs_read_inode", "unable to read inode %llu\n", inode->i_ino);
  		return -1;
  	}
@@ -423,7 +490,7 @@ index 59856d15f..49a9254bf 100644
  	/* Do not let the inode go out without its check hash. */
  	lock_buffer(bh);
  	if (uspi->fs_magic == UFS2_MAGIC) {
-@@ -1137,6 +1244,14 @@ static void free_branch_tail(struct inode *inode, unsigned from, struct ufs_buff
+@@ -1137,6 +1247,14 @@ static void free_branch_tail(struct inode *inode, unsigned from, struct ufs_buff
  	struct ufs_sb_private_info *uspi = UFS_SB(sb)->s_uspi;
  	unsigned i;
  
@@ -438,7 +505,7 @@ index 59856d15f..49a9254bf 100644
  	if (--depth) {
  		for (i = from; i < uspi->s_apb ; i++) {
  			void *p = ubh_get_data_ptr(uspi, ubh, i);
-@@ -1221,6 +1336,9 @@ static int ufs_alloc_lastblock(struct inode *inode, loff_t size)
+@@ -1221,6 +1339,9 @@ static int ufs_alloc_lastblock(struct inode *inode, loff_t size)
         if (lastfrag >= UFS_IND_FRAGMENT) {
  	       end = uspi->s_fpb - ufs_fragnum(lastfrag) - 1;
  	       phys64 = bh->b_blocknr + 1;
@@ -448,6 +515,24 @@ index 59856d15f..49a9254bf 100644
  	       for (i = 0; i < end; ++i) {
  		       bh = sb_getblk(sb, i + phys64);
  		       lock_buffer(bh);
+diff --git a/fs/ufs/namei.c b/fs/ufs/namei.c
+index d45347a25..dae71192a 100644
+--- a/fs/ufs/namei.c
++++ b/fs/ufs/namei.c
+@@ -266,6 +266,13 @@ static int ufs_rename(const struct mnt_idmap *idmap, struct inode *old_dir,
+ 			goto out_old;
+ 	}
+ 
++	/* It is too late for this once the new name is there. */
++	err = ufs_prepare_entry(old_dir, old_de, old_folio);
++	if (!err && dir_de && old_dir != new_dir)
++		err = ufs_prepare_entry(old_inode, dir_de, dir_folio);
++	if (err)
++		goto out_dir;
++
+ 	if (new_inode) {
+ 		struct folio *new_folio;
+ 		struct ufs_dir_entry *new_de;
 diff --git a/fs/ufs/snapshot.c b/fs/ufs/snapshot.c
 new file mode 100644
 index 000000000..eb49e94ca
@@ -913,7 +998,7 @@ index 2dadc1bfb..63a2970d2 100644
  
  /*
 diff --git a/fs/ufs/ufs.h b/fs/ufs/ufs.h
-index 16c65a32d..0626f0b3e 100644
+index 16c65a32d..62e70dc31 100644
 --- a/fs/ufs/ufs.h
 +++ b/fs/ufs/ufs.h
 @@ -14,6 +14,7 @@
@@ -942,7 +1027,16 @@ index 16c65a32d..0626f0b3e 100644
  
  /* ckhash.c */
  bool ufs_ckhash_init(struct super_block *sb);
-@@ -143,6 +148,14 @@ extern int ufs_setattr(const struct mnt_idmap *idmap, struct dentry *dentry,
+@@ -120,6 +125,8 @@ struct ufs_dir_entry *ufs_find_entry(struct inode *, const struct qstr *,
+ int ufs_delete_entry(struct inode *, struct ufs_dir_entry *, struct folio *);
+ int ufs_empty_dir(struct inode *);
+ struct ufs_dir_entry *ufs_dotdot(struct inode *, struct folio **);
++int ufs_prepare_entry(struct inode *dir, struct ufs_dir_entry *de,
++		      struct folio *folio);
+ int ufs_set_link(struct inode *dir, struct ufs_dir_entry *de,
+ 		 struct folio *folio, struct inode *inode, bool update_times);
+ 
+@@ -143,6 +150,14 @@ extern int ufs_setattr(const struct mnt_idmap *idmap, struct dentry *dentry,
  /* namei.c */
  extern const struct file_operations ufs_dir_operations;
  
@@ -981,6 +1075,22 @@ index 7a94293e3..5ca2d3104 100644
  
  /*
   * This structure is used for reading disk structures larger
+diff --git a/fs/ufs/util.h b/fs/ufs/util.h
+index 29edaae1c..6d0b26e17 100644
+--- a/fs/ufs/util.h
++++ b/fs/ufs/util.h
+@@ -260,7 +260,10 @@ ufs_set_inode_gid(struct super_block *sb, struct ufs_inode *inode, u32 value)
+ 
+ dev_t ufs_get_inode_dev(struct super_block *, struct ufs_inode_info *);
+ void ufs_set_inode_dev(struct super_block *, struct ufs_inode_info *, dev_t);
+-int ufs_prepare_chunk(struct folio *folio, loff_t pos, unsigned len);
++int ufs_snap_prepare_range(struct inode *inode, loff_t pos, size_t len,
++			   bool must);
++int ufs_prepare_chunk(struct folio *folio, loff_t pos, unsigned int len,
++		      bool must);
+ 
+ /*
+  * These functions manipulate ufs buffers
 -- 
 2.54.0 (Apple Git-157)
 

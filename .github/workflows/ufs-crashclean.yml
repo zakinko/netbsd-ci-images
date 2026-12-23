@@ -6,11 +6,13 @@ on:
   workflow_dispatch:
     inputs:
       images_run: { description: 'image を作った ufs-bsdkeep の run', required: true }
+      ck_run: { description: '止め終えた run (あれば FreeBSD だけ)', default: '' }
 
 concurrency: { group: ufs-crashclean, cancel-in-progress: true }
 
 jobs:
   linux:
+    if: inputs.ck_run == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -55,16 +57,18 @@ jobs:
         with: { name: cc-ck, path: ck, retention-days: 7 }
   freebsd:
     needs: linux
+    if: ${{ !cancelled() && needs.linux.result != 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/download-artifact@v4
-        with: { name: cc-ck, path: ck }
+        with: { name: cc-ck, path: ck, run-id: '${{ inputs.ck_run || github.run_id }}', github-token: '${{ github.token }}' }
       - uses: vmactions/freebsd-vm@v1
         with:
           release: "15.0"
           copyback: false
           run: |
+            set +e
             mkdir -p m; gunzip ck/*.gz
             for i in ck/*.img; do
               echo "R == $(basename $i .img)"; cp $i c.img

@@ -1,6 +1,6 @@
-From 3710384b9c098df557faaf49d2cf0c6a4f3cf365 Mon Sep 17 00:00:00 2001
+From d42f8c6474546b320c4ec28750347988bbc2e822 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Wed, 23 Dec 2026 06:13:49 +0900
+Date: Wed, 23 Dec 2026 19:11:14 +0900
 Subject: [PATCH] ufs: allow allocating a block without an inode
 
 The next patch allocates blocks for snapshots, which it does not have

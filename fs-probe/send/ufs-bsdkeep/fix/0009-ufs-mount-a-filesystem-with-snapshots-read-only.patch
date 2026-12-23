@@ -1,6 +1,6 @@
-From f98b9eb973beb340a55f8c3c14e944821c207236 Mon Sep 17 00:00:00 2001
+From b5a777692d61d83fdecf4b573ecdbf0f2bd5e537 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Wed, 23 Dec 2026 06:13:49 +0900
+Date: Wed, 23 Dec 2026 19:11:14 +0900
 Subject: [PATCH] ufs: mount a filesystem with snapshots read-only
 
 In a snapshot of FreeBSD or NetBSD a block that has not changed since is

@@ -1,6 +1,6 @@
-From e5db49ded28fd321aad49b44b177a467c0e1b84d Mon Sep 17 00:00:00 2001
+From db47d8a7b43a56b44f504e3271ed683ca407a4ad Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Wed, 23 Dec 2026 06:13:49 +0900
+Date: Wed, 23 Dec 2026 19:11:14 +0900
 Subject: [PATCH] ufs: clear a new inode before using it
 
 ufs_new_inode() writes only the fields that ufs knows, and the rest keep

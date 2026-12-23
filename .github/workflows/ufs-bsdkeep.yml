@@ -60,7 +60,7 @@ jobs:
           sudo apt-get -q update
           sudo apt-get -qy install virtme-ng qemu-system-x86 flex bison bc libelf-dev libssl-dev dwarves ccache
           sudo chmod 666 /dev/kvm; gunzip in/*.gz
-          for i in s2 ns2; do for f in in/$i.*; do cp --sparse=always $f in/${i}full.${f#in/$i.}; done; done; ls -l in
+          for i in s2 s2s ns2; do for f in in/$i.*; do cp --sparse=always $f in/${i}full.${f#in/$i.}; done; done; ls -l in
           git clone -q --depth 1 https://git.kernel.org/pub/scm/devel/sparse/sparse.git $HOME/sparse
           make -s -C $HOME/sparse -j$(nproc) HAVE_LLVM=no HAVE_SQLITE=no sparse; mkdir -p $HOME/bin; cp $HOME/sparse/sparse $HOME/bin/
           git clone -q --depth 1 -b next-20261221 https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git $HOME/linux
@@ -104,7 +104,7 @@ jobs:
               if [ -e ck/base-f2.img ]; then cp --sparse=always ck/base-f2.img out/bad/frombase.img; fi
             fi
             if [ $k = snap ]; then
-              for i in badsnap swap; do cp --sparse=always in/s2.img out/$i.img; done; cp --sparse=always in/f2.img out/swapno.img
+              cp --sparse=always in/s2.img out/swap.img; cp --sparse=always in/ns2.img out/badsnap.img; cp --sparse=always in/f2.img out/swapno.img
               python3 $P/ufsinfo.py set out/badsnap.img sb 1116 10
             fi
             r=0; timeout 2400 vng -v --run $HOME/bz-$k --user root --memory 3G --cpus 4 --append kasan_multi_shot --rwdir=$PWD/out \
@@ -124,11 +124,11 @@ jobs:
             echo "R crash$t-$i: $(grep -ac '^stopping' out/log/crash$t-$i.log) stopped, $(cmp -l in/$i.img $c | wc -l) bytes changed, $(grep -acE 'BUG|ufs: error' out/log/crash$t-$i.log) errors; $(python3 $P/ufsinfo.py sb $c)"
           done; done
           # the snapshots, block by block, against what the BSD left
-          for i in s1 s1s s2 s2s s2full ns1 ns2 ns2s ns2full; do for c in ck/*-$i.img; do
+          for i in s1 s1s s2 s2s s2full s2sfull ns1 ns2 ns2s ns2full; do for c in ck/*-$i.img; do
             [ -e $c ] || continue
             echo "R == view $(basename $c .img)"; python3 $P/snapview.py in/$i.img $c || true
           done; done 2>&1 | tee out/view.txt
-          mkdir -p ckf ckn; mv ck/*-n* ckn/; mv ck/* ckf/; cp in/*sha ckf/; cp in/*sha ckn/; gzip -1 ckf/*.img ckn/*.img
+          mkdir -p ckf ckn; rm -f ck/base-ns*.img; mv ck/*-n* ckn/; mv ck/* ckf/; cp in/*sha ckf/; cp in/*sha ckn/; gzip -1 ckf/*.img ckn/*.img
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: bk-out, path: "out/*.txt\nout/log", retention-days: 14 }

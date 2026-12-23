@@ -1,6 +1,6 @@
-From d14bcf2ff644ec6d08ddbbec780e4f0b19d87cb4 Mon Sep 17 00:00:00 2001
+From 0d39134c1675fdecdf44f5f57b4442ff670d57f8 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Wed, 23 Dec 2026 06:13:49 +0900
+Date: Wed, 23 Dec 2026 19:11:14 +0900
 Subject: [PATCH] ufs: keep the check hashes of FreeBSD
 
 newfs on FreeBSD gives a UFS2 filesystem check hashes, a CRC32C each of

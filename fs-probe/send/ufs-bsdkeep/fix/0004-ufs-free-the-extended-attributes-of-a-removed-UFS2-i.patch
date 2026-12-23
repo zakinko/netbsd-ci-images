@@ -1,6 +1,6 @@
-From 048e0c53d8e4cae2a4fdf0365168c601481d06b8 Mon Sep 17 00:00:00 2001
+From 278323a87a93406cec8242622b6439282a0b31fa Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Wed, 23 Dec 2026 06:13:49 +0900
+Date: Wed, 23 Dec 2026 19:11:14 +0900
 Subject: [PATCH] ufs: free the extended attributes of a removed UFS2 inode
 
 The blocks of the extended attributes have pointers of their own in a

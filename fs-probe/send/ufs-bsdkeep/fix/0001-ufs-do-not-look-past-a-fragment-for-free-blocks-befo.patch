@@ -1,6 +1,6 @@
-From 38d77712e8586f3b9ef437122d165309e8a6d990 Mon Sep 17 00:00:00 2001
+From 87c36d289b8e46ff8c2d6b6906eab00dee7dd3db Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Wed, 23 Dec 2026 06:13:49 +0900
+Date: Wed, 23 Dec 2026 19:11:14 +0900
 Subject: [PATCH] ufs: do not look past a fragment for free blocks before one
 
 When a block is freed or allocated, ufs_clusteracct() looks for how many
