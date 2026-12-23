@@ -70,13 +70,20 @@ zz() {	# 落ちた時に残る値ごとの、この kernel と fsck の振る舞
 	mt z $P /mnt; dmesg | grep "$D.*not clean" | tail -1 | sed "s/^.*$D/T z dmesg | ld/"; echo a > /mnt/a; um /mnt z
 	poke $1; fs z -n; mt z-r -r $P /mnt; mt z-u -u -o rw $P /mnt; um /mnt z-u; poke $1; fs z -p; dc z
 }
+t_uf() {	# replay の要る log と、知らない flag (bit 16) を持つ物: 断るなら書かない
+	dd if=/dev/r$D bs=512 skip=130 count=1 of=/var/shm/s 2> /dev/null
+	printf '\001' | dd of=/var/shm/s bs=1 seek=290 conv=notrunc 2> /dev/null
+	dd if=/var/shm/s of=/dev/r$D bs=512 seek=130 2> /dev/null
+	a=$(dd if=/dev/r$D bs=1m 2> /dev/null | cksum); mt uf /dev/$D /mnt; dmesg | grep -E '/mnt.*replay|unknown' | tail -2 | sed 's/^/T uf dmesg | /'
+	b=$(dd if=/dev/r$D bs=1m 2> /dev/null | cksum); [ "$a" = "$b" ] && echo "T uf disk same" || echo "T uf disk CHANGED"
+}
 t_z0() { zz 000; }
 t_z2() { zz 002; }
 dn=0
 for N in $(cat /testnames); do
 	dn=$((dn + 1)); D=ld${dn}d; (cd /dev && [ -c rld${dn}d ] || sh MAKEDEV ld$dn > /dev/null 2>&1)
 	K=/k/$dn; mkdir -p $K; echo "T == $N"
-	case $M:$N in kill:*) k_$N ;; *:tn|*:z?) t_$N ;; *) ret ;; esac
+	case $M:$N in kill:*) k_$N ;; *:tn|*:uf|*:z?) t_$N ;; *) ret ;; esac
 done
 if [ $M = kill ]; then echo "T KILLME"; sleep 600; fi
 echo "T END"; sync; halt -p
