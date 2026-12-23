@@ -1,0 +1,76 @@
+name: Linux が書いている途中で止まった UFS の fs_clean
+
+# 手で回すだけ。何も当てない linux-next (main) と ufs-bsdkeep の全部 (snap) で VM を
+# 書いている途中で止め、残った fs_clean と、FreeBSD 15.0 の fsck -p と mount を見る。
+on:
+  workflow_dispatch:
+    inputs:
+      images_run: { description: 'image を作った ufs-bsdkeep の run', required: true }
+
+concurrency: { group: ufs-crashclean, cancel-in-progress: true }
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: bk-fbsd, path: in, run-id: '${{ inputs.images_run }}', github-token: '${{ github.token }}' }
+      - run: |
+          sudo apt-get -q update
+          sudo apt-get -qy install virtme-ng qemu-system-x86 flex bison bc libelf-dev libssl-dev dwarves
+          sudo chmod 666 /dev/kvm; gunzip in/f1.img.gz in/f2.img.gz
+          python3 fs-probe/send/ufs-suj-poke.py nohash in/f2.img
+          git clone -q --depth 1 -b next-20261221 https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git $HOME/linux
+      - run: |
+          set -e
+          cd $HOME/linux; P=$GITHUB_WORKSPACE/fs-probe/send/ufs-bsdkeep
+          make -s x86_64_defconfig kvm_guest.config
+          scripts/config -e BLK_DEV_LOOP -e MISC_FILESYSTEMS -e UFS_FS -e UFS_FS_WRITE -e TMPFS; make -s olddefconfig
+          make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-main
+          for p in $P/base/*.patch $P/fix/*.patch $P/snap/*.patch; do patch -p1 -F0 -s -f -i $p < /dev/null; done
+          make -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-snap
+      - run: |
+          P=$PWD/fs-probe/send/ufs-bsdkeep; mkdir ck
+          vm() { k=$1 d=$2; shift 2; timeout 120 vng -v --run $HOME/bz-$k --user root --memory 2G --cpus 4 --disk $PWD/$d -- "$@" < /dev/null > log 2>&1 || true; }
+          for k in main snap; do for i in f1 f2; do
+            case $i in f1) ty=44bsd ;; *) ty=ufs2 ;; esac
+            for t in 6 11; do
+              c=ck/$k-$i-kill$t.img; cp --sparse=always in/$i.img $c
+              vm $k $c sh $P/crash.sh $ty $t $t; cp log ck/$k-$i-kill$t.log
+              echo "R $k $i killed after ${t}s: stopping $(grep -ac '^stopping' log), rw $(grep -acE 'ufs-m ufs rw' log), bytes changed $(cmp -l in/$i.img $c | wc -l), $(python3 $P/ufsinfo.py sb $c | grep -o 'clean=[0-9]*')"
+            done
+            # NetBSD's value while mounted
+            c=ck/$k-$i-two.img; cp --sparse=always in/$i.img $c
+            printf '\002' | dd of=$c bs=1 seek=$(( ($(python3 $P/ufsinfo.py sb $c | grep -c 0x19540119) ? 65536 : 8192) + 209 )) conv=notrunc 2>/dev/null
+            echo "R $k $i set to 2: $(python3 $P/ufsinfo.py sb $c | grep -o 'clean=[0-9]*')"
+            vm $k $c sh -c "mkdir -p /run/m; mount -t ufs -o ufstype=$ty /dev/vda /run/m; grep /run/m /proc/mounts; umount /run/m"
+            echo "R $k $i mounted: $(grep -aoE '/run/m ufs r[ow]' log)"; rm $c
+          done; done 2>&1 | tee R.txt
+          tail -20 ck/main-f1-kill6.log; gzip -1 ck/*.img
+      - uses: actions/upload-artifact@v4
+        with: { name: cc-ck, path: ck, retention-days: 7 }
+  freebsd:
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: cc-ck, path: ck }
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15.0"
+          copyback: false
+          run: |
+            mkdir -p m; gunzip ck/*.gz
+            for i in ck/*.img; do
+              echo "R == $(basename $i .img)"; cp $i c.img
+              md=$(mdconfig -a -t vnode -f c.img)
+              fsck_ffs -p /dev/$md > o.txt 2>&1; echo "R   fsck -p exit $?: $(head -1 o.txt)"
+              fsck_ffs -fn /dev/$md > o.txt 2>&1; echo "R   then fsck -fn exit $?, $(grep -cvE '^\*\*|files, |^$' o.txt) lines"
+              mdconfig -d -u $md; cp $i c.img; md=$(mdconfig -a -t vnode -f c.img)
+              if mount /dev/$md m 2> e.txt; then echo "R   mount rw without fsck: accepted"; umount m; else echo "R   mount rw without fsck: $(head -1 e.txt)"; fi
+              mdconfig -d -u $md
+            done
+            true
