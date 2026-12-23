@@ -35,6 +35,16 @@ churn)
 	say churn errors $(wc -l < $O/churn.err); head -2 $O/churn.err
 	sleep 5; df -k /mnt | tail -1
 	;;
+fullmk)	# 満杯にしてから、inode の表も伸ばせなくなるまで作り続ける
+	i=0; while [ $i -lt 60 ]; do dd if=/dev/zero of=/mnt/fill$i bs=65536 count=16 2>/dev/null || break; i=$((i + 1)); done
+	say filled $i; sync; df -k /mnt | tail -1
+	i=0; bad=0
+	while [ $i -lt 6000 ] && [ $bad -lt 40 ]; do
+		mkdir /mnt/d$i 2>> $O/mk.err || bad=$((bad + 1)); : > /mnt/f$i 2>> $O/mk.err || bad=$((bad + 1))
+		ln -s x /mnt/l$i 2>> $O/mk.err; mkfifo /mnt/p$i 2>> $O/mk.err; i=$((i + 1))
+	done
+	say made $i, $bad failed; sort $O/mk.err | sed 's/.*: //' | uniq -c
+	;;
 big)	# 32 bit に収まらない大きさ。中身は末尾と継ぎ目だけ
 	for g in 2 4 5 30 ${BIGG:-}; do
 		echo "around $g GB" | dd of=/mnt/g$g bs=1 seek=$((g * 1073741824 - 7)) conv=notrunc 2>> $O/content.err; say big $g $?

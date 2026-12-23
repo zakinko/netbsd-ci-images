@@ -1,0 +1,73 @@
+name: NetBSD の LFS の不具合の再現と直し
+# 手で回すだけ。zakinko/NetBSD-src の branch lfs-fixes と、その base のカーネルを
+# LFS 入りで建て、同じ手順を両方で走らせる。
+on:
+  workflow_dispatch:
+    inputs:
+      build_run: { description: '建てた run (空なら建てる)', default: '' }
+      kinds: { description: '走らせる物', default: 'churn32 churn64 fullmk create64' }
+concurrency: { group: lfs-fix, cancel-in-progress: false }
+permissions: { contents: read, actions: read }
+env: { BASE: 661ad5851ccd93996604ebf6afb78ec76f4338fe, KEY: netbsd-tools-gcc-amd64-ck-b272467e2d987ddace97a4ac0fdd2d3c9ff529d7 }
+jobs:
+  build:
+    if: inputs.build_run == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - run: |
+          sudo apt-get -q update; sudo apt-get -qy install zlib1g-dev
+          git clone -q --filter=blob:none -b lfs-fixes https://github.com/zakinko/NetBSD-src.git $HOME/src
+          git -C $HOME/src log -4 --format='%H %s'
+      - uses: actions/cache/restore@v4
+        id: tools
+        with: { path: ~/tools, key: '${{ env.KEY }}' }
+      - name: 道具
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          cd $HOME/src; git checkout -q $BASE
+          ./build.sh -U -u -m amd64 -j4 -O $HOME/obj -T $HOME/tools -D $HOME/dest tools > $HOME/tools.log 2>&1 || { tail -60 $HOME/tools.log; exit 1; }
+      - name: ctl と fix
+        run: |
+          cd $HOME/src; mkdir -p $HOME/dest
+          printf 'include "arch/amd64/conf/GENERIC"\nfile-system LFS\n' > sys/arch/amd64/conf/LFSTEST
+          for v in ctl fix; do
+            case $v in ctl) git checkout -q $BASE ;; fix) git checkout -q lfs-fixes ;; esac
+            git log -1 --format="$v %H %s"
+            ./build.sh -U -u -V BUILDID= -m amd64 -j4 -O $HOME/obj -T $HOME/tools -D $HOME/dest kernel=LFSTEST > $HOME/k.log 2>&1 || { grep -E 'error' $HOME/k.log | head -20; tail -30 $HOME/k.log; exit 1; }
+            D=$GITHUB_WORKSPACE/out/$v; mkdir -p $D
+            K=$HOME/obj/sys/arch/amd64/compile/LFSTEST; ls -l $K/netbsd*; cp $K/netbsd $D/; [ -f $K/netbsd.gdb ] && gzip -1c $K/netbsd.gdb > $D/netbsd.gdb.gz || true
+          done
+      - uses: actions/upload-artifact@v4
+        with: { name: lfs-fix-kernels, path: out, retention-days: 7 }
+  test:
+    needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.build_run != '') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy: { fail-fast: false, matrix: { v: [ctl, fix] } }
+    env: { GH_TOKEN: '${{ github.token }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - name: root
+        run: |
+          sudo apt-get -q update; sudo apt-get -qy install qemu-system-x86 e2fsprogs; sudo chmod 666 /dev/kvm
+          mkdir root k res
+          gh run download ${{ inputs.build_run || github.run_id }} -n lfs-fix-kernels -D kern; cp kern/${{ matrix.v }}/netbsd k/netbsd
+          B=https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/latest/amd64/binary
+          for s in base rescue etc; do curl --retry 8 --retry-all-errors -sSfL $B/sets/$s.tar.xz | sudo tar -xJpf - -C root; done
+          sudo cp -R lfs-img root/lfs-img; sudo cp lfs-img/rc root/etc/rc
+          truncate -s 2500M root.raw; sudo mke2fs -q -t ext2 -O none,filetype,sparse_super -I 128 -b 4096 -d root -F root.raw; sudo chmod 666 root.raw
+      - name: 試験
+        run: |
+          r() { sh lfs-img/run.sh "$@" 2>&1 | tee -a res/log; }
+          for k in ${{ inputs.kinds }}; do case $k in
+          churn32) for i in 1 2 3; do r churn32-$i 64 churn -w 32 -B 131072; done ;;
+          churn64) for i in 1 2 3; do r churn64-$i 64 churn -w 64 -B 131072; done ;;
+          fullmk) r fullmk32 32 fullmk -w 32 -B 131072; r fullmk64 32 fullmk -w 64 -B 131072 ;;
+          create64) r create64 128 plain -w 64 -b 8192 -f 1024 ;;
+          esac; done
+          gzip -1 res/*.img; ls -l res
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "lfs-fix-${{ matrix.v }}", path: res, retention-days: 7, compression-level: 0 }
