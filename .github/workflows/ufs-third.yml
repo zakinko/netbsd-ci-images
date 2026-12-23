@@ -155,7 +155,7 @@ jobs:
                 r=0; to=150
                 if [ $t = big ]; then cp --sparse=always $HOME/big0.img out/img/big.img; to=900; fi
                 timeout $to vng -v --run $HOME/bz-$k --user root --memory 2G --cpus 2 --append kasan_multi_shot --rwdir=$PWD/out \
-                  -- sh $PWD/fs-probe/send/ufs-third/guest.sh $PWD/out/img $t $c < /dev/null > $l 2>&1 || r=$?
+                  -- sh $PWD/fs-probe/send/ufs-third/guest.sh $PWD/out/img $t $c < /dev/null >> $l 2>&1 || r=$?
                 { echo "## $k $t $c (exit $r)"
                   grep -a '^R: ' $l | cut -c1-200
                   echo "   KASAN $(grep -ac 'BUG: KASAN' $l) UBSAN $(grep -ac 'UBSAN:' $l) Oops $(grep -acE 'Oops:|general protection|divide error|BUG: unable|BUG: kernel NULL' $l) WARNING $(grep -ac 'WARNING:' $l)"
@@ -185,7 +185,7 @@ jobs:
             cp --sparse=always $HOME/big0.img out/img/big9.img
             r=0
             timeout 600 vng -v --run $HOME/bz-$k --user root --memory 2G --cpus 2 --append kasan_multi_shot --rwdir=$PWD/out \
-              --disk $HOME/big.img -- sh $P/big.sh $PWD/out/hostvals $PWD/out/img/big9.img $PWD/out/$k-big.res < /dev/null > out/log/$k-big.log 2>&1 || r=$?
+              --disk $HOME/big.img -- sh $P/big.sh $PWD/out/hostvals $PWD/out/img/big9.img $PWD/out/$k-big.res < /dev/null >> out/log/$k-big.log 2>&1 || r=$?
             { echo "## $k big (exit $r)"; cat out/$k-big.res
               echo "   KASAN $(grep -ac 'BUG: KASAN' out/log/$k-big.log) UBSAN $(grep -ac 'UBSAN:' out/log/$k-big.log) Oops $(grep -acE 'Oops:|general protection|BUG: unable|BUG: kernel NULL' out/log/$k-big.log)"
               grep -aE 'ufs|UFS|BUG|Oops|RIP:|I/O error|beyond end' out/log/$k-big.log | grep -av '^R: ' | grep -avE 'Linux version|Command line' | head -12 | cut -c1-200 | sed 's/^/    | /'

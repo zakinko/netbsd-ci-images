@@ -97,7 +97,7 @@ jobs:
                 l=out/log/$k-$t-$(echo $c | tr ':' '_').log
                 r=0
                 timeout 150 vng -v --run $HOME/bz-$k --user root --memory 2G --cpus 2 --append kasan_multi_shot --rwdir=$PWD/out \
-                  -- sh $PWD/fs-probe/send/ufs-more/guest.sh $PWD/out/img $t $c < /dev/null > $l 2>&1 || r=$?
+                  -- sh $PWD/fs-probe/send/ufs-more/guest.sh $PWD/out/img $t $c < /dev/null >> $l 2>&1 || r=$?
                 { echo "## $k $t $c (exit $r)"
                   grep -a '^R: ' $l | cut -c1-200
                   echo "   KASAN $(grep -ac 'BUG: KASAN' $l) UBSAN $(grep -ac 'UBSAN:' $l) Oops $(grep -acE 'Oops:|general protection|divide error|BUG: unable' $l) WARNING $(grep -ac 'WARNING:' $l)"

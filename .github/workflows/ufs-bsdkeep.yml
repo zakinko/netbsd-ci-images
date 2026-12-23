@@ -108,7 +108,7 @@ jobs:
               python3 $P/ufsinfo.py set out/badsnap.img sb 1116 10
             fi
             r=0; timeout 2400 vng -v --run $HOME/bz-$k --user root --memory 3G --cpus 4 --append kasan_multi_shot --rwdir=$PWD/out \
-              -- env WORK=${{ inputs.work }} SEED=${{ inputs.seed }} sh $P/guest.sh $PWD/out $k < /dev/null > out/log/$k.log 2>&1 || r=$?
+              -- env WORK=${{ inputs.work }} SEED=${{ inputs.seed }} sh $P/guest.sh $PWD/out $k < /dev/null >> out/log/$k.log 2>&1 || r=$?
             echo "exit $r" >> out/$k.txt; cat out/$k.txt
             echo "KASAN $(grep -ac 'BUG: KASAN' out/log/$k.log) UBSAN $(grep -ac 'UBSAN:' out/log/$k.log) lockdep $(grep -acE 'possible (circular|recursive|irq)|suspicious RCU|sleeping function' out/log/$k.log) Oops $(grep -acE 'Oops:|general protection|BUG: unable|BUG: kernel' out/log/$k.log) WARNING $(grep -acE 'WARNING: (CPU|fs|mm|kernel|lib|block)' out/log/$k.log)" | tee -a out/$k.txt
             grep -aE -A25 'BUG: KASAN|UBSAN:|possible (circular|recursive)|Oops:|WARNING: (CPU|fs)' out/log/$k.log | head -80 || true
@@ -120,7 +120,7 @@ jobs:
             n=$((n + 1)); c=ck/crash$t-$i.img; cp --sparse=always in/$i.img $c
             case $i in *1*) ty=44bsd ;; *) ty=ufs2 ;; esac
             timeout 120 vng -v --run $HOME/bz-snap --user root --memory 3G --cpus 4 --append kasan_multi_shot --disk $PWD/$c \
-              -- sh $P/crash.sh $ty $t $n < /dev/null > out/log/crash$t-$i.log 2>&1 || true
+              -- sh $P/crash.sh $ty $t $n < /dev/null >> out/log/crash$t-$i.log 2>&1 || true
             echo "R crash$t-$i: $(grep -ac '^stopping' out/log/crash$t-$i.log) stopped, $(cmp -l in/$i.img $c | wc -l) bytes changed, $(grep -acE 'BUG|ufs: error' out/log/crash$t-$i.log) errors; $(python3 $P/ufsinfo.py sb $c)"
           done; done
           # the snapshots, block by block, against what the BSD left
