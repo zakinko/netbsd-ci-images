@@ -1,0 +1,53 @@
+name: snapshot の inode が壊れた UFS で NetBSD が止まる所
+
+# 手で回すだけ。壊れた image ごとに VM を新しく起こし、fsck_ffs と mount のどちらが
+# 返らないかを見て、返らない process の stack を crash(8) と ddb で取る。
+#   linux   snapshot を知らない Linux が s1 を切り詰めた image
+#   short   NetBSD の作った image の s1 の大きさだけを 100 byte にした物
+#   file    同じく superblock の snapshot の番号を普通の file にした物
+#   gone    同じく s1 の nlink を 0 にした物
+on:
+  workflow_dispatch:
+    inputs:
+      image_run: { description: '壊れた image (open-nbsd) を作った run', default: '51360905126' }
+      cases: { description: '試す image', default: 'good linux short file gone' }
+      rel: { description: 'NetBSD', default: '11.0' }
+
+env: { P: fs-probe/send/ufs-bsdkeep }
+
+jobs:
+  stop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: open-nbsd, path: in, run-id: '${{ inputs.image_run }}', github-token: '${{ github.token }}' }
+      - run: |
+          sudo apt-get -q update; sudo apt-get -qy install qemu-system-x86 zstd
+          sudo chmod 666 /dev/kvm; find in -name '*.img' | xargs ls -l; mv "$(find in -name ns1.img)" linux.img
+      - run: |
+          set +e
+          . $P/bsdvm.sh; vm_get netbsd ${{ inputs.rel }}; vm_start
+          vm 'echo consdev=com0 >> /boot.cfg; echo ddb.onpanic=1 >> /etc/sysctl.conf; echo ddb.fromconsole=1 >> /etc/sysctl.conf; uname -a'
+          vm_put $P; VMT=1200 vm "mkdir w; cd w; sed -i -e '/^mk n/d' -e '/^mks ns2/d' ../$P/nbsd-mk.sh; NEWFS= sh ../$P/nbsd-mk.sh"
+          vm 'cat w/ns1.img' > good.img; vm_stop; cp $VD/netbsd-${{ inputs.rel }}.qcow2 $VD/keep
+          python3 $P/ufsinfo.py sb good.img; python3 $P/nbsd-poke.py good.img
+          for c in ${{ inputs.cases }}; do for w in mount fsck; do
+            cp $VD/keep $VD/netbsd-${{ inputs.rel }}.qcow2; rm -f $VD/serial.log; vm_start
+            echo "R == $c, $w: $(python3 $P/ufsinfo.py sb $c.img)"
+            cat $c.img | vm 'cat > t.img; vnconfig -c vnd0 t.img; mkdir -p m'
+            export VMT=150
+            if [ $w = fsck ]; then
+              vm 'fsck_ffs -fn /dev/rvnd0d > o.txt 2>&1; echo "R   fsck -fn exit $?, $(wc -l < o.txt) lines"; grep -v "^$" o.txt | cut -c1-90 | sort | uniq -c | sort -rn | head -12' || echo "R   fsck -fn did not return"
+              vm 'fsck_ffs -fy /dev/rvnd0d > o.txt 2>&1; echo "R   fsck -fy exit $?, $(wc -l < o.txt) lines"; fsck_ffs -fn /dev/rvnd0d > o.txt 2>&1; echo "R   again fsck -fn exit $?"' || echo "R   fsck -fy did not return"
+            fi
+            vm 'mount /dev/vnd0d m; echo "R   mount exit $?"; ls -la m/.snap; echo x > m/new; sync; umount m; echo "R   umount exit $?"' || echo "R   mount did not return"
+            VMT=40 vm 'dmesg | tail -4; ps -axlww | grep -E "UID|mount|fsck|sync|umount" | grep -v grep
+              for p in $(pgrep "mount|fsck|sync"); do echo "R   stack of $p"; echo "bt/t 0t$p" | crash 2>&1 | grep -v "^Crash\|^crash>$" | head -30; done' || echo "R   the machine does not answer"
+            printf 'chardev-send-break s0\n' | timeout 5 nc -q 2 127.0.0.1 4444 > /dev/null
+            python3 $P/ddb.py; echo ---- serial; tail -c 2500 $VD/serial.log; kill -9 $VMPID; wait $VMPID; unset VMT
+          done; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: nbsd-stop, path: '*.img', retention-days: 14 }
