@@ -34,15 +34,40 @@ jobs:
           mkdir img; for n in c1 c2 cu cl; do truncate -s 256m img/$n.img; done
           LIM=300 sh ffs-interop/host.sh $v kill img/c1.img img/c2.img img/cu.img img/cl.img
           cp --sparse=always img/cl.img img/uf.img
+          mkdir k; for n in c1 c2; do gzip -1c img/$n.img > k/$n.img.gz; done
           for n in c1 c2 cu cl; do echo "S killed $n $(./sbr img/$n.img)"; for o in n f o; do cp --sparse=always img/$n.img img/$n$o.img; done; rm img/$n.img; done
           sudo mv root r.raw /mnt/; mv in keep-in
           mkdir f o x; truncate -s 64m x/tn.img x/z0.img x/z2.img; mv img/*f.img f/; mv img/*o.img o/; mv img/* x/; ls -ls f o x
+      - uses: actions/upload-artifact@v4
+        with: { name: 'killed-${{ matrix.v }}', path: k, retention-days: 7 }
       - uses: vmactions/freebsd-vm@v1
-        with: { release: "15.0", run: "sh ffs-interop/cleanos.sh f/*.img" }
+        with: { release: "15.0", run: "sh ffs-interop/cleanos.sh append f/*.img" }
       - uses: vmactions/openbsd-vm@v1
-        with: { release: "8.0", run: "sh ffs-interop/cleanos.sh o/*.img" }
+        with: { release: "8.0", run: "sh ffs-interop/cleanos.sh append o/*.img" }
       - name: NetBSD へ戻す
         run: |
           v=${{ matrix.v }}; sudo mv /mnt/root /mnt/r.raw .; rm -rf in; mv keep-in in
           T=r1 LIM=600 sh ffs-interop/host.sh $v run x/c*n.img f/*.img; T=r2 LIM=600 sh ffs-interop/host.sh $v run o/*.img
           T=r3 LIM=300 sh ffs-interop/host.sh $v run x/tn.img x/uf.img x/z0.img x/z2.img
+
+  # 落ちた fs に新しい file を作らせる。guest ごと落ちることがあるので別の job
+  new:
+    needs: clean
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy: { fail-fast: false, matrix: { v: '${{ fromJSON(inputs.vs) }}', os: [freebsd, openbsd], n: [c1, c2] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: 'killed-${{ matrix.v }}', path: k }
+      - run: gunzip k/${{ matrix.n }}.img.gz; mkdir p; mv k/${{ matrix.n }}.img p/
+      - if: matrix.os == 'freebsd'
+        uses: vmactions/freebsd-vm@v1
+        with: { release: "15.0", run: "sh ffs-interop/cleanos.sh new p/*.img; fsck_ffs -fn p/*.img | head -40" }
+      - if: matrix.os == 'openbsd'
+        uses: vmactions/openbsd-vm@v1
+        with: { release: "8.0", run: "sh ffs-interop/cleanos.sh new p/*.img" }
+      - if: always()
+        run: |
+          for f in $(sudo find /home/runner/work/_actions/vmactions -type f -size -20M \( -name '*serial*' -o -name '*.log' -o -name '*console*' \)); do echo "== $f"; sudo tail -c 6000 $f | tr -d '\r'; done

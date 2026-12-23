@@ -29,9 +29,9 @@ cmpk() {	# label: 消えた物と、中身が違う物を数える
 	echo "T $1 files $NF: damaged $bad, missing $gone"
 }
 cmpo() {	# 他の OS が書いた物
-	bad=0; n=0; awk 'BEGIN { for (i = 0; i < 8192; i++) printf "other12\n" }' > /var/shm/d
-	for i in /mnt/o/* /mnt/d/o*; do [ -f $i ] || continue; n=$((n + 1)); cmp -s /var/shm/d $i || bad=$((bad + 1)); done
-	echo "T $N other files $n: damaged $bad"
+	a=$(awk 'BEGIN { for (i = 0; i < 2457600; i++) printf "other12\n" }' | cksum)
+	b=$(dd if=/mnt/old bs=64k skip=1 2> /dev/null | cksum)
+	echo "T $N appended by the other system: $(ls -l /mnt/old | awk '{ print $5 }') bytes, $([ "$a" = "$b" ] && echo same || echo DIFFERS)"
 }
 fs() {	# label 引数...
 	l=$1; shift; $B/fsck_ffs "$@" /dev/r$D > $F 2>&1; r=$?
@@ -87,6 +87,7 @@ for N in $(cat /testnames); do
 	case $M:$N in kill:*) k_$N ;; *:tn|*:uf|*:z?) t_$N ;; *) ret ;; esac
 done
 if [ $M = kill ]; then
+	dn=0; for N in $(cat /testnames); do dn=$((dn + 1)); data old; cp /var/shm/d /k/$dn/old; done
 	sync; dn=0; for N in $(cat /testnames); do dn=$((dn + 1)); fillk /k/$dn; done
 	echo "T KILLME"; sleep 600
 fi
