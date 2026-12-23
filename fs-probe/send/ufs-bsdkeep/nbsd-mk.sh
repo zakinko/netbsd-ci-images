@@ -3,7 +3,7 @@ set -e
 rnd() { dd if=/dev/urandom bs=$1 count=1 2>/dev/null; }
 mk() {	# img newfs-args
 	i=$1; shift; dd if=/dev/zero of=$i bs=1m count=0 seek=96 2>/dev/null
-	newfs -F -s 96m "$@" $i > nf.txt || { cat nf.txt; exit 1; }
+	newfs -F -s 96m $NEWFS "$@" $i > nf.txt || { cat nf.txt; exit 1; }
 	vnconfig -c vnd0 $i; mkdir -p m; mount /dev/vnd0d m
 	mkdir -p m/d/e/f m/.snap; rnd 1000 > m/f1; rnd 9000 > m/f2; rnd 5000000 > m/f3; rnd 3000 > m/d/e/g
 	for n in 1 2 3 4 5 6; do mkdir -p m/old$n/x/y; done

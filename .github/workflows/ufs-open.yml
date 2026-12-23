@@ -1,0 +1,307 @@
+name: Linux の UFS の snapshot で、まだ測っていなかった場面
+
+# 手で回すだけ。snap/ までの kernel (old) と、try/ も当てた kernel (new) を比べる。
+#   near   page が 64K と 4K の kernel で、満杯に近い fs の変更が残るか
+#   fault  写しの途中の I/O 失敗で、写していない所に書かないか
+#   be     FreeBSD/powerpc64 と NetBSD (-B be) が作った big-endian の image
+#   huge   2^32 fragment を越える fs の snapshot
+#   nbsd   当てない kernel が書いた image で NetBSD が止まる件と、使用中の fs_clean 2
+#   fsck2  FreeBSD の fsck が二度要る件。FreeBSD だけで書いた image と比べる
+on:
+  workflow_dispatch:
+    inputs:
+      jobs: { description: '走らせる物', default: 'near fault be huge nbsd fsck2' }
+      kernels: { description: '比べる kernel', default: 'old new' }
+      images_run: { description: 'image を作った ufs-bsdkeep の run', default: '51171557819' }
+      crash_run: { description: 'crash7-s2s のある ufs-bsdkeep の run', default: '51334369867' }
+      prep_run: { description: 'kernel を作った run (空なら作る)', default: '' }
+
+concurrency: { group: ufs-open-${{ github.run_id }} }
+env: { P: fs-probe/send/ufs-bsdkeep }
+
+jobs:
+  prep:
+    if: inputs.prep_run == '' && inputs.jobs != 'fsck2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with: { path: ~/.cache/ccache, key: 'ufs-bsdkeep-ccache-${{ github.run_id }}', restore-keys: "ufs-bsdkeep-ccache-" }
+      - run: |
+          sudo apt-get -q update
+          sudo apt-get -qy install qemu-system-x86 flex bison bc libelf-dev libssl-dev dwarves ccache zstd gcc-aarch64-linux-gnu
+          sudo chmod 666 /dev/kvm
+          git clone -q --depth 1 -b next-20261221 https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git $HOME/linux
+      - name: image
+        run: |
+          set -e
+          . $P/bsdvm.sh; vm_get freebsd 15.0; vm_start; vm_put $P
+          vm "mkdir w; cd w; sh ../$P/near-mk.sh; gzip -1 *.img" && vm 'cd w; tar cf - *.gz' | tar xf -; vm_stop; mkdir k; mv d2*.gz k/
+      - name: 建てる
+        run: |
+          set -e
+          cd $HOME/linux; P=$GITHUB_WORKSPACE/$P K=$GITHUB_WORKSPACE/k
+          export CCACHE_DIR=$HOME/.cache/ccache CCACHE_MAXSIZE=2G CCACHE_COMPILERCHECK=content
+          export KBUILD_BUILD_TIMESTAMP=2026-12-22 KBUILD_BUILD_USER=ci KBUILD_BUILD_HOST=ci
+          mk() { make -s CC='ccache gcc' "$@"; }
+          ma() { make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC='ccache aarch64-linux-gnu-gcc' O=$HOME/a64 "$@"; }
+          ap() { for p in $1/*.patch; do patch -p1 -F0 -s -f -i $p < /dev/null; done; }
+          mk O=$HOME/x86 x86_64_defconfig kvm_guest.config
+          scripts/config --file $HOME/x86/.config -e BLK_DEV_LOOP -e MISC_FILESYSTEMS -e UFS_FS -e UFS_FS_WRITE -e TMPFS -e KASAN -e KASAN_GENERIC \
+            -e UBSAN -e UBSAN_BOUNDS -e UBSAN_SHIFT -e UBSAN_DIV_ZERO -e PROVE_LOCKING -e DEBUG_ATOMIC_SLEEP -e DEBUG_LIST -e MD -e BLK_DEV_DM -e DM_FLAKEY
+          mk O=$HOME/x86 olddefconfig; grep -E 'CONFIG_(UFS_FS|KASAN|DM_FLAKEY)=' $HOME/x86/.config
+          ma defconfig virt.config
+          scripts/config --file $HOME/a64/.config -d ARM64_4K_PAGES -e ARM64_64K_PAGES -e BLK_DEV_LOOP -e MISC_FILESYSTEMS -e UFS_FS -e UFS_FS_WRITE \
+            -e TMPFS -e DEVTMPFS -e EXT4_FS -e VIRTIO_BLK -e VIRTIO_PCI -e VIRTIO_MMIO -e SERIAL_AMBA_PL011 -e SERIAL_AMBA_PL011_CONSOLE -d DEBUG_INFO_BTF -d MODULES -d DRM
+          ma olddefconfig; grep -E 'CONFIG_(ARM64_64K_PAGES|UFS_FS_WRITE|EXT4_FS)=' $HOME/a64/.config
+          git config user.name x; ap $P/base
+          x86() { mk O=$HOME/x86 -j$(nproc) bzImage; cp $HOME/x86/arch/x86/boot/bzImage $K/bz-$1; }
+          a64() { ma -j$(nproc) Image; cp $HOME/a64/arch/arm64/boot/Image $K/Image-$1; }
+          x86 base; ap $P/fix; ap $P/snap; x86 old; a64 old; ap $P/try; x86 new; a64 new; ls -l $K
+      - uses: actions/upload-artifact@v4
+        with: { name: open-k, path: k, retention-days: 14 }
+
+  near:
+    needs: prep
+    if: ${{ !cancelled() && needs.prep.result != 'failure' && contains(inputs.jobs, 'near') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: open-k, path: k, run-id: '${{ inputs.prep_run || github.run_id }}', github-token: '${{ github.token }}' }
+      - run: |
+          sudo apt-get -q update; sudo apt-get -qy install qemu-system-arm qemu-system-x86 virtme-ng
+          sudo chmod 666 /dev/kvm; gunzip k/*.gz; gcc -O2 -o snapcheck $P/snapcheck.c
+          # a small arm64 root
+          docker run --rm --privileged tonistiigi/binfmt --install arm64 > /dev/null 2>&1 || true
+          c=$(docker create --platform linux/arm64 python:3-slim-bookworm); mkdir root; docker export $c | sudo tar xf - -C root
+          sudo mkdir root/p; sudo cp $P/*.sh $P/*.py root/p/; sudo chmod +x root/p/init-near.sh; sudo du -sh root
+          truncate -s 1G root.img; sudo mkfs.ext4 -q -d root root.img; sudo chown $(id -u) root.img
+      - run: |
+          for i in d2s d2; do for k in ${{ inputs.kernels }}; do for pg in 64 4; do
+            cp --sparse=always k/$i.img t.img
+            if [ $pg = 64 ]; then cp root.img r.img
+              timeout 1500 qemu-system-aarch64 -M virt -cpu max -smp 4 -m 3G -accel tcg,thread=multi -nographic -no-reboot -kernel k/Image-$k \
+                -append "console=ttyAMA0 root=/dev/vda rw init=/p/init-near.sh panic=-1" -drive file=r.img,format=raw,if=virtio -drive file=t.img,format=raw,if=virtio < /dev/null > log 2>&1 || true
+            else timeout 600 vng -v --run k/bz-$k --user root --memory 3G --cpus 4 --disk $PWD/t.img -- sh $P/near.sh ufs2 /dev/vda < /dev/null > log 2>&1 || true; fi
+            echo "R == $i, page ${pg}K, kernel $k"; grep -aoE 'S .*' log | grep -aE '^S ' | sed 's/^/R /'; grep -aq '^S done\|S done' log || tail -30 log
+            ./snapcheck cmp k/$i.img t.img; ./snapcheck count t.img
+          done; done; done
+
+  fault:
+    needs: prep
+    if: ${{ !cancelled() && needs.prep.result != 'failure' && contains(inputs.jobs, 'fault') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: open-k, path: k, run-id: '${{ inputs.prep_run || github.run_id }}', github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@v4
+        with: { name: bk-fbsd, path: in, run-id: '${{ inputs.images_run }}', github-token: '${{ github.token }}' }
+      - run: |
+          sudo apt-get -q update; sudo apt-get -qy install virtme-ng qemu-system-x86 dmsetup
+          sudo chmod 666 /dev/kvm; gunzip in/s*.gz; gcc -O2 -Wall -o snapcheck $P/snapcheck.c; mkdir log
+          for i in s1 s1s s2 s2s; do echo "R $i"; ./snapcheck count in/$i.img; done
+      - run: |
+          n=0
+          for k in ${{ inputs.kernels }}; do for i in s2s s1s s2 s1; do for w in inode meta free read all; do for e in stop heal; do
+            case $i-$w in s2-inode|s2-read|s1-inode|s1-read|s1-all) continue ;; esac
+            n=$((n + 1)); cp --sparse=always in/$i.img t.img
+            case $w in
+            all) echo all | python3 $P/faulttab.py t.img write > tab ;;
+            read) ./snapcheck free t.img | python3 -c 'import sys
+          at = 0
+          for l in sys.stdin:
+              s, c = map(int, l.split())
+              if s > at: print(at, s - at)
+              at = s + c' > used
+              # the first MB and the inodes of the root have to be there
+              awk '$1 > 4096' used | python3 $P/faulttab.py t.img read > tab ;;
+            *) ./snapcheck $w t.img | python3 $P/faulttab.py t.img write > tab ;;
+            esac
+            case $i in s1*) ty=44bsd ;; *) ty=ufs2 ;; esac
+            timeout 200 vng -v --run k/bz-$k --user root --memory 3G --cpus 4 --append kasan_multi_shot --disk $PWD/t.img \
+              -- sh $P/fault.sh $ty $PWD/tab $e $n < /dev/null > log/$k-$i-$w-$e.log 2>&1 || true
+            L=log/$k-$i-$w-$e.log
+            echo "R == $k $i $w $e: $(grep -c flakey tab) places fail; KASAN $(grep -ac 'BUG: KASAN' $L) lockdep $(grep -acE 'possible (circular|recursive)|sleeping function' $L) WARNING $(grep -acE 'WARNING: ' $L) Oops $(grep -acE 'Oops:|BUG: unable|kernel BUG' $L)"
+            grep -aE '^S ' $L | sed 's/^/R   /'; python3 $P/ufsinfo.py sb t.img | grep -oE 'clean=[0-9]+' | sed 's/^/R   /'
+            ./snapcheck cmp in/$i.img t.img
+            grep -aE -A12 'WARNING: |BUG: KASAN' $L | head -20
+          done; done; done; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: open-fault-log, path: log, retention-days: 7 }
+
+  be:
+    needs: prep
+    if: ${{ !cancelled() && needs.prep.result != 'failure' && contains(inputs.jobs, 'be') }}
+    strategy: { fail-fast: false, matrix: { os: [freebsd, netbsd] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: open-k, path: k, run-id: '${{ inputs.prep_run || github.run_id }}', github-token: '${{ github.token }}' }
+      - run: |
+          sudo apt-get -q update; sudo apt-get -qy install virtme-ng qemu-system-x86 qemu-system-ppc zstd
+          sudo chmod 666 /dev/kvm; gcc -O2 -Wall -o snapcheck $P/snapcheck.c
+      - name: 作る
+        run: |
+          set -e
+          . $P/bsdvm.sh; export VMWAIT=240 VMT=5400
+          if [ ${{ matrix.os }} = freebsd ]; then vm_get freebsd 15.0-powerpc64; s=fbsd; else vm_get netbsd 11.0; s=nbsd; fi
+          vm_start; vm 'uname -a'; vm_put $P
+          vm "mkdir -p w; cd w; NEWFS='-B be'; export NEWFS; sh ../$P/$s-mk.sh && gzip -1 *.img"
+          mkdir in; vm 'cd w; tar cf - *.gz *sha' | tar xf - -C in; vm_stop; gunzip in/*.gz; ls -l in
+          for i in in/*.img; do echo "R $i"; python3 $P/ufsinfo.py sb $i; ./snapcheck count $i; done
+      - name: 書く
+        run: |
+          mkdir -p out/img ck; cp --sparse=always in/*.img out/img/
+          timeout 2400 vng -v --run k/bz-new --user root --memory 3G --cpus 4 --append kasan_multi_shot --rwdir=$PWD/out \
+            -- env WORK=400 SEED=1 sh $P/guest.sh $PWD/out snap < /dev/null > log 2>&1 || true
+          cat out/snap.txt; echo "KASAN $(grep -ac 'BUG: KASAN' log) WARNING $(grep -ac 'WARNING: ' log) UBSAN $(grep -ac 'UBSAN:' log)"; grep -q '^R done' out/snap.txt
+          for i in out/img/*.img; do b=$(basename $i .img); mv $i ck/snap-$b.img; mv out/snap-$b.sha ck/ || true
+            case $b in *s1*|*s2*) echo "R == view $b"; ./snapcheck cmp in/$b.img ck/snap-$b.img; ./snapcheck count ck/snap-$b.img ;; esac
+          done
+          cp in/*sha ck/
+      - name: 見る
+        run: |
+          set -e
+          . $P/bsdvm.sh; export VMWAIT=240 VMT=7200
+          if [ ${{ matrix.os }} = freebsd ]; then OS=freebsd REL=15.0-powerpc64 s=fbsd; else OS=netbsd REL=11.0 s=nbsd; fi
+          vm_start; vm 'rm -rf w; mkdir w'; gzip -1 ck/*.img; tar cf - ck | vm 'tar xf - -C w'
+          vm "cd w; gunzip ck/*.gz; mv ck/*.snapsha ck/*.s[123].sha .; sh ../$P/$s-ck.sh"; vm_stop
+
+  huge:
+    needs: prep
+    if: ${{ !cancelled() && needs.prep.result != 'failure' && contains(inputs.jobs, 'huge') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: open-k, path: k, run-id: '${{ inputs.prep_run || github.run_id }}', github-token: '${{ github.token }}' }
+      - run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; df -h / /mnt
+          sudo apt-get -q update; sudo apt-get -qy install virtme-ng qemu-system-x86 zstd
+          sudo chmod 666 /dev/kvm; gcc -O2 -Wall -o snapcheck $P/snapcheck.c
+      - name: 作る
+        run: |
+          set -e
+          . $P/bsdvm.sh; export VMT=5400; vm_get freebsd 15.0; truncate -s 9400G h.img; vm_start $PWD/h.img
+          vm 'set -e; time newfs -O 2 -b 16384 -f 2048 -i 1048576 /dev/vtbd1 | tail -1 | cut -c1-100; mkdir -p m; mount /dev/vtbd1 m; mkdir -p m/.snap
+            n=0; while [ $n -lt 300 ]; do d=m/h$n; mkdir $d; head -c 60000 /dev/random > $d/f; head -c 40000 /dev/random > $d/g; head -c 5000 /dev/random > $d/t; n=$((n+1)); done; sync
+            time mksnap_ffs m/.snap/s1; ls -lsi m/.snap; df m; echo x > m/after; umount m; dumpfs /dev/vtbd1 | sed -n 1,20p'; vm_stop
+          du -h h.img; df -h .; python3 $P/ufsinfo.py sb h.img; time ./snapcheck count h.img
+          python3 $P/ufsinfo.py ino h.img $(seq -f '/h%g/f' 0 299) | grep -oE 'h[0-9]+/f ino=[0-9]+|db0=[0-9]+' | paste - - | awk '{split($3, a, "="); if (a[2] > 4294967296) {n++; l = $0}} END {print "R files above 2^32:", n, l}'
+          time cp --sparse=always h.img before.img; df -h .
+      - name: 書く
+        run: |
+          mkdir -p out; timeout 3000 vng -v --run k/bz-new --user root --memory 9G --cpus 4 --disk $PWD/h.img --rwdir=$PWD/out -- sh $P/huge.sh $PWD/out < /dev/null > log 2>&1 || true
+          grep -aE '^S ' log; grep -aE -A20 'KASAN|WARNING: ' log | head -40; wc -l out/huge.sha
+          python3 $P/ufsinfo.py ino h.img $(seq -f '/h%g/n/x' 0 299) | grep -oE 'h[0-9]+/n/x ino=[0-9]+|db0=[0-9]+' | paste - - | awk '{split($3, a, "="); if (a[2] > 4294967296) {n++; l = $0}} END {print "R new files above 2^32:", n, l}'
+          time ./snapcheck cmp before.img h.img; time ./snapcheck count h.img
+      - name: 見る
+        run: |
+          set -e
+          . $P/bsdvm.sh; export VMT=5400; OS=freebsd REL=15.0; vm_start $PWD/h.img; cat out/huge.sha | vm 'cat > huge.sha'
+          vm 'time fsck_ffs -fn /dev/vtbd1 > o.txt 2>&1; echo "R fsck $? lines $(wc -l < o.txt)"; grep -vE "^\*\*|^$" o.txt | head; mkdir -p m; mount /dev/vtbd1 m
+            cd m; sed "s/  */ /" ../huge.sha | while read h f; do [ "$(sha256 -q "$f")" = $h ] || echo "$f"; done | wc -l | sed "s/^/R files that differ /"; cd ..
+            rm m/.snap/s1; sync; umount m; fsck_ffs -fn /dev/vtbd1 > o.txt 2>&1; echo "R after removing the snapshot: fsck $? lines $(wc -l < o.txt)"; grep -vE "^\*\*|^$" o.txt | head'; vm_stop
+
+  nbsd:
+    needs: prep
+    if: ${{ !cancelled() && needs.prep.result != 'failure' && contains(inputs.jobs, 'nbsd') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: open-k, path: k, run-id: '${{ inputs.prep_run || github.run_id }}', github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@v4
+        with: { name: bk-nbsd, path: in, run-id: '${{ inputs.images_run }}', github-token: '${{ github.token }}' }
+      - run: |
+          sudo apt-get -q update; sudo apt-get -qy install virtme-ng qemu-system-x86 zstd
+          sudo chmod 666 /dev/kvm; gunzip in/*.gz; gcc -O2 -Wall -o snapcheck $P/snapcheck.c
+      - name: 使用中の印
+        run: |
+          set -e
+          . $P/bsdvm.sh; vm_get netbsd 11.0
+          vm_start; vm 'echo consdev=com0 >> /boot.cfg; cat /boot.cfg; sysctl hw.disknames'; vm_stop
+          truncate -s 96M two2.img two1.img; vm_start $PWD/two2.img $PWD/two1.img; vm_put $P
+          vm 'sysctl hw.disknames; set -e; for n in 1 2; do disklabel -I -r -w ld$n 2>/dev/null || true; mkdir -p m$n; done; newfs -F -O 2 -s 96m /dev/rld1d | tail -1; newfs -F -O 1 -s 96m /dev/rld2d | tail -1
+            mount /dev/ld1d m1; mount /dev/ld2d m2; for n in 1 2; do echo hello > m$n/f1; mkdir m$n/d; done; sync; mount | grep /ld'
+          vm "sh $P/vmwork.sh m1 & sh $P/vmwork.sh m2 & sleep 8" || true
+          kill -9 $VMPID; wait $VMPID || true
+          for i in two2 two1; do for k in base ${{ inputs.kernels }}; do
+            cp --sparse=always $i.img t.img; case $i in two1) ty=44bsd ;; *) ty=ufs2 ;; esac
+            echo "R == NetBSD had $i mounted: $(python3 $P/ufsinfo.py sb t.img)"
+            printf 'mkdir -p /run/m; mount -t ufs -o ufstype=%s /dev/vda /run/m; echo "S $(grep /run/m /proc/mounts)"; echo x > /run/m/new && echo "S written"; umount /run/m; dmesg | grep -i ufs | sed "s/^/S /"\n' $ty > g.sh
+            timeout 120 vng -v --run k/bz-$k --user root --memory 2G --disk $PWD/t.img -- sh $PWD/g.sh < /dev/null > log 2>&1 || true
+            echo "R kernel $k: $(grep -aE '^S ' log | tr '\r\n' '  ')"; echo "R   then $(python3 $P/ufsinfo.py sb t.img | grep -oE 'clean=[0-9]+')"
+          done; done
+      - name: 止まる image
+        run: |
+          mkdir -p out/img; cp --sparse=always in/ns1.img out/img/
+          timeout 900 vng -v --run k/bz-base --user root --memory 3G --cpus 4 --rwdir=$PWD/out -- env WORK=400 SEED=1 sh $P/guest.sh $PWD/out base < /dev/null > log 2>&1 || true
+          cat out/base.txt; for i in in out/img; do python3 $P/ufsinfo.py sb $i/ns1.img; s=$(python3 $P/ufsinfo.py sb $i/ns1.img | sed 's/.*snap=\[\(.*\)\]/\1/;s/,//g'); python3 $P/ufsinfo.py raw $i/ns1.img $s; done
+          ./snapcheck count out/img/ns1.img || true
+          . $P/bsdvm.sh; OS=netbsd REL=11.0; cp --sparse=always out/img/ns1.img h.img; vm_start $PWD/h.img; export VMT=120
+          vm 'sysctl -w ddb.onpanic=1; sysctl hw.disknames; dmesg | grep ld1'
+          vm 'time fsck_ffs -fn /dev/rld1d > o.txt 2>&1; echo "R fsck -fn exit $?, $(wc -l < o.txt) lines"; grep -vE "^$" o.txt | sort | uniq -c | sort -rn | head -20'; echo "R fsck: ssh exit $?"
+          vm 'mkdir -p m; echo "R mount"; time mount /dev/ld1d m; echo "R mount exit $?"; ls -la m m/.snap; dmesg | tail -5'; r=$?; echo "R mount: ssh exit $r"
+          VMT=30 vm 'ps -axlo pid,ppid,lwp,stat,wchan,command | grep -vE "\[|sshd" ; p=$(pgrep -x mount_ffs || pgrep -x mount); echo pid $p; echo "ps
+          bt/t 0t$p" | crash' || echo "R no answer from the machine"
+          python3 - <<'X'
+          import socket, time
+          s = socket.create_connection(('127.0.0.1', 7000)); s.settimeout(3)
+          for c in ('\r', 'bt\r', 'ps /l\r', 'show all locks\r'):
+              s.send(c.encode()); time.sleep(3)
+              try: print(s.recv(65536).decode('latin1')[:6000])
+              except Exception as e: print(e)
+          X
+          echo ---- serial; tail -c 6000 $VD/serial.log; kill -9 $VMPID; true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: open-nbsd, path: "out/img\ntwo?.img", retention-days: 7 }
+
+  fsck2:
+    if: ${{ !cancelled() && contains(inputs.jobs, 'fsck2') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: bk-ckf, path: all, run-id: '${{ inputs.crash_run }}', github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@v4
+        with: { name: bk-fbsd, path: in, run-id: '${{ inputs.images_run }}', github-token: '${{ github.token }}' }
+      - run: |
+          sudo apt-get -q update; sudo apt-get -qy install qemu-system-x86 zstd
+          sudo chmod 666 /dev/kvm; gcc -O2 -Wall -o snapcheck $P/snapcheck.c; mkdir ck log
+          for i in all/crash*.gz; do gunzip -c $i > ck/linux-$(basename $i .gz); done; gunzip in/s2s.img.gz in/s2.img.gz; rm -rf all; ls ck
+      - name: FreeBSD だけで書いて止める
+        run: |
+          . $P/bsdvm.sh; vm_get freebsd 15.0; vm_start; vm_put $P; vm_stop; cp $VD/freebsd-15.0.qcow2 $VD/keep
+          for i in s2s s2; do for t in 5 7 9 11 13 15; do
+            cp $VD/keep $VD/freebsd-15.0.qcow2; c=ck/fbsd$t-$i.img; cp --sparse=always in/$i.img $c; vm_start $PWD/$c
+            VMT=$((t + 1)) vm "mkdir -p m; mount /dev/vtbd1 m && sh $P/vmwork.sh m" > /dev/null 2>&1; kill -9 $VMPID; wait $VMPID
+            echo "R $c: $(cmp -l in/$i.img $c | wc -l) bytes changed"
+          done; done; cp $VD/keep $VD/freebsd-15.0.qcow2
+      - name: fsck
+        run: |
+          . $P/bsdvm.sh; OS=freebsd REL=15.0
+          for i in ck/*.img; do echo "R before $i"; ./snapcheck count $i; done
+          for r in 1 2 3; do
+            vm_start; for i in ck/*.img; do b=$(basename $i .img)
+              cat $i | vm 'cat > t.img'
+              vm "md=\$(mdconfig -a -t vnode -f t.img); fsck_ffs -d -fy /dev/\$md > o.txt 2>&1; echo \"R round $r $b: fsck -fy exit \$?, INCORRECT \$(grep -c INCORRECT o.txt) MISSING \$(grep -c MISSING o.txt) copies \$(grep -c 'Copyonwrite: snapino' o.txt) taken \$(grep -c Grabonremove o.txt) copied on free \$(grep -c Copyonremove o.txt)\"; mdconfig -d -u \$md"
+              vm 'gzip -1 < o.txt' | gunzip > log/$r-$b.txt; vm 'cat t.img' > $i
+            done; vm_stop
+            for i in ck/*.img; do echo "R after round $r $i"; ./snapcheck count $i; done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: open-fsck2-log, path: log, retention-days: 7 }

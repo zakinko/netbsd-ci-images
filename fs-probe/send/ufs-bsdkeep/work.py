@@ -3,6 +3,7 @@ import errno, mmap, os, random, sys
 top, count = sys.argv[1], int(sys.argv[2])
 R = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 full = 0
+IOERR = (errno.EIO, errno.EROFS) if os.environ.get('IOERR') else ()
 def files():
     o = []
     for d, ds, fs in os.walk(top):
@@ -48,6 +49,6 @@ for n in range(count):
         elif w == 'sync': os.sync()
     except FileNotFoundError: L = files()
     except OSError as e:
-        if e.errno != errno.ENOSPC: raise
+        if e.errno != errno.ENOSPC and e.errno not in IOERR: raise
         full += 1
-if full: print('ENOSPC', full)
+if full: print('ENOSPC' + ('/EIO/EROFS' if IOERR else ''), full)
