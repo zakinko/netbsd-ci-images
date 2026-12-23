@@ -46,7 +46,7 @@ def check(k,mode):
         open(fn[i],'wb').write(m); devs.append(subprocess.run('losetup -f --show '+fn[i],shell=True,stdout=subprocess.PIPE,text=True).stdout.strip())
     kmsg(tag); R.update(assemble(devs,ver))
     if R['run'] and C.get('force'):
-        stop(); wr('/sys/module/raid456/parameters/start_dirty_degraded','1',True); e=R['run']; R.update(assemble(devs,ver)); R['refused']=e; wr('/sys/module/raid456/parameters/start_dirty_degraded','0',True)
+        stop(); wr('/sys/module/md_mod/parameters/start_dirty_degraded','1',True); e=R['run']; R.update(assemble(devs,ver)); R['refused']=e; wr('/sys/module/md_mod/parameters/start_dirty_degraded','0',True)
     if not R['run']:
         d=Dio('/dev/md0'); size=R['sectors']; BL=[b*8 for b in range(0,size//8,max(1,size//8//C.get('blocks',96)))]
         def readall():

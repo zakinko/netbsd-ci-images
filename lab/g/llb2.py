@@ -8,7 +8,7 @@ def one(name,args,n,bm):
         a=readst(P); print('READ all members',tally(a),'stale',sum(a[s]!=2 for s in W)); wr(MD+'sync_action','check'); wait(60); print('RESULT',name,bm,'mismatch',rd(MD+'mismatch_cnt')); stop()
         for miss in ([0],[2],[0,2],[0,3],[3]):
             if max(miss)>=n: continue
-            k=copy(fs,'c'); u=loops([p for i,p in enumerate(k) if i not in miss]); wr('/sys/module/raid456/parameters/start_dirty_degraded','1',True); R=assemble(u,'1.2')
+            k=copy(fs,'c'); u=loops([p for i,p in enumerate(k) if i not in miss]); wr('/sys/module/md_mod/parameters/start_dirty_degraded','1',True); R=assemble(u,'1.2')
             if not R['run']: b=readst(P); print('RESULT',name,bm,'without',miss,'degraded',R['degraded'],tally(b),'stale at',sum(b[s]!=2 for s in W),'of',len(W),[s for s in W if b[s]!=2][:6])
             stop(); unloop(u)
         unloop(ds)

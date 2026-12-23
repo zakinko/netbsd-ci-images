@@ -1,5 +1,5 @@
 # another system writes to an array with a bitmap, leaves the bitmap alone and raises the event count: what does Linux do afterwards
-exec(open('/lib.py').read()); Mb=1<<20; print(os.uname().release); wr('/sys/module/raid456/parameters/start_dirty_degraded','1',True); V6=os.uname().release.startswith('7')
+exec(open('/lib.py').read()); Mb=1<<20; print(os.uname().release); wr('/sys/module/md_mod/parameters/start_dirty_degraded','1',True); V6=os.uname().release.startswith('7')
 BM='--bitmap=internal --bitmap-chunk=64K'; LL='--bitmap=lockless'
 def F(p,v,q,c): return field(p,v,q,c) if v!='0.90' else None
 def w90(p,i):
