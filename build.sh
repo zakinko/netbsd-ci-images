@@ -8,6 +8,9 @@ if [ ! -d /usr/src/sys/kern ]; then
 	fetch -qo w/src.txz https://download.freebsd.org/releases/amd64/15.0-RELEASE/src.txz
 	tar -xJf w/src.txz -C / usr/src/sys
 fi
+# config(8) points include paths there.
+[ -e /sys ] || ln -s usr/src/sys /sys
+ls -ld /sys
 cd /usr/src/sys/amd64/conf
 cat > DEBUG15 <<'C'
 include GENERIC
