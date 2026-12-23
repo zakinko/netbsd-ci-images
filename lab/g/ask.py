@@ -11,10 +11,12 @@ def spare():   # the update that starts a rebuild reached member 0 only
     for lag in (0,1,2):
         q=copy([b[0],old[1]],'q'); edit(q[0],V,[(256+2*nn,'H',1)]); edit(q[1],V,[(200,'Q',X-lag),(256+2*nn,'H',0xffff)]); print([S(p) for p in q]); R,ds=tries('spare turned member, lag %d'%lag,q,V,keep=True); time.sleep(.3); wait(60); print('SPARE lag',lag,'degraded',rd(MD+'degraded'),'copied',wrs(ds[1]),tally(readst(P))); stop(); unloop(ds); u=loops(q[1:]); R=assemble(u,V); print('SPARE lag',lag,'member 1 alone',R['run'],tally(readst(P)) if not R['run'] else ''); stop(); unloop(u)
     # the same from an array at work: 1 of 2 members and a spare, every superblock write recorded
+ON=open('/only').read().split(',') if os.path.exists('/only') else None; _c=case
+def case(n,f): (ON is None or n in ON) and _c(n,f)
 case('spare',spare)
 def fail_in_sync():
     for lv,n in (('--level=5 --chunk=16',4),('--level=6 --chunk=16',5),('--level=1',3),('--level=10 --chunk=16',4),('--level=4 --chunk=16',4)):
-        fs=files([12*Mb]*n,'b'); ds=loops(fs); slow(1); create(ds,'--metadata=1.2 %s %s'%(lv,BN)); time.sleep(3); a=rd(MD+'sync_completed'); sh('mdadm /dev/md0 --fail '+ds[1]); time.sleep(1.5); os.sync(); q=snap(fs,'s'); print('FAILSYNC',lv,a,'then',rd(MD+'resync_start'),rd(MD+'sync_action'),rd(MD+'array_state'),'on disk',S(q[0])); stamps([80],1); q=snap(fs,'s'); print('  after a write',S(q[0]),rd(MD+'array_state')); time.sleep(1); q=snap(fs,'s'); print('  later',S(q[0]),rd(MD+'array_state')); wr(MD+'sync_action','frozen'); stop(); print('  stopped',S(fs[0])); unloop(ds); slow(0); wr('/sys/module/raid456/parameters/start_dirty_degraded','0',True); R,_=tries('fail in sync '+lv,[fs[i] for i in range(n) if i!=1],V)
+        fs=files([12*Mb]*n,'b'); ds=loops(fs); slow(1); create(ds,'--metadata=1.2 --force %s %s'%(lv,BN)); time.sleep(3); a=rd(MD+'sync_completed'); sh('mdadm /dev/md0 --fail '+ds[1]); time.sleep(1.5); os.sync(); q=snap(fs,'s'); print('FAILSYNC',lv,a,'then',rd(MD+'resync_start'),rd(MD+'sync_action'),rd(MD+'array_state'),'on disk',S(q[0])); stamps([80],1); q=snap(fs,'s'); print('  after a write',S(q[0]),rd(MD+'array_state')); time.sleep(1); q=snap(fs,'s'); print('  later',S(q[0]),rd(MD+'array_state')); wr(MD+'sync_action','frozen'); stop(); print('  stopped',S(fs[0])); unloop(ds); slow(0); wr('/sys/module/raid456/parameters/start_dirty_degraded','0',True); R,_=tries('fail in sync '+lv,[fs[i] for i in range(n) if i!=1],V)
 case('fail in resync',fail_in_sync); slow(0)
 def checking():
     b,P=mk('--level=1',2,sz=24*Mb); ds=loops(b); assemble(ds,V); a=S(b[0]); slow(1)
@@ -33,14 +35,14 @@ def absent():
     b,P=mk('--level=1',3); u=loops([b[0],b[2]]); R=assemble(u,V); print('ABSENT started, nothing written',S(b[0])); stamps([80],2); time.sleep(.4); q=snap(b,'s'); print('ABSENT after a write',S(q[0]),S(q[1])); stop(); unloop(u); R,_=tries('absent comes back',b,V)
     b,P=mk('--level=1',3); u=loops(b); assemble(u,V); sh('mdadm /dev/md0 --fail '+u[1]); time.sleep(.3); q=snap(b,'s'); print('FAILED attached',S(q[0])); sh('mdadm /dev/md0 --remove '+u[1]); time.sleep(.3); q=snap(b,'s'); print('FAILED removed',S(q[0])); stop(); unloop(u)
 case('absent',absent)
-D90=lambda p:dict(n9=w90(p,9),state=w90(p,32),counts=[w90(p,i) for i in range(34,38)],ev=(ev(p,'0.90'),w90(p,41)),pos=hex(w90(p,43)),desc=[[w90(p,128+32*i+j) for j in range(5)] for i in range(6)],this=[w90(p,992+j) for j in range(5)])
+D90=lambda p:dict(n9=w90(p,9),state=w90(p,33),counts=[w90(p,i) for i in range(34,38)],ev=(ev(p,'0.90'),w90(p,41)),pos=hex(w90(p,43)),desc=[[w90(p,128+32*i+j) for j in range(5)] for i in range(6)],this=[w90(p,992+j) for j in range(5)])
 def v90():
     b,P=mk('--level=5 --chunk=16',4,'0.90'); print('V90 fresh',D90(b[0])); u=loops(b); assemble(u,'0.90'); sh('mdadm /dev/md0 --fail '+u[1]); time.sleep(.4); q=snap(b,'s'); print('V90 failed, attached',D90(q[0])); stamps(P[:9],2); time.sleep(.4); q=snap(b,'s'); print('V90 and written',D90(q[0])); sh('mdadm /dev/md0 --remove '+u[1]); time.sleep(.4); q=snap(b,'s'); print('V90 removed',D90(q[0])); sh('mdadm /dev/md0 --add '+u[1]); time.sleep(.5); wait(60); time.sleep(.4); q=snap(b,'s'); print('V90 added again',D90(q[0])); stop(); unloop(u)
     b,P=mk('--level=5 --chunk=16',4,'0.90'); u=loops([b[0],b[2],b[3]]); assemble(u,'0.90'); stamps(P[:9],2); time.sleep(.4); stop(); print('V90 absent, written',D90(b[0])); unloop(u)
     # three members with two failed and attached, one spare
     fs=files([8*Mb]*5,'b'); ds=loops(fs); sh('yes | mdadm --create /dev/md0 --run --metadata=0.90 --uuid=%s --level=6 --chunk=16 --assume-clean %s --raid-devices=4 --spare-devices=1 %s'%(UU,BN,' '.join(ds))); wait(60); time.sleep(.3); q=snap(fs,'s'); print('V90 spare',D90(q[0])); wr(MD+'sync_action','frozen'); [sh('mdadm /dev/md0 --fail '+ds[i]) for i in (0,2)]; time.sleep(.5); q=snap(fs,'s'); print('V90 two failed, spare idle',D90(q[1])); stop(); unloop(ds)
     b,P=mk('--level=1',2,'0.90'); X=ev(b[0],'0.90')
-    for nm,ch in (('not clean, 43 all ones, 41/42 equal',[(32,0),(41,X&0xffffffff),(43,0xffffffff)]),('not clean, 43 all ones, 41/42 zero',[(32,0),(41,0),(43,0xffffffff)]),('not clean, 43=1024, 41/42 equal',[(32,0),(41,X&0xffffffff),(43,1024)]),('clean, 43=1024',[(43,1024)])):
+    for nm,ch in (('not clean, 43 all ones, 41/42 equal',[(33,0),(41,X&0xffffffff),(43,0xffffffff)]),('not clean, 43 all ones, 41/42 zero',[(33,0),(41,0),(43,0xffffffff)]),('not clean, 43=1024, 41/42 equal',[(33,0),(41,X&0xffffffff),(43,1024)]),('clean, 43=1024',[(43,1024)])):
         q=copy(b,'q'); [e90(p,ch) for p in q]; wr(MD+'sync_action','frozen',True); R,ds=tries('0.90 '+nm,q,'0.90',keep=True); w=wrs(ds[1]); wait(60); print('V90POS',nm,'start',R['resync_start'],R['sync_action'],'written',wrs(ds[1]),D90(q[0])['state']); stop(); unloop(ds)
     # one behind, the reference says failed or removed
     ds=loops(b); assemble(ds,'0.90'); sh('mdadm /dev/md0 --fail '+ds[1]); time.sleep(.3); q=snap(b,'t'); stamps(P,2); time.sleep(.3); stop(); unloop(ds); print('V90LAG',[D90(p) for p in b]); X=ev(b[0],'0.90')

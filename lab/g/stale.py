@@ -12,7 +12,7 @@ def e90(p,ch):
             a=struct.unpack_from('<I',b,4*i)[0]; s=addsum(s,x) ; s=addsum(s,0xffffffff-a); struct.pack_into('<I',b,4*i,x)
         struct.pack_into('<I',b,152,s); f.seek(o); f.write(b)
 ev=lambda p,v: w90(p,39)|w90(p,40)<<32 if v=='0.90' else field(p,v,200,'Q')
-def setev(p,v,x): e90(p,[(39,x&0xffffffff),(40,x>>32)]+([(41,x&0xffffffff),(42,x>>32)] if w90(p,32)&1 else [])) if v=='0.90' else edit(p,v,[(200,'Q',x)])
+def setev(p,v,x): e90(p,[(39,x&0xffffffff),(40,x>>32)]+([(41,x&0xffffffff),(42,x>>32)] if w90(p,33)&1 else [])) if v=='0.90' else edit(p,v,[(200,'Q',x)])
 bpos=lambda p,v: sbo(p,v)+(4096 if v=='0.90' else 512*field(p,v,96,'i'))
 def bme(p,v):
     with open(p,'rb') as f: f.seek(bpos(p,v)); b=f.read(4096); return struct.unpack_from('<QQ',b,24)
@@ -22,9 +22,9 @@ def bits(p,v):
         if b[4]==6: c={}; [c.__setitem__(x,c.get(x,0)+1) for x in b[1024:1024+512]]; return c
         return ''.join('%02x'%x for x in b[256:280])
 def feat(p,v,on):
-    if v=='0.90': s=w90(p,32); e90(p,[(32,s|0x100 if on else s&~0x100)])
+    if v=='0.90': s=w90(p,33); e90(p,[(33,s|0x100 if on else s&~0x100)])
     else: s=field(p,v,8,'I'); edit(p,v,[(8,'I',s|1 if on else s&~1)])
-def info(fs,v): return [dict(ev=ev(p,v),bm=bme(p,v),pos=w90(p,43) if v=='0.90' else field(p,v,208,'Q'),st=w90(p,32) if v=='0.90' else field(p,v,8,'I'),bits=bits(p,v)) for p in fs]
+def info(fs,v): return [dict(ev=ev(p,v),bm=bme(p,v),pos=w90(p,43) if v=='0.90' else field(p,v,208,'Q'),st=w90(p,33) if v=='0.90' else field(p,v,8,'I'),bits=bits(p,v)) for p in fs]
 do=lambda p,v: 0 if v=='0.90' else field(p,v,128,'Q')*512
 def wrs(d): return int(rd('/sys/block/%s/stat'%d[5:]).split()[6])
 def base(name,args,n,v,bm):
@@ -104,5 +104,7 @@ def job(name,args,n,v,bm):
                 print('HALF',tag,'position',pp,'degraded',rd(MD+'degraded'),'copied',wrs(ds[1]),'mismatch',chk(),dmesg(tag)[-3:]); stop(); unloop(ds); tail(q,v,n,W,level,(3,),tag)
             case('half %s %s %s'%(short,kind,upd),half)
     [os.remove(p) for p in glob.glob('/w/[a-z]-*')]
+ON=open('/only').read().split() if os.path.exists('/only') else None; _j=job
+def job(n,*a): (ON is None or n in ON) and _j(n,*a)
 job('r1','--level=1',2,'1.2',BM); job('r1-0.90','--level=1',2,'0.90',BM); job('r5','--level=5 --chunk=16',3,'1.2',BM); job('r10','--level=10 --chunk=16',4,'1.2',BM); job('r6','--level=6 --chunk=16',4,'1.2',BM)
 if V6: job('r1-v6','--level=1',2,'1.2',LL); job('r5-v6','--level=5 --chunk=16',3,'1.2',LL)
