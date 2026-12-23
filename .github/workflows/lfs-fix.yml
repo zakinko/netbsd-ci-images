@@ -1,5 +1,5 @@
 name: NetBSD の LFS の不具合の再現と直し
-# 手で回すだけ。zakinko/NetBSD-src の branch lfs-fixes-2 と、その base のカーネルを
+# 手で回すだけ。zakinko/NetBSD-src の branch lfs-fixes-3 と、その base のカーネルを
 # LFS 入りで建て、同じ手順を両方で走らせる。
 on:
   workflow_dispatch:
@@ -11,7 +11,7 @@ concurrency: { group: "lfs-fix-${{ inputs.rel }}-${{ inputs.kinds }}", cancel-in
 permissions: { contents: read, actions: read }
 env:
   BASE: ${{ inputs.rel == '11' && '654655e59c0a07a220db08a3e12954e2dd33b064' || '661ad5851ccd93996604ebf6afb78ec76f4338fe' }}
-  BRANCH: ${{ inputs.rel == '11' && 'lfs-fixes-11' || 'lfs-fixes-2' }}
+  BRANCH: ${{ inputs.rel == '11' && 'lfs-fixes-11' || 'lfs-fixes-3' }}
   KEY: ${{ inputs.rel == '11' && 'netbsd-tools-11-amd64-654655e59c0a' || 'netbsd-tools-gcc-amd64-ck-b272467e2d987ddace97a4ac0fdd2d3c9ff529d7' }}
   SETS: ${{ inputs.rel == '11' && 'https://cdn.netbsd.org/pub/NetBSD/NetBSD-11.1/amd64/binary' || 'https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/latest/amd64/binary' }}
 jobs:
