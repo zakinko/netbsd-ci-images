@@ -1,5 +1,5 @@
 # An almost full filesystem: what was changed without an error has to be there
-# after a new mount.  near.py <dir|file|check> <dir>
+# after a new mount.  near.py <dir|file|gone|cut|check> <dir>
 import errno, json, os, sys
 what, M = sys.argv[1:3]
 D, B = M + '/dd', M + '/big'
@@ -7,7 +7,7 @@ S = '/run/near.json'
 bs = os.statvfs(M).f_bsize
 st = lambda: os.statvfs(M).f_bfree
 if what != 'check':
-    names = sorted(os.listdir(D)); gone = []; new = []; bytes_ = []; err = {}; bad = 0; last = ''
+    names = sorted(os.listdir(D)); gone = []; new = []; bytes_ = []; cut = []; err = {}; bad = 0; last = ''
     def note(e): err[errno.errorcode[e.errno]] = err.get(errno.errorcode[e.errno], 0) + 1
     buf = bytes(1 << 20)
     with open(M + '/fill', 'wb', buffering=0) as f:
@@ -29,6 +29,17 @@ if what != 'check':
             try: os.fsync(d)
             except OSError as e: bad += 1; last = str(e)
         print('S directory:', len(gone), 'names removed,', len(new), 'made, fsync failed', bad, 'times', last, '- free', st(), err)
+    elif what in ('gone', 'cut'):		# old files, each with its inode in another block
+        F = M + '/ff'; small = sorted(os.listdir(F))[::70]
+        if what == 'cut': small = small[:8]	# there is space for the copies of these
+        for n in small:
+            try:
+                if what == 'gone': os.unlink(F + '/' + n)
+                else: os.truncate(F + '/' + n, 600)
+                cut.append(n)
+            except OSError as e: note(e)
+        os.sync(); print('S', what, len(cut), 'of', len(small), 'files, free', st(), err)
+        if what == 'gone': cut = []
     else:
         # room for some copies and not for all
         os.truncate(M + '/fill', os.path.getsize(M + '/fill') // bs * bs - 40 * 16384); os.sync()
@@ -40,10 +51,16 @@ if what != 'check':
             except OSError as e: lost += 1
             bytes_.append(o)
         print('S file:', len(bytes_), 'bytes written, fsync failed after', lost, 'of them, free', st(), err)
-    json.dump([gone, new, bytes_], open(S, 'w'))
+    json.dump([gone, new, bytes_, cut], open(S, 'w'))
 else:
-    gone, new, bytes_ = json.load(open(S)); names = set(os.listdir(D))
+    gone, new, bytes_, cut = json.load(open(S)); names = set(os.listdir(D))
     with open(B, 'rb') as f:
         data = f.read()
     a = sum(n in names for n in gone); b = sum(n not in names for n in new); c = sum(data[o] != 0x5a for o in bytes_)
     print('S after a new mount: removed names that are back', a, '- new names that are gone', b, '- written bytes that are gone', c)
+    if cut:			# mounted read-write by near.sh
+        old = 0; os.unlink(M + '/fill')
+        for n in cut:
+            p = M + '/ff/' + n; short = os.path.getsize(p) == 600; os.truncate(p, 900)
+            with open(p, 'rb') as f: old += not short or any(f.read()[600:])
+        print('S files that do not end in zeros after growing again', old, 'of', len(cut))

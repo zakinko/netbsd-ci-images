@@ -1,4 +1,4 @@
-From 2a50cc1c447c16d6754000ce2ddbffde8f8b404b Mon Sep 17 00:00:00 2001
+From 45dd1bbe8e6dc24ba84cf19cd8a6c8e28e25d402 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
 Date: Wed, 23 Dec 2026 21:18:58 +0900
 Subject: [PATCH] ufs: mount a filesystem with snapshots read-write

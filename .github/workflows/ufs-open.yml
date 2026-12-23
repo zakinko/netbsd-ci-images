@@ -59,7 +59,7 @@ jobs:
           git config user.name x; ap $P/base
           x86() { mk O=$HOME/x86 -j$(nproc) bzImage; cp $HOME/x86/arch/x86/boot/bzImage $K/bz-$1; }
           a64() { ma -j$(nproc) Image; cp $HOME/a64/arch/arm64/boot/Image $K/Image-$1; }
-          x86 base; ap $P/fix; ap $P/snap; x86 old; a64 old; ap $P/try; x86 new; a64 new; ls -l $K
+          x86 base; ap $P/fix; ap $P/snap; x86 old; a64 old; [ ! -d $P/try ] || ap $P/try; x86 new; a64 new; ls -l $K
       - uses: actions/upload-artifact@v4
         with: { name: open-k, path: k, retention-days: 14 }
 
@@ -73,7 +73,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: open-k, path: k, run-id: '${{ inputs.prep_run || github.run_id }}', github-token: '${{ github.token }}' }
       - run: |
-          sudo apt-get -q update; sudo apt-get -qy install qemu-system-arm qemu-system-x86 virtme-ng
+          sudo apt-get -q update; sudo apt-get -qy install qemu-system-arm qemu-system-x86 virtme-ng zstd
           sudo chmod 666 /dev/kvm; gunzip k/*.gz; gcc -O2 -o snapcheck $P/snapcheck.c
           # a small arm64 root
           docker run --rm --privileged tonistiigi/binfmt --install arm64 > /dev/null 2>&1 || true
@@ -82,15 +82,18 @@ jobs:
           truncate -s 1G root.img; sudo mkfs.ext4 -q -d root root.img; sudo chown $(id -u) root.img
       - run: |
           set +e
-          for i in d2s d2; do for w in dir file; do for k in ${{ inputs.kernels }}; do for pg in 64 4; do
+          for i in d2s d2; do for w in dir file gone cut; do for k in ${{ inputs.kernels }}; do for pg in 64 4; do
+            [ $pg$w != 64gone ] && [ $pg$w != 64cut ] || continue
             cp --sparse=always k/$i.img t.img
             if [ $pg = 64 ]; then cp root.img r.img
               timeout 1500 qemu-system-aarch64 -M virt -cpu max -smp 4 -m 3G -accel tcg,thread=multi -nographic -no-reboot -kernel k/Image-$k \
                 -append "console=ttyAMA0 root=/dev/vda rw init=/p/init-near.sh panic=-1 near=$w" -drive file=r.img,format=raw,if=virtio -drive file=t.img,format=raw,if=virtio < /dev/null > log 2>&1 || true
             else timeout 600 vng -v --run k/bz-$k --user root --memory 3G --cpus 4 --disk $PWD/t.img -- sh $P/near.sh ufs2 /dev/vda $w < /dev/null > log 2>&1 || true; fi
             echo "R == $i, $w, page ${pg}K, kernel $k"; grep -aoE 'S .*' log | grep -aE '^S ' | sed 's/^/R /'; grep -aq '^S done\|S done' log || tail -30 log
-            ./snapcheck cmp k/$i.img t.img; ./snapcheck count t.img
+            ./snapcheck cmp k/$i.img t.img; ./snapcheck count t.img; mv t.img r-$i-$w-$k-$pg.img
           done; done; done; done
+          . $P/bsdvm.sh; vm_get freebsd 15.0; vm_start
+          for i in r-*.img; do echo "R == FreeBSD: $i"; cat $i | vm 'cat > t.img; md=$(mdconfig -a -t vnode -f t.img); fsck_ffs -fn /dev/$md > o.txt; echo "R   fsck -fn $?, $(wc -l < o.txt) lines"; grep -E "DUP|UNREF|BAD|WRONG|MISSING|INCORRECT|UNALLOC" o.txt | sed "s/[0-9][0-9]*/N/g" | sort | uniq -c | head -8; mdconfig -d -u $md'; done
 
   fault:
     needs: prep

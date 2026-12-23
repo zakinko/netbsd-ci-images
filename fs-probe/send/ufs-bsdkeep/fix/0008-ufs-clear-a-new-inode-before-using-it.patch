@@ -1,4 +1,4 @@
-From 47db8095787b2b9fab3af4af36745883133bd5c7 Mon Sep 17 00:00:00 2001
+From c64d45cd3c2b4d3279056dca9aaecdefab03cadd Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
 Date: Wed, 23 Dec 2026 21:18:58 +0900
 Subject: [PATCH] ufs: clear a new inode before using it

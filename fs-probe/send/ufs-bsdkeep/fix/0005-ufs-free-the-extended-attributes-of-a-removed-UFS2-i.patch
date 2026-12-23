@@ -1,4 +1,4 @@
-From 29b86a374ed37a0809c39f634c0efa8bd1de3b7a Mon Sep 17 00:00:00 2001
+From 26cec51bac8a8165c9f6bce0165687ba8318c473 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
 Date: Wed, 23 Dec 2026 21:18:58 +0900
 Subject: [PATCH] ufs: free the extended attributes of a removed UFS2 inode
