@@ -45,7 +45,7 @@ jobs:
           echo $SNAP | tee $GITHUB_WORKSPACE/out/snap
           for s in base comp; do curl --retry 8 --retry-all-errors --retry-delay 30 -sSfL https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/$SNAP/amd64/binary/sets/$s.tar.xz | tar -xJf - -C $DEST; done
           chmod -R u+w $DEST/usr/include; rc=0; M=$HOME/tools/bin/nbmake-amd64
-          norm() { grep -E 'warning:' $1 | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort | uniq -c; }
+          norm() { grep -E 'warning:' $1 | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort | uniq -c | LC_ALL=C sort; }
           X="-O2 -Wall -Wextra -Wshadow -Wcast-qual -Wconversion -Wsign-compare -Wmissing-prototypes -Wstrict-prototypes -Wpointer-arith -Wformat=2 -Wundef"
           for v in ctl v1 v2; do
             case $v in ctl) git checkout -q ${{ inputs.branch }}~2 ;; v1) git checkout -q ${{ inputs.branch }}~1 ;; v2) git checkout -q ${{ inputs.branch }} ;; esac
@@ -81,7 +81,7 @@ jobs:
             f=$(find sbin/fsck_ffs $HOME/obj.$v -path '*sbin/fsck_ffs/*' -name utilities.o | head -1); o=$(dirname $f); for x in utilities setup wapbl; do mv $o/$x.o $o/$x.o.was; done
             (cd sbin/fsck_ffs && $M MKMAN=no NOGCCERROR=yes COPTS="$X" utilities.o setup.o wapbl.o) > $HOME/x.log 2>&1 || tail -5 $HOME/x.log
             norm $HOME/x.log > $HOME/uw.$v; echo "EXTRA $v fsck_ffs warnings $(wc -l < $HOME/uw.$v)"
-            if [ $v != ctl ]; then for w in kw.GENERIC kw.NOWAPBL xw uw; do echo "NEW $v $w: $(comm -13 $HOME/$w.ctl $HOME/$w.$v | wc -l)"; comm -13 $HOME/$w.ctl $HOME/$w.$v; done; fi
+            if [ $v != ctl ]; then for w in kw.GENERIC kw.NOWAPBL xw uw; do echo "NEW $v $w: $(LC_ALL=C comm -13 $HOME/$w.ctl $HOME/$w.$v | wc -l)"; LC_ALL=C comm -13 $HOME/$w.ctl $HOME/$w.$v; done; fi
             sha256sum $D/*
           done
           exit $rc
