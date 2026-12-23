@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       branch: { description: '試す branch', type: string, required: true }
-      set: { description: 'clean か log', type: choice, options: [clean, log], required: true }
+      set: { description: 'clean か log', type: choice, options: [clean, log, snap], required: true }
       toolskey: { description: '道具の cache の鍵の commit', type: string, default: 'b272467e2d987ddace97a4ac0fdd2d3c9ff529d7' }
       build_run: { description: '建てた run (空なら建てる)', type: string, default: '' }
       atf: { description: 'ATF も回す', type: boolean, default: true }
@@ -220,6 +220,26 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: 'loop-log-${{ matrix.v }}', path: "loop.log", retention-days: 90 }
+
+  # snapshot の block の数が合わない件が、直しと関係するか
+
+  snap:
+    needs: build
+    if: ${{ !cancelled() && inputs.run && inputs.set == 'snap' && (needs.build.result == 'success' || inputs.build_run != '') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy: { fail-fast: false, matrix: { v: [mix, ctl, v2], r: [1, 2, 3] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: clean-trunk-build, path: in, run-id: '${{ inputs.build_run || github.run_id }}', github-token: '${{ github.token }}' }
+      - run: |
+          sudo apt-get -q update > /dev/null; sudo apt-get -qy install qemu-system-x86 e2fsprogs > /dev/null; sudo chmod 666 /dev/kvm
+          v=${{ matrix.v }}; [ $v = mix ] && v=
+          sh ffs-interop/root.sh ctl v2; sudo cp ffs-interop/rc-log root/etc/rc; R=${{ matrix.r }} S="sn1 sn2 sn3 sn4" sh ffs-interop/loop.sh 160 $v
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'snap-log-${{ matrix.v }}-${{ matrix.r }}', path: "loop.log", retention-days: 90 }
 
   # root の file system が log より後に書かれた時、起動が止まらないか
   root:

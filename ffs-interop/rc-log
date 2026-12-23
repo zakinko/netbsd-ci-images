@@ -54,7 +54,7 @@ stress() {	# directory、scenario、device
 		sw) mount -u -o nolog $k; echo a > $k/z$j; mount -u -o log $k ;;
 		ro) mount -u -r $k && mount -u -o rw,log $k ;;
 		um) umount $k && mount -t ffs -o log $3 $k ;;
-		sn) fssconfig -c fss0 $k $k/snap && { sleep 1; fssconfig -u fss0; rm -f "${k:?}"/snap; } ;;
+		sn*) u=${2#sn}; u=fss$((${u:-0} % 4)); fssconfig -c $u $k $k/snap && { sleep 1; fssconfig -u $u; rm -f "${k:?}"/snap; } ;;
 		dt) case $((j % 4)) in 0) a=-86400 ;; 1) a=86400 ;; 2) a=-2 ;; 3) a=2 ;; esac
 			date $(date -r $(($(date +%s) + a)) +%Y%m%d%H%M.%S) ;;
 		esac > /dev/null 2>&1
@@ -67,7 +67,8 @@ loop() {
 	elif [ $((IT % 3)) = 1 ]; then $B/fsck_ffs -y /dev/r$D > $F 2>&1; r=$?; a=$(grep -iE 'another|replaying|INCONSIS|CORRUPT|BAD|CONTINUE' $F | head -3 | tr '\n' ';'); echo "L $V $IT $N fsck exit $r $a"
 	elif [ $((IT % 3)) = 2 ]; then $B/fsck_ffs -p /dev/r$D > $F 2>&1; echo "L $V $IT $N fsck-p exit $? $(tail -1 $F)"; fi
 	mount -t ffs -o log /dev/$D $K > $F 2>&1; r=$?; echo "L $V $IT $N mount exit $r $(tail -1 $F) $(dmesg | tail -n +$((n0 + 1)) | grep -E 'replay|another|not clean' | tr '\n' ';')"; n0=$(dmesg | wc -l)
-	if [ $((IT % 4)) = 3 ]; then umount $K; $B/fsck_ffs -n -f /dev/r$D > $F 2>&1; echo "L $V $IT $N full exit $? $(grep -vE '^\*\*|files,|^$' $F | head -2 | tr '\n' ';')"; mount -t ffs -o log /dev/$D $K; n0=$(dmesg | wc -l); fi
+	a=$((IT % 4)); case $N in sn?) a=3 ;; esac	# sn1 から sn4 は毎回
+	if [ $a = 3 ]; then umount $K; $B/fsck_ffs -n -f /dev/r$D > $F 2>&1; r=$?; echo "L $V $IT $N full exit $r $(grep -vE '^\*\*|files,|^$' $F | head -2 | tr '\n' ';')"; [ $r != 0 ] && $B/fsck_ffs -y -f /dev/r$D > /dev/null 2>&1; mount -t ffs -o log /dev/$D $K; n0=$(dmesg | wc -l); fi
 	stress $K $N /dev/$D &
 }
 mkroot() {

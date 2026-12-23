@@ -1,7 +1,7 @@
 #!/bin/sh
 # ubuntu で走る: loop.sh <回数> [版]: 落とす時機を変えて、同じ disk を使い続ける。
 # 四回に一回は ctl (控えを書かない kernel) で動かす。版を言えばそれだけで動かす。
-S="s1 s2 be sn dt sw ro sy um"; mkdir -p l; for n in $S; do truncate -s 128m l/$n.img; done
+S=${S:-s1 s2 be sn dt sw ro sy um}; mkdir -p l; for n in $S; do truncate -s 128m l/$n.img; done
 echo ctl | sudo tee root/testver > /dev/null; echo loop | sudo tee root/testmode > /dev/null; echo $S | sudo tee root/testnames > /dev/null
 truncate -s 1500M loop.raw; sudo mke2fs -q -t ext2 -O none,filetype,sparse_super -I 128 -b 4096 -d root -F loop.raw || exit 1; sudo chmod 666 loop.raw
 i=0; : > loop.log
@@ -14,7 +14,7 @@ while [ $i -lt $1 ]; do
 	qemu-system-x86_64 -M q35 -enable-kvm -cpu host -smp 2 -m 2048 -kernel in/$V/netbsd -append "console=com root=ld0d rw" $D -display none -serial file:one.log -monitor none -no-reboot &
 	q=$!; n=0; until grep -aq KILLME one.log || [ $n -gt 900 ] || ! kill -0 $q 2> /dev/null; do sleep 0.1; n=$((n + 1)); done
 	grep -aq KILLME one.log || { echo "NO KILLME at $i"; tail -40 one.log; }
-	w=$(awk -v s=$i 'BEGIN { srand(s * 7919 + 1); printf "%.2f", rand() * ((s % 2) ? 1 : 6) }'); sleep $w
+	w=$(awk -v s=$i 'BEGIN { srand(s * 7919 + 1 + '${R:-0}'); printf "%.2f", rand() * ((s % 2) ? 1 : 6) }'); sleep $w
 	kill -9 $q; wait $q 2> /dev/null
 	{ echo "## $i $V killed after $w"; tr -d '\r' < one.log; } >> loop.log
 	i=$((i + 1))
