@@ -34,7 +34,8 @@ jobs:
           gh release download ${{ inputs.tag }} -R $GITHUB_REPOSITORY -D res -p '*.img.gz'; gzip -d res/*.img.gz
           for i in res/*.img; do echo $i | grep -qE '${{ inputs.match }}' || { rm $i; continue; }; b=$(basename $i .img); mv $i o.img
             for t in $(seq ${{ inputs.n }}); do cp o.img res/$b.$t.img; r $b.$t 0 rt
-              [ -z '${{ inputs.cp }}' ] || { cp o.img res/$b.c$t.img; r $b.c$t 0 cp ${{ inputs.cp }}; }; done; done
+              cp o.img res/$b.n$t.img; r $b.n$t 0 rtn
+              [ -z '${{ inputs.cp }}' ] || { cp o.img res/$b.f$t.img; r $b.f$t 0 frag ${{ inputs.cp }}; }; done; done
           # 番地を名前に
           grep -aoE '^[-a-z0-9.]+ make\| \?\(\) at ffffffff[0-9a-f]{8}' res/log | while read -r n m q at a; do
             echo "$n $a $(awk -v a=$a '$1 > a { print p; exit } { p = $3 }' k/syms)"; done | tee res/trace

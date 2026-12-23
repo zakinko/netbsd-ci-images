@@ -19,7 +19,8 @@ rt() {
 	mount -t lfs -r $B /mnt; say mount1 exit $?
 	sh $HERE/list.sh /mnt > $O/list1 2> $O/list1.err; say list1 $(wc -l < $O/list1) lines, $(wc -l < $O/list1.err) errors
 	umount /mnt
-	mount -t lfs $B /mnt; r=$?; say mount2 exit $r; [ $r = 0 ] || exit 1
+	mount -t lfs ${MNTOPT:-} $B /mnt; r=$?; say mount2 exit $r; [ $r = 0 ] || exit 1
+	ps -axo command | grep lfs_cleanerd | grep -v grep
 	find /mnt -type f | sort | awk 'NR % 3 == 0' | while read -r f; do rm "$f"; done
 	find /mnt -type f | sort | awk 'NR % 3 == 1' | while read -r f; do echo from NetBSD >> "$f"; done
 	mkdir /mnt/nb
@@ -38,6 +39,13 @@ if [ $K = cp ]; then	# 対照: 同じ中身を NetBSD の volume に写してか
 		dd if=/dev/null of="/mnt/$f" bs=1 seek=$(stat -f %z "/var/c/$f") 2> /dev/null; done
 	umount /mnt; say cp umount $?; rt
 fi
+if [ $K = frag ]; then	# 対照: NetBSD だけで、すき間の多い volume を作る
+	newfs_lfs -F "$@" $R > $O/newfs 2>&1; mount -t lfs -o -n $B /mnt || mount -t lfs $B /mnt; say frag mount $?
+	i=0; while [ $i -lt 150 ]; do dd if=/dev/zero bs=$((3000 + i * 40)) count=50 2>/dev/null | tr '\0' x > /mnt/f$i; [ $((i % 10)) != 9 ] || sync; i=$((i + 1)); done
+	i=0; while [ $i -lt 150 ]; do [ $((i % 3)) = 0 ] || rm /mnt/f$i; i=$((i + 1)); done
+	umount /mnt; say frag umount $?; rt
+fi
+[ $K = rtn ] && { MNTOPT="-o -n"; rt; }
 [ $K = rt ] && rt
 newfs_lfs -F "$@" $R > $O/newfs 2>&1; say newfs exit $?
 tail -4 $O/newfs
