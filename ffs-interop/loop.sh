@@ -1,12 +1,12 @@
 #!/bin/sh
-# ubuntu で走る: loop.sh <回数>: 落とす時機を変えて、同じ disk を使い続ける。
-# 四回に一回は ctl (控えを書かない kernel) で動かす。
+# ubuntu で走る: loop.sh <回数> [版]: 落とす時機を変えて、同じ disk を使い続ける。
+# 四回に一回は ctl (控えを書かない kernel) で動かす。版を言えばそれだけで動かす。
 S="s1 s2 be sn dt sw ro sy um"; mkdir -p l; for n in $S; do truncate -s 128m l/$n.img; done
 echo ctl | sudo tee root/testver > /dev/null; echo loop | sudo tee root/testmode > /dev/null; echo $S | sudo tee root/testnames > /dev/null
 truncate -s 1500M loop.raw; sudo mke2fs -q -t ext2 -O none,filetype,sparse_super -I 128 -b 4096 -d root -F loop.raw || exit 1; sudo chmod 666 loop.raw
 i=0; : > loop.log
 while [ $i -lt $1 ]; do
-	V=v2; [ $((i % 4)) = 2 ] && V=ctl
+	V=v2; [ $((i % 4)) = 2 ] && V=ctl; V=${2:-$V}
 	echo "$V $i" > par.img; truncate -s 1m par.img
 	D="-drive if=none,id=k0,format=raw,file=loop.raw,snapshot=on -device virtio-blk-pci,drive=k0 -drive if=none,id=k1,format=raw,file=par.img -device virtio-blk-pci,drive=k1"; k=1
 	for n in $S; do k=$((k + 1)); D="$D -drive if=none,id=k$k,format=raw,file=l/$n.img -device virtio-blk-pci,drive=k$k"; done

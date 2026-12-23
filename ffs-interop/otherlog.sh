@@ -19,9 +19,9 @@ for i in "$@"; do
 		mount -t $t $o $d /mnt > o.txt 2>&1; r=$?; echo "O $S $b mount $o exit $r $(tail -1 o.txt)"
 		if [ $r = 0 ]; then
 			if [ $m = w ] || [ $m = k ]; then
-				j=0; awk 'BEGIN { for (i = 0; i < 8192; i++) printf "other12\n" }' > o.d; mkdir /mnt/o
+				j=0; awk 'BEGIN { for (i = 0; i < 8192; i++) printf "other12\n" }' > o.d; mkdir /mnt/o /mnt/o2
 				while [ $j -lt 300 ]; do cat o.d >> /mnt/old || break; j=$((j + 1)); done
-				j=0; while [ $j -lt 300 ]; do echo "o $j" > /mnt/o/$j && echo "o $j" > /mnt/d/o$j || break; j=$((j + 1)); done; echo "O $S $b wrote $j"
+				j=0; while [ $j -lt 300 ]; do echo "o $j" > /mnt/o/$j && echo "o $j" > /mnt/o2/$j || break; j=$((j + 1)); done; echo "O $S $b wrote $j"
 			fi
 			sync; sleep 1; sync; [ $m = k ] && cp $i $i.k
 			umount /mnt; echo "O $S $b umount exit $?"

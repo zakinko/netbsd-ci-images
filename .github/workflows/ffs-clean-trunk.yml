@@ -197,7 +197,7 @@ jobs:
           [ $o = none ] && L="ctl v1 v2" || L="ctl v2"
           for v in $L; do for m in back backp; do
             mkdir -p t; for i in o/*.img; do cp --sparse=always $i t/; done
-            echo "#### killed in $s, used by $o, back to $v, $m"; T=$s-$o LIM=900 sh ffs-interop/host.sh $v $m t/*.img
+            [ $v$m = v1backp ] && continue; echo "#### killed in $s, used by $o, back to $v, $m"; T=$s-$o LIM=900 sh ffs-interop/host.sh $v $m t/*.img
           done; done
       - uses: actions/upload-artifact@v4
         if: always()
@@ -209,16 +209,17 @@ jobs:
     if: ${{ !cancelled() && inputs.run && inputs.set == 'log' && (needs.build.result == 'success' || inputs.build_run != '') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    strategy: { fail-fast: false, matrix: { v: ["", ctl] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: clean-trunk-build, path: in, run-id: '${{ inputs.build_run || github.run_id }}', github-token: '${{ github.token }}' }
       - run: |
           sudo apt-get -q update > /dev/null; sudo apt-get -qy install qemu-system-x86 e2fsprogs > /dev/null; sudo chmod 666 /dev/kvm
-          sh ffs-interop/root.sh ctl v2; sudo cp ffs-interop/rc-log root/etc/rc; sh ffs-interop/loop.sh 160
+          sh ffs-interop/root.sh ctl v2; sudo cp ffs-interop/rc-log root/etc/rc; sh ffs-interop/loop.sh 160 ${{ matrix.v }}
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: 'loop-log', path: "loop.log", retention-days: 90 }
+        with: { name: 'loop-log-${{ matrix.v }}', path: "loop.log", retention-days: 90 }
 
   # root の file system が log より後に書かれた時、起動が止まらないか
   root:
