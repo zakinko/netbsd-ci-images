@@ -84,11 +84,11 @@ jobs:
           set +e
           for i in d2s d2; do for w in dir file gone cut; do for k in ${{ inputs.kernels }}; do for pg in 64 4; do
             [ $pg$w != 64gone ] && [ $pg$w != 64cut ] || continue
-            cp --sparse=always k/$i.img t.img
+            cp --sparse=always k/$i.img t.img; : > log
             if [ $pg = 64 ]; then cp root.img r.img
               timeout 1500 qemu-system-aarch64 -M virt -cpu max -smp 4 -m 3G -accel tcg,thread=multi -nographic -no-reboot -kernel k/Image-$k \
-                -append "console=ttyAMA0 root=/dev/vda rw init=/p/init-near.sh panic=-1 near=$w" -drive file=r.img,format=raw,if=virtio -drive file=t.img,format=raw,if=virtio < /dev/null > log 2>&1 || true
-            else timeout 600 vng -v --run k/bz-$k --user root --memory 3G --cpus 4 --disk $PWD/t.img -- sh $P/near.sh ufs2 /dev/vda $w < /dev/null > log 2>&1 || true; fi
+                -append "console=ttyAMA0 root=/dev/vda rw init=/p/init-near.sh panic=-1 near=$w" -drive file=r.img,format=raw,if=virtio -drive file=t.img,format=raw,if=virtio < /dev/null >> log 2>&1 || true
+            else timeout 600 vng -v --run k/bz-$k --user root --memory 3G --cpus 4 --disk $PWD/t.img -- sh $P/near.sh ufs2 /dev/vda $w < /dev/null >> log 2>&1 || true; fi
             echo "R == $i, $w, page ${pg}K, kernel $k"; grep -aoE 'S .*' log | grep -aE '^S ' | sed 's/^/R /'; grep -aq '^S done\|S done' log || tail -30 log
             ./snapcheck cmp k/$i.img t.img; ./snapcheck count t.img; mv t.img r-$i-$w-$k-$pg.img
           done; done; done; done
@@ -130,7 +130,7 @@ jobs:
             esac
             case $i in s1*) ty=44bsd ;; *) ty=ufs2 ;; esac
             timeout 200 vng -v --run k/bz-$k --user root --memory 3G --cpus 4 --append kasan_multi_shot --disk $PWD/t.img \
-              -- sh $P/fault.sh $ty $PWD/tab $e $n < /dev/null > log/$k-$i-$w-$e.log 2>&1 || true
+              -- sh $P/fault.sh $ty $PWD/tab $e $n < /dev/null >> log/$k-$i-$w-$e.log 2>&1 || true
             L=log/$k-$i-$w-$e.log
             echo "R == $k $i $w $e: $(grep -c flakey tab) places fail; KASAN $(grep -ac 'BUG: KASAN' $L) lockdep $(grep -acE 'possible (circular|recursive)|sleeping function' $L) WARNING $(grep -acE 'WARNING: ' $L) Oops $(grep -acE 'Oops:|BUG: unable|kernel BUG' $L)"
             grep -aE '^S ' $L | grep -vE 'Speculative|PCI:' | sed 's/^/R   /'; python3 $P/ufsinfo.py sb t.img | grep -oE 'clean=[0-9]+' | sed 's/^/R   /'
@@ -168,7 +168,7 @@ jobs:
           set +e
           mkdir -p out/img ck; cp --sparse=always in/*.img out/img/
           timeout 2400 vng -v --run k/bz-new --user root --memory 3G --cpus 4 --append kasan_multi_shot --rwdir=$PWD/out \
-            -- env WORK=400 SEED=1 sh $P/guest.sh $PWD/out snap < /dev/null > log 2>&1 || true
+            -- env WORK=400 SEED=1 sh $P/guest.sh $PWD/out snap < /dev/null >> log 2>&1 || true
           cat out/snap.txt; echo "KASAN $(grep -ac 'BUG: KASAN' log) WARNING $(grep -ac 'WARNING: ' log) UBSAN $(grep -ac 'UBSAN:' log)"; grep -q '^R done' out/snap.txt
           for i in out/img/*.img; do b=$(basename $i .img); mv $i ck/snap-$b.img; mv out/snap-$b.sha ck/ || true
             case $b in *s1*|*s2*) echo "R == view $b"; ./snapcheck cmp in/$b.img ck/snap-$b.img; ./snapcheck count ck/snap-$b.img ;; esac
@@ -208,7 +208,7 @@ jobs:
       - name: 書く
         run: |
           set +e
-          mkdir -p out; timeout 3000 vng -v --run k/bz-new --user root --memory 9G --cpus 4 --disk $PWD/h.img --rwdir=$PWD/out -- sh $P/huge.sh $PWD/out < /dev/null > log 2>&1 || true
+          mkdir -p out; timeout 3000 vng -v --run k/bz-new --user root --memory 9G --cpus 4 --disk $PWD/h.img --rwdir=$PWD/out -- sh $P/huge.sh $PWD/out < /dev/null >> log 2>&1 || true
           grep -aE '^S ' log; grep -aE -A20 'KASAN|WARNING: ' log | head -40; wc -l out/huge.sha
           python3 $P/ufsinfo.py ino h.img $(seq -f '/h%g/n/x' 0 299) | grep -oE 'h[0-9]+/n/x ino=[0-9]+|db0=[0-9]+' | paste - - | awk '{split($3, a, "="); if (a[2] > 4294967296) {n++; l = $0}} END {print "R new files above 2^32:", n, l}'
           time ./snapcheck cmp before.img h.img; time ./snapcheck count h.img
@@ -243,10 +243,10 @@ jobs:
           vm "sh $P/vmwork.sh m1 & sh $P/vmwork.sh m2 & sleep 8" || true
           kill -9 $VMPID; wait $VMPID || true
           for i in two2 two1; do for k in base ${{ inputs.kernels }}; do
-            cp --sparse=always $i.img t.img; case $i in two1) ty=44bsd ;; *) ty=ufs2 ;; esac
+            cp --sparse=always $i.img t.img; : > log; case $i in two1) ty=44bsd ;; *) ty=ufs2 ;; esac
             echo "R == NetBSD had $i mounted: $(python3 $P/ufsinfo.py sb t.img)"
             printf 'mkdir -p /run/m; mount -t ufs -o ufstype=%s /dev/vda /run/m; echo "S $(grep /run/m /proc/mounts)"; echo x > /run/m/new && echo "S written"; umount /run/m; dmesg | grep -i ufs | sed "s/^/S /"\n' $ty > g.sh
-            timeout 120 vng -v --run k/bz-$k --user root --memory 3G --cpus 4 --disk $PWD/t.img -- sh $PWD/g.sh < /dev/null > log 2>&1 || true
+            timeout 120 vng -v --run k/bz-$k --user root --memory 3G --cpus 4 --disk $PWD/t.img -- sh $PWD/g.sh < /dev/null >> log 2>&1 || true
             grep -aq '^S ' log || tail -30 log; echo "R kernel $k: $(grep -aE '^S ' log | tr '\r\n' '  ')"; echo "R   then $(python3 $P/ufsinfo.py sb t.img | grep -oE 'clean=[0-9]+')"
           done; done
 
