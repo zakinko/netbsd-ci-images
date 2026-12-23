@@ -8,7 +8,7 @@ name: ntfs3 の named stream の変更が disk に残るかを測る
 #   varv2  var に、送付済みの "drop the mapping pairs" v2
 #   free   var に free/ (消した stream の cluster を返す)
 #   varx   var に varone-fixup/ (stream の writeback で本体の valid size を書かない)
-#   all    varx に v2、Piyus Kedia の 5 本、free/
+#   all    varx に v2、Piyus Kedia の 5 本、compressed な stream の読みの直し (shao2/)、free/
 # compressed と sparse の stream は windows の job が作り、残った volume は
 # 最後にまた windows の chkdsk に掛ける。
 on:
@@ -82,7 +82,7 @@ jobs:
           case $K in base | pre) ;; *) ap $D/varone/series/*.patch;; esac
           case $K in varx | all) ap $D/varone-fixup/*.patch;; esac
           case $K in varv2 | all) ap $V2/*.patch;; esac
-          [ $K != all ] || ap $D/kedia/*.patch
+          [ $K != all ] || ap $D/kedia/*.patch $D/shao2/*.patch
           case $K in free | all)
             if [ $K = free ]; then mk -s prepare; mk -s -j$(nproc) fs/ntfs3/; w before; w before; fi
             ap $D/free/*.patch

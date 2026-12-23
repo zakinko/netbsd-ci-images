@@ -246,6 +246,12 @@ def one(img, opts, what):
 	note('# %s: f:s %s in %d records, %d runs; before: %s' % (what, desc(w), m.recs, m.sruns, st(img)))
 	if not isinstance(w, bytes):
 		return 1
+	sh('cp --sparse=always %s %s' % (img, IMG)); mnt()
+	try:
+		x = open(M + '/f:s', 'rb').read()
+	except OSError as e:
+		x = e.strerror
+	um(); note('  ntfs3 reads it %s' % ('right' if x == w else 'WRONG: %s' % desc(x))); dmesg('KASAN|BUG|WARNING', 4)
 	bad = 0
 	for opt in opts:
 		for n, v in variants():
@@ -254,6 +260,12 @@ def one(img, opts, what):
 				v(l, w)
 			except (OSError, AssertionError) as e:
 				l.append('FAILED %s' % e)
+			for q in os.listdir('/proc/self/fd'):		# what the failed case left open
+				try:
+					if os.readlink('/proc/self/fd/' + q).startswith(M + '/'):
+						l.append('left open'); os.close(int(q))
+				except OSError:
+					pass
 			try:
 				um()
 			except SystemExit as e:
