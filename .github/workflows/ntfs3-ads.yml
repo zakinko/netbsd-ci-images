@@ -3,33 +3,18 @@ name: ntfs3 の named stream の変更が disk に残るかを測る
 # ntfs3 master (6ad211033e3e) に次の kernel を建てて (KASAN と lockdep 付き)、
 # fs-probe/send/ntfs3-ads/ads.py を走らせる。
 #   base   何も当てない
-#   v2     送付済みの "drop the mapping pairs" v2 だけ
 #   shao   Shawn Shao の "mark the base inode dirty after ADS unlink" だけ
 #   shaok  shao に Piyus Kedia の stream の直し 5 本
-#   fix    shao に fix/ の 2 本
+#   fix    shao に fix/ の 3 本と、送付済みの "drop the mapping pairs" v2
 #   full   v2、Kedia、shao、fix/ の全部
-# smoke は runner の kernel で手順だけを通す。
+# full が残した volume は windows の job で chkdsk に掛ける。
 on:
   workflow_dispatch:
-    inputs:
-      smoke: { type: boolean, default: false }
 
-concurrency: { group: 'ntfs3-ads-${{ inputs.smoke }}', cancel-in-progress: true }
+concurrency: { group: ntfs3-ads, cancel-in-progress: true }
 
 jobs:
-  smoke:
-    if: inputs.smoke
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          sudo apt-get -q update; sudo apt-get -qy install ntfs-3g attr psmisc; sudo apt-get -qy install linux-modules-extra-$(uname -r) || true
-          sudo modprobe ntfs3
-          sudo timeout 900 python3 -I fs-probe/send/ntfs3-ads/ads.py $PWD/out runner newfile unlink contend matrix < /dev/null
-
   linux:
-    if: ${{ !inputs.smoke }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     steps:
@@ -59,34 +44,58 @@ jobs:
           cd $HOME/linux
           mk -s x86_64_defconfig kvm_guest.config
           scripts/config -e BLK_DEV_LOOP -e NLS_UTF8 -e NLS_ISO8859_1 -e VIRTIO_FS -e FUSE_FS -e OVERLAY_FS -e NET_9P -e NET_9P_VIRTIO -e 9P_FS -e TMPFS -e MAGIC_SYSRQ \
-            -d NTFS_FS -e NTFS3_FS -e NTFS3_LZX_XPRESS -e KASAN -e KASAN_GENERIC -d KASAN_INLINE -e KASAN_OUTLINE -e PROVE_LOCKING -e DEBUG_ATOMIC_SLEEP -e DETECT_HUNG_TASK
+            -d WERROR -d NTFS_FS -e NTFS3_FS -e NTFS3_LZX_XPRESS -e KASAN -e KASAN_GENERIC -d KASAN_INLINE -e KASAN_OUTLINE -e PROVE_LOCKING -e DEBUG_ATOMIC_SLEEP -e DETECT_HUNG_TASK
           mk -s olddefconfig
           for c in NTFS3_FS KASAN PROVE_LOCKING DETECT_HUNG_TASK; do grep -q "^CONFIG_$c=y" .config; done
           ap() { for f in "$@"; do patch -p1 -F0 -f -i $f < /dev/null > $HOME/pl || { cat $HOME/pl; echo "$f: failed"; exit 1; }; if grep -qiE 'fuzz|FAILED|reject' $HOME/pl; then cat $HOME/pl; exit 1; fi; echo "applied $(basename $f): $(grep -i offset $HOME/pl | tr '\n' ' ')"; done; }
           bz() { mk -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-$1; echo "built $1"; }
           rst() { git checkout -q fs; git status --short; }
-          w() { touch fs/ntfs3/*.c; command make W=123 C=2 fs/ntfs3/ > $HOME/wl-$1 2>&1 || true; echo "$1: CHECK lines $(grep -c ' CHECK ' $HOME/wl-$1), CC lines $(grep -c ' CC ' $HOME/wl-$1)"; grep -E 'warning:|error:' $HOME/wl-$1 | sed -E 's/:[0-9]+(:[0-9]+)?:/:/' | sort > $HOME/ws-$1 || true; }
+          w() { touch fs/ntfs3/*.c; command make W=123 C=2 fs/ntfs3/ > $HOME/wl-$1 2>&1 || true; echo "$1: CHECK lines $(grep -c ' CHECK ' $HOME/wl-$1), CC lines $(grep -c ' CC ' $HOME/wl-$1)"; [ $(grep -c ' CC ' $HOME/wl-$1) -gt 10 ] || { tail -20 $HOME/wl-$1; exit 1; }; grep -E 'warning:|error:' $HOME/wl-$1 | sed -E 's/:[0-9]+(:[0-9]+)?:/:/' | sort > $HOME/ws-$1 || true; }
           sparse --version
           bz base; w base
           prev=base
+          ap $D/shao/*.patch; bz shao
           for p in $D/fix/*.patch; do ap $p; n=$(basename $p .patch | cut -c1-4); perl scripts/checkpatch.pl --strict $p || true; w $n; echo "== $n: new warnings against $prev"; comm -13 $HOME/ws-$prev $HOME/ws-$n; echo "=="; prev=$n; mk -s -j$(nproc) bzImage; done
-          ap $D/shao/*.patch; bz fix; rst
-          ap $D/shao/*.patch; bz shao; ap $D/kedia/*.patch; bz shaok; rst
-          ap $V2/*.patch; bz v2; ap $D/kedia/*.patch $D/shao/*.patch $D/fix/*.patch; bz full; rst
+          ap $V2/*.patch; bz fix; rst
+          ap $D/shao/*.patch $D/kedia/*.patch; bz shaok; rst
+          ap $V2/*.patch $D/kedia/*.patch $D/shao/*.patch $D/fix/*.patch; bz full; rst
           ccache -s | head -8
       - name: 測る
         run: |
           mkdir -p out; D=$PWD/fs-probe/send/ntfs3-ads
           v() { k=$1 t=$2; shift 2; FSS=$HOME/xt/ltp/fsstress timeout $t vng --run $HOME/bz-$k --user root --memory 6G --cpus 4 --rwdir=$PWD/out -- env FSS=$HOME/xt/ltp/fsstress python3 -I $D/ads.py $PWD/out $k "$@" < /dev/null > out/console-$k-$1.log 2>&1 || echo "vng $k exit $?"; }
-          for k in base v2 shao shaok fix full; do v $k 1500 newfile unlink contend matrix; done
+          for k in base shao fix full; do v $k 2000 newfile again unlink contend plain matrix; done
           for k in shaok full; do v $k 1200 stress; done
           v base 300 mkcrash
-          for k in base fix full; do
-            cp out/crash.raw out/disk.raw
-            for s in crash1 crash2; do timeout 300 vng --run $HOME/bz-$k --user root --memory 4G --cpus 2 --disk $PWD/out/disk.raw --rwdir=$PWD/out -- sh -c "DISK=\$(ls /dev/vda /dev/sda 2>/dev/null | head -1) python3 -I $D/ads.py $PWD/out $k $s" < /dev/null > out/console-$k-$s.log 2>&1 || echo "vng $k $s exit $?"; done
+          cat > $HOME/cr.sh <<'X'
+          exec python3 -I "$1/ads.py" "$2" "$3" "$4"
+          X
+          for k in base full; do
+            cp out/crash.raw $HOME/disk.raw
+            for s in crash1 crash2; do timeout 300 vng --run $HOME/bz-$k --user root --memory 4G --cpus 2 --disk $HOME/disk.raw --rwdir=$PWD/out -- sh $HOME/cr.sh $D $PWD/out $k $s < /dev/null > out/console-$k-$s.log 2>&1 || echo "vng $k $s exit $?"; done
           done
-          rm -f out/crash.raw out/disk.raw
+          rm -f out/crash.raw
+          mkdir vhd
+          for n in matrix stress; do
+            truncate -s $(($(stat -c %s out/img-$n-full.raw) + 2097152)) v.raw; echo 'type=7,start=2048' | sfdisk -q v.raw
+            dd if=out/img-$n-full.raw of=v.raw bs=1M seek=1 conv=notrunc,sparse status=none
+            qemu-img convert -f raw -O vpc -o subformat=fixed,force_size=on v.raw vhd/$n-links.vhd
+          done
+          rm -f out/img-*.raw
           tail -n +1 out/*.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: ntfs3-ads, path: out, retention-days: 30 }
+      - uses: actions/upload-artifact@v4
+        with: { name: ntfs3-ads-vhd, path: vhd, retention-days: 7 }
+
+  windows:
+    needs: linux
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: ntfs3-ads-vhd, path: in }
+      - shell: pwsh
+        run: ./fs-probe/send/ntfs3-ads/chk.ps1 in

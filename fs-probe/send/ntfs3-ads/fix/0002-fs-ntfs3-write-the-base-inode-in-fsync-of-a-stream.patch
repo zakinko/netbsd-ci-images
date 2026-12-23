@@ -1,7 +1,7 @@
-From 0f761cb8b686ecf48c8e7b10e35ff3b39efefd1d Mon Sep 17 00:00:00 2001
+From 4077973eb2582d5340aba798fbe7339596e0855a Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Wed, 23 Dec 2026 15:09:05 +0900
-Subject: [PATCH 2/2] fs/ntfs3: write the base inode in fsync() of a stream
+Date: Wed, 23 Dec 2026 17:40:52 +0900
+Subject: [PATCH 2/3] fs/ntfs3: write the base inode in fsync() of a stream
 
 fsync() wrote the inode it was called for and, for a file, the parent
 directories. For a stream that leaves out the base inode and its

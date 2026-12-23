@@ -23,7 +23,7 @@ def sh(c, ok=False):
 	return r
 
 def dmesg(pat='KASAN|BUG|WARNING|possible|deadlock|UBSAN|Oops|Call Trace| ntfs3\\(|ni_|al_|ntfs_', n=40):
-	r = sh("dmesg | grep -E '%s' | head -%d; dmesg -C" % (pat, n), True)
+	r = sh("dmesg | grep -E '%s' | grep -v 'is not supported' | head -%d; dmesg -C" % (pat, n), True)
 	for l in r.stdout.splitlines():
 		note('  dmesg: ' + l)
 
@@ -105,7 +105,7 @@ OPS = [('create', None, o_create), ('new', None, o_new), ('newbig', None, o_newb
        ('down', 20000, o_down), ('zero', 20000, o_zero), ('otrunc', 20000, o_otrunc),
        ('mmres', 200, o_mmres), ('mm', 20000, o_mm), ('mmtail', 20000, o_mmtail),
        ('falloc', 200, o_falloc),
-       ('delres', 200, None), ('delbig', 20000, None), ('delnew', 20000, 'recreate')]
+       ('delres', 200, None), ('delbig', 20000, None), ('del1m', 1 << 20, None)]
 
 def put(p, b):
 	with open(p, 'wb') as f:
@@ -123,10 +123,55 @@ def fill(lst):
 				put('%s:pad%02d' % (p, i), b'pad%02d' % i * 40)
 	g3um()
 
+class Img:
+	"""MFT records of an image, read without any NTFS library."""
+	def __init__(self, img):
+		sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'ntfs3-sashiko'))
+		import ntfspoke
+		self.p = ntfspoke; self.v = ntfspoke.Vol(img)
+	def name(self, raw):
+		return raw[struct.unpack_from('<H', raw, 10)[0]:][:2 * raw[9]].decode('utf-16-le', 'replace')
+	def lists(self):
+		"""Attribute lists that disagree with the records they describe."""
+		bad, n, ext = [], 0, 0
+		for r in range(24, self.v.runs[-1][0] * self.v.cs // self.v.rs + self.v.runs[-1][2] * self.v.cs // self.v.rs):
+			b = self.v.rec(r)
+			if b[:4] != b'FILE' or not b[0x16] & 1 or struct.unpack_from('<Q', b, 0x20)[0]:
+				continue
+			base = list(self.p.attrs(b)); al = [a for a in base if a['type'] == 0x20]
+			if not al:
+				continue
+			n += 1; a = al[0]
+			if a['nonres']:
+				d = b''.join(self.v.read(l * self.v.cs, c * self.v.cs) for _, l, c in self.p.runs(a['raw']))
+				d = d[:struct.unpack_from('<Q', a['raw'], 0x30)[0]]
+			else:
+				d = a['data']
+			ents, o = set(), 0
+			while o + 0x1a <= len(d):
+				t, sz, nl, no = struct.unpack_from('<IHBB', d, o); ref, i = struct.unpack_from('<QH', d, o + 0x10)
+				if not sz:
+					break
+				ents.add((ref & 0xffffffffffff, t, d[o + no:o + no + 2 * nl].decode('utf-16-le', 'replace'), i)); o += sz
+			have = {(r, a['type'], self.name(a['raw']), a['id']) for a in base if a['type'] != 0x20}
+			for x in {e[0] for e in ents} - {r}:
+				e = self.v.rec(x)
+				if e[:4] == b'FILE' and e[0x16] & 1 and struct.unpack_from('<Q', e, 0x20)[0] & 0xffffffffffff == r:
+					have |= {(x, a['type'], self.name(a['raw']), a['id']) for a in self.p.attrs(e)}
+			ext += sum(1 for h in have if h[2] == 's' and h[0] != r)
+			for w, z in (('listed but missing', ents - have), ('there but not listed', have - ents)):
+				bad += ['record %d: %s: %s' % (r, w, sorted('%#x "%s" in %d' % (q[1], q[2], q[0]) for q in z)[:3])] if z else []
+		self.v.f.close()
+		return n, ext, bad
+
 def pads(img, n):
 	return sum(cat(img, n, 'pad%02d' % i) == b'pad%02d' % i * 40 for i in range(24))
 
 def fsck(img, tag):
+	n, ext, bad = Img(img).lists()
+	note('  attribute lists: %d, streams "s" in an extension record: %d, lists that are wrong: %d' % (n, ext, len(bad)))
+	for l in bad[:6]:
+		note('    ' + l)
 	r = sh('ntfsresize -i -f -f -P %s' % img, True)
 	bad = [l for l in (r.stdout + r.stderr).splitlines() if 'ERROR' in l or 'mismatch' in l or 'orrupt' in l or 'nconsist' in l]
 	note('  ntfsresize -i %s: rc %d%s' % (tag, r.returncode, ''.join('\n    ' + l for l in bad[:4])))
@@ -136,32 +181,40 @@ def fsck(img, tag):
 		t = [l for l in (r.stdout + r.stderr).splitlines() if l.strip()]
 		note('  ntfsck -n %s: rc %d' % (tag, r.returncode))
 		if r.returncode:
-			for l in t[-14:]:
+			for l in [x for x in t if 'Inode' in x or 'inode' in x or 'errors left' in x or 'orphan' in x and 'Found' in x][:10]:
 				note('    ' + l[:160])
 		os.unlink(c)
 
-def matrix(mode, lst, held, opt):
-	note('## %s, %s, base file %s, -o %s' % (mode, 'attribute list' if lst else 'one record',
+def matrix(mode, lst, held, opt, plain=False):
+	note('## %s, %s%s, base file %s, -o %s' % (mode, 'THE UNNAMED DATA, ' if plain else '', 'attribute list' if lst else 'one record',
 	     'open' if held else 'not opened', opt or 'defaults'))
-	fill(lst); mnt(opt); dmesg()
+	S, st = ('', '') if plain else (':s', 's')
+	fill(lst)
+	if plain:
+		g3()
+		for n, first, f in OPS:
+			if f and first is not None:
+				put('%s/%s' % (M, n), A[:first])
+			elif f:
+				os.unlink('%s/%s' % (M, n))
+		g3um()
+	mnt(opt); dmesg()
 	res, want, bases = {}, {}, []
-	for n, first, f in OPS:
+	for n, first, f in [x for x in OPS if x[2] or not plain]:
 		p = '%s/%s' % (M, n)
 		if held:
 			bases.append(os.open(p, os.O_RDONLY))
 		try:
-			if f is None or f == 'recreate':
-				os.unlink(p + ':s'); want[n] = None
-				if f:
-					put(p + ':s', B[:100]); want[n] = B[:100]
+			if f is None:
+				os.unlink(p + S); want[n] = None
 				fd = os.open(p, os.O_RDONLY) if mode == 'fsync' else -1	# only the base is left to sync
 			else:
-				fd = os.open(p + ':s', os.O_RDWR | os.O_CREAT | (os.O_TRUNC if n == 'otrunc' else 0), 0o644)
+				fd = os.open(p + S, os.O_RDWR | os.O_CREAT | (os.O_TRUNC if n == 'otrunc' else 0), 0o644)
 				want[n] = f(fd)
 			if mode == 'fsync':
 				os.fsync(fd)
 				sh('cp --sparse=always %s %s' % (IMG, SNAP))
-				res[n] = cat(SNAP, n, 's')
+				res[n] = cat(SNAP, n, st)
 				if lst and pads(SNAP, n) != 24:
 					note('  %s: %d of 24 other streams left in the snapshot' % (n, pads(SNAP, n)))
 			if fd >= 0:
@@ -172,20 +225,20 @@ def matrix(mode, lst, held, opt):
 		os.sync()
 	if mode == 'sync':
 		sh('cp --sparse=always %s %s' % (IMG, SNAP))
-		res = {n: cat(SNAP, n, 's') for n in want}
+		res = {n: cat(SNAP, n, st) for n in want}
 	if mode == 'drop':
 		for i in range(3):
 			open('/proc/sys/vm/drop_caches', 'w').write('3')
 	for b in bases:
 		os.close(b)
 	um()
-	last = {n: cat(IMG, n, 's') for n in want}
+	last = {n: cat(IMG, n, st) for n in want}
 	left = {n: pads(IMG, n) for n in want} if lst else {}
 	mnt(opt)
 	re = {}
 	for n in want:
 		try:
-			re[n] = open('%s/%s:s' % (M, n), 'rb').read()
+			re[n] = open('%s/%s%s' % (M, n, S), 'rb').read()
 		except FileNotFoundError:
 			re[n] = None
 		except OSError as e:
@@ -217,6 +270,23 @@ def s_matrix(opts=('', 'delalloc')):
 					if opt and (held or mode == 'drop'):
 						continue
 					matrix(mode, lst, held, opt)
+	shutil.copyfile(IMG, '%s/img-matrix-%s.raw' % (out, kname))
+
+def s_plain():
+	for mode in ('sync', 'fsync'):
+		for opt in ('', 'delalloc'):
+			matrix(mode, False, False, opt, True)
+
+def s_again():
+	note('## make a stream whose name was looked up or deleted before')
+	fresh(); mnt(); put(M + '/f', b'f'); put(M + '/g', b'g'); put(M + '/g:s', b's')
+	for w, c in (('stat f:s, which is not there', lambda: os.path.exists(M + '/f:s')), ('then create it', lambda: put(M + '/f:s', b'1')),
+	             ('delete g:s', lambda: os.unlink(M + '/g:s')), ('then create it', lambda: put(M + '/g:s', b'2'))):
+		try:
+			note('  %s: %s' % (w, c()))
+		except OSError as e:
+			note('  %s: %s' % (w, e))
+	um(); dmesg()
 
 def s_newfile():
 	note('## a new file and a stream of it, fsync() on the stream only')
@@ -313,13 +383,19 @@ def s_stress(fss=os.environ.get('FSS')):
 	for k in range(6):
 		pid = os.fork()
 		if not pid:
-			r, st, rc = random.Random(k), {}, 0
+			r, st, rc, w, no = random.Random(k), {}, 0, '', 0
 			try:
 				for i in range(1500):
-					n = 'f%d:p%ds%d' % (r.randrange(8), k, r.randrange(4)); q = M + '/' + n; c = r.randrange(9)
+					c = r.randrange(9)
+					if len(st) < 6 or c == 8 and len(st) < 12:
+						n = 'f%d:p%ds%d' % (r.randrange(8), k, no); no += 1	# never a name that was looked up before
+					else:
+						n = r.choice(sorted(st))
+					q = M + '/' + n
 					if c == 0 and n in st:
-						os.unlink(q); del st[n]; continue
-					cur = st.get(n, b''); fd = os.open(q, os.O_RDWR | os.O_CREAT)
+						w = 'unlink ' + n; os.unlink(q); del st[n]; continue
+					cur = st.get(n, b''); w = 'open ' + n; fd = os.open(q, os.O_RDWR | os.O_CREAT); st[n] = cur
+					w = 'op %d on %s, %d bytes' % (c, n, len(cur))
 					if c < 5:
 						o, l = r.randrange(len(cur) + 1), r.choice((10, 300, 5000, 60000))
 						b = B[i:i + l]; pw(fd, b, o); cur = cur[:o] + b + cur[o + l:]
@@ -331,7 +407,7 @@ def s_stress(fss=os.environ.get('FSS')):
 						print(n, 'wrong before remount', flush=True); rc = 1
 					os.close(fd); st[n] = cur
 			except OSError as e:
-				print('p%d: %s at %d' % (k, e, i), flush=True); rc = 2
+				print('p%d: %s at %d, %s' % (k, e, i, w), flush=True); rc = 2
 			with open('%s/st%d' % (W, k), 'w') as f:
 				for n in st:
 					f.write('%s %s\n' % (n, desc(st[n])))
@@ -369,20 +445,21 @@ def s_stress(fss=os.environ.get('FSS')):
 		except OSError as e:
 			note('  query_streams f%d: %s' % (i, e))
 	note('  after remount: %d of %d streams wrong, %d deleted streams back' % (bad, tot, len({x for x in have if ':p' in x} - set(want))))
-	um(); fsck(IMG, 'after stress'); dmesg()
+	note('  back: %s' % sorted({x for x in have if ':p' in x} - set(want))[:5])
+	um(); fsck(IMG, 'after stress'); dmesg(); shutil.copyfile(IMG, '%s/img-stress-%s.raw' % (out, kname))
 
 # A real crash in two boots: crash1 changes streams on the disk given by $DISK
 # and resets the machine; crash2 reads that disk.
 CR = ['create', 'new', 'newbig', 'overres', 'grow', 'app', 'upwr', 'down', 'zero', 'mmres', 'mmtail']
 def s_crash1():
-	d = os.environ['DISK']; sh('mount -t ntfs3 %s %s' % (d, M))
+	d = '/dev/vda' if os.path.exists('/dev/vda') else '/dev/sda'; sh('mount -t ntfs3 %s %s' % (d, M))
 	for n, first, f in OPS:
 		if n in CR:
 			fd = os.open('%s/%s:s' % (M, n), os.O_RDWR | os.O_CREAT); f(fd); os.fsync(fd)
 	note('  resetting'); log.close(); time.sleep(1)
 	open('/proc/sys/kernel/sysrq', 'w').write('1'); open('/proc/sysrq-trigger', 'w').write('b'); time.sleep(60)
 def s_crash2():
-	d = os.environ['DISK']; bad = 0
+	d = '/dev/vda' if os.path.exists('/dev/vda') else '/dev/sda'; bad = 0
 	fd = os.open(W + '/x', os.O_RDWR | os.O_CREAT)
 	for n, first, f in OPS:
 		if n in CR:
