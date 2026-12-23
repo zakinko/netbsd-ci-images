@@ -1,0 +1,77 @@
+#!/bin/sh
+# /etc/rc として走る (ffs-clean)。mount 中の fs_clean と、落ちた fs を他の OS が
+# 使った後を調べる。ld0 が root、ld1.. が /testnames の順の image。
+PATH=/sbin:/bin:/usr/sbin:/usr/bin; export PATH
+mount -t ext2fs -u -o rw /dev/ld0d / 2>&1
+mount -t tmpfs tmpfs /var/shm
+mkdir -p /mnt /k
+M=$(cat /testmode); V=$(cat /testver); B=/$V; F=/var/shm/o; NF=300
+export LD_LIBRARY_PATH=$B/lib
+echo "T# $V $M $(uname -rv | cut -c1-80)"
+dc() { sync; echo "T $1 disk $($B/dumpfs -s /dev/r$D 2> /dev/null | grep -oE 'clean	0x[0-9a-f]*')"; }
+mt() {	# label 引数...
+	l=$1; shift; mount -t ffs "$@" > $F 2>&1; r=$?; echo "T $l mount $* exit $r $(tail -1 $F)"; dc "$l"; return $r
+}
+um() { umount $1 > $F 2>&1; echo "T $2 umount exit $? $(tail -1 $F)"; dc "$2"; }
+data() { yes "$1" | head -c 65536 > /var/shm/d; }
+fillk() {	# dir: 中身が順番で決まる file を、data と inode だけ disk へ
+	mkdir $1/d; j=0
+	while [ $j -lt $NF ]; do data "k $j"; dd if=/var/shm/d of=$1/d/$j bs=64k oflag=sync 2> /dev/null; j=$((j + 1)); done
+	echo "T $N files $(ls $1/d | wc -l) $(df -k $1 | tail -1)"
+}
+cmpk() {	# label: 消えた物と、中身が違う物を数える
+	j=0; bad=0; gone=0
+	while [ $j -lt $NF ]; do
+		if [ -f /mnt/d/$j ]; then data "k $j"; cmp -s /var/shm/d /mnt/d/$j || bad=$((bad + 1)); else gone=$((gone + 1)); fi
+		j=$((j + 1))
+	done
+	echo "T $1 files $NF: damaged $bad, missing $gone"
+}
+fs() {	# label 引数...
+	l=$1; shift; $B/fsck_ffs "$@" /dev/r$D > $F 2>&1; r=$?
+	echo "T $l fsck $* exit $r, DUP $(grep -c DUP $F), 行 $(grep -vcE '^\*\*|files,|^$' $F): $(grep -vE '^\*\* (Last|Phase)|^$' $F | head -3 | tr '\n' ';')"
+}
+k_c1() { newfs -I -O1 /dev/r$D > /dev/null 2>&1; mt $N /dev/$D $K && fillk $K; dc $N-end; }
+k_c2() { newfs -I -O2 /dev/r$D > /dev/null 2>&1; mt $N /dev/$D $K && fillk $K; dc $N-end; }
+k_cu() { newfs -I -O2 /dev/r$D > /dev/null 2>&1; mt $N -r /dev/$D $K; mt $N -u -o rw /dev/$D $K && fillk $K; dc $N-end; }
+k_cl() { newfs -I -O2 /dev/r$D > /dev/null 2>&1; mt $N -o log /dev/$D $K && fillk $K; dc $N-end; }
+ret() {	# 戻った image
+	dc $N; fs $N -p
+	mt $N /dev/$D /mnt || return; dmesg | grep -E "$D.*not clean|replay" | tail -2 | sed "s/^/T $N dmesg | /"
+	cmpk $N; echo "T $N other $(ls /mnt/o 2> /dev/null | wc -l)"; um /mnt $N
+	fs $N -n -f; fs $N -y -f; fs $N-2 -n -f
+	mt $N-2 -r /dev/$D /mnt && { cmpk $N-2; um /mnt $N-2; }
+}
+poke() {	# 値: UFS2 の disk の fs_clean (先頭から 209 byte)
+	dd if=/dev/r$D bs=512 skip=128 count=1 of=/var/shm/s 2> /dev/null
+	printf "\\$1" | dd of=/var/shm/s bs=1 seek=209 conv=notrunc 2> /dev/null
+	dd if=/var/shm/s of=/dev/r$D bs=512 seek=128 2> /dev/null; dc poke$1
+}
+t_tn() {	# mount の移り変わりごとに disk の値
+	newfs -I -O2 /dev/r$D > /dev/null 2>&1; P=/dev/$D
+	mt tn-rw $P /mnt; echo a > /mnt/a; mt tn-rw-ro -u -r $P /mnt; mt tn-ro-rw -u -o rw $P /mnt; um /mnt tn-um
+	mt tn-ro -r $P /mnt; um /mnt tn-ro-um
+	mt tn-log -o log $P /mnt; echo b > /mnt/b; mt tn-log-nolog -u -o nolog $P /mnt; echo c > /mnt/c
+	mt tn-nolog-log -u -o log $P /mnt; mt tn-log-ro -u -r $P /mnt; mt tn-ro-log -u -o rw,log $P /mnt; um /mnt tn-log-um
+	fs tn -n -f; mt tn-after-log $P /mnt; um /mnt tn-after-log
+	poke 000
+	mt un-rw $P /mnt; mt un-ro -u -r $P /mnt; mt un-ro-rw -u -o rw $P /mnt; um /mnt un-um
+	mt un-f -f $P /mnt; um /mnt un-f-um
+	mt un-log -f -o log $P /mnt; mt un-log-nolog -u -o nolog $P /mnt; um /mnt un-log-um
+	fs un -p; mt un-fixed $P /mnt; um /mnt un-fixed
+}
+zz() {	# 落ちた時に残る値ごとの、この kernel と fsck の振る舞い
+	newfs -I -O2 /dev/r$D > /dev/null 2>&1; poke $1; P=/dev/$D
+	mt z $P /mnt; dmesg | grep "$D.*not clean" | tail -1 | sed "s/^.*$D/T z dmesg | ld/"; echo a > /mnt/a; um /mnt z
+	poke $1; fs z -n; mt z-r -r $P /mnt; mt z-u -u -o rw $P /mnt; um /mnt z-u; poke $1; fs z -p; dc z
+}
+t_z0() { zz 000; }
+t_z2() { zz 002; }
+dn=0
+for N in $(cat /testnames); do
+	dn=$((dn + 1)); D=ld${dn}d; (cd /dev && [ -c rld${dn}d ] || sh MAKEDEV ld$dn > /dev/null 2>&1)
+	K=/k/$dn; mkdir -p $K; echo "T == $N"
+	case $M:$N in kill:*) k_$N ;; *:tn|*:z?) t_$N ;; *) ret ;; esac
+done
+if [ $M = kill ]; then echo "T KILLME"; sleep 600; fi
+echo "T END"; sync; halt -p

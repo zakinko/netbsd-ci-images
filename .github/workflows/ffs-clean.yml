@@ -1,0 +1,48 @@
+name: mount 中の fs_clean (ffs-clean)
+# log 無しで rw mount した NetBSD が落ちた fs を、FreeBSD 15.0 と OpenBSD が
+# fsck をせずに使い、NetBSD に戻した時に何が起きるか。rel は NetBSD の release、
+# v1 は ffs-fbsd-interop の run が建てた直しの kernel。
+on:
+  workflow_dispatch:
+    inputs:
+      build_run: { description: '直しを建てた run (空なら rel だけ)', type: string, default: '' }
+      vs: { description: '試す物 (JSON)', type: string, default: '["rel"]' }
+      rel: { description: '対照の NetBSD の release', type: string, default: '11.0' }
+permissions: { contents: read, actions: read }
+concurrency: { group: ffs-clean, cancel-in-progress: false }
+jobs:
+  clean:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy: { fail-fast: false, matrix: { v: '${{ fromJSON(inputs.vs) }}' } }
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.v != 'rel'
+        uses: actions/download-artifact@v4
+        with: { name: interop-build, path: in, run-id: '${{ inputs.build_run }}', github-token: '${{ github.token }}' }
+      - name: 用意と、書いている途中で落とす
+        run: |
+          sudo apt-get -q update > /dev/null; sudo apt-get -qy install qemu-system-x86 e2fsprogs > /dev/null; sudo chmod 666 /dev/kvm
+          v=${{ matrix.v }}
+          if [ $v = rel ]; then
+            R=${{ inputs.rel }}; for B in https://cdn.netbsd.org/pub/NetBSD https://archive.netbsd.org/pub/NetBSD-archive; do curl -sfIL $B/NetBSD-$R/amd64/binary/kernel/netbsd-GENERIC.gz > /dev/null && break; done
+            mkdir -p root in/rel; for s in base etc; do curl --retry 8 --retry-all-errors --retry-delay 30 -sSfL $B/NetBSD-$R/amd64/binary/sets/$s.tar.xz | sudo tar -xJpf - -C root || exit 1; done
+            curl --retry 8 -sSfL $B/NetBSD-$R/amd64/binary/kernel/netbsd-GENERIC.gz | gunzip > in/rel/netbsd
+            sudo mkdir root/rel; sudo cp root/sbin/fsck_ffs root/usr/sbin/dumpfs root/rel/
+          else sh ffs-interop/root.sh $v; fi
+          sudo cp ffs-interop/rc-clean root/etc/rc; cc -o sbr ffs-interop/sbraw.c
+          mkdir img; for n in c1 c2 cu cl; do truncate -s 256m img/$n.img; done
+          LIM=300 sh ffs-interop/host.sh $v kill img/c1.img img/c2.img img/cu.img img/cl.img
+          for n in c1 c2 cu cl; do echo "S killed $n $(./sbr img/$n.img)"; for o in n f o; do cp --sparse=always img/$n.img img/$n$o.img; done; rm img/$n.img; done
+          sudo mv root r.raw /mnt/; mv in keep-in
+          sudo truncate -s 64m img/tn.img img/z0.img img/z2.img
+          mkdir f o x; mv img/*f.img f/; mv img/*o.img o/; mv img/* x/; ls -ls f o x
+      - uses: vmactions/freebsd-vm@v1
+        with: { release: "15.0", run: "sh ffs-interop/cleanos.sh f/*.img" }
+      - uses: vmactions/openbsd-vm@v1
+        with: { release: "8.0", run: "sh ffs-interop/cleanos.sh o/*.img" }
+      - name: NetBSD へ戻す
+        run: |
+          v=${{ matrix.v }}; sudo mv /mnt/root /mnt/r.raw .; rm -rf in; mv keep-in in
+          T=r1 LIM=600 sh ffs-interop/host.sh $v run x/*n.img f/*.img; T=r2 LIM=600 sh ffs-interop/host.sh $v run o/*.img
+          T=r3 LIM=300 sh ffs-interop/host.sh $v run x/tn.img x/z0.img x/z2.img
