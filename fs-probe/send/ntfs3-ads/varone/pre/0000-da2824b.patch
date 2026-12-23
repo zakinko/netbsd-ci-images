@@ -1,0 +1,125 @@
+From: Richard Varone <rich.varone271@gmail.com>
+Subject: [PATCH] fs/ntfs3: take ni_lock to store a small write in the MFT record
+Date: Wed, 23 Dec 2026 05:40:47 -0500
+Message-ID: <20261223104047.88902-1-rich.varone271@gmail.com>
+
+The contents of a small file or named stream are stored in the MFT
+record. ntfs_iomap_end() looks up the attribute there and copies the new
+bytes into it without ni_lock. If another task that holds the lock changes
+the record meanwhile, the attribute can move and the copy uses a stale
+position. The bytes can then land in another part of the record or outside
+its buffer. A damaged record makes later calls on the file fail with EINVAL
+or ENOENT. KASAN reports slab-out-of-bounds and use-after-free writes in
+this copy, which is inlined in ntfs_iomap_next():
+
+  BUG: KASAN: slab-out-of-bounds in ntfs_iomap_next+0x8b2/0xd30 [ntfs3]
+  Call Trace:
+   __asan_memcpy
+   ntfs_iomap_next [ntfs3]
+   iomap_iter
+   iomap_file_buffered_write
+   ntfs_file_write_iter [ntfs3]
+   vfs_write
+
+mi_write() also clears the dirty flag of the record after it has written
+the record. If the copy happens in between, the new bytes stay in memory
+until the record changes again.
+
+Take the lock for the lookup and the copy, as the code before the
+conversion to iomap did. The callers do not hold it, or they would
+deadlock in ntfs_iomap_begin(), which takes and releases the same lock.
+
+Also mark the inode dirty after the copy, as the old code did. iomap marks
+it before it calls ntfs_iomap_end(). If the inode is written in between,
+it is clean afterwards although the record with the new bytes is not
+written. For a named stream the mark does not get the record written:
+ni_write_inode() does nothing for the inode of a stream, and this patch
+does not change that.
+
+Claude, an AI assistant, found the problem while it tested another change,
+and wrote the fix and this message.
+
+Fixes: 099ef9ab9203 ("fs/ntfs3: implement iomap-based file operations")
+Cc: stable@vger.kernel.org
+Signed-off-by: Richard Varone <rich.varone271@gmail.com>
+---
+The patch applies to 204d9a62039b and to v7.3.10.
+
+Tested on 204d9a62039b in QEMU on x86_64 with KASAN and lockdep. In a test
+of 60 seconds KASAN reported this copy in 3 of 3 runs without the patch,
+and there was no KASAN or lockdep report in 3 of 3 runs with it. The part
+that writes to a small named stream ended in an error 232 times without
+the patch and never with it.
+
+The patch fixes only the unlocked copy in ntfs_iomap_end(). As without it,
+some rename() and fsync() calls fail with EINVAL when the file itself is
+written, large or small, and fsync() can return before a small write is on
+the disk. A series for both, which also makes ni_write_inode() write the
+record for a named stream, will follow on top of this patch.
+
+Another test, which creates and deletes streams while others write to the
+file, still fails: in 10 of 24 rounds with the patch and in 9 of 24
+without it. In all of these but one, ntfs3 or ntfsck reported a damaged
+MFT record or attribute. In that one round, with the patch, ntfs3 reported
+an error in attr_set_size_ex(), which also came without the patch, marked
+the volume dirty and refused the next mount.
+
+KASAN, which reports once per boot of 8 rounds, reported a use-after-free
+in 2 rounds with the patch and in none without it: one in mi_pack_runs()
+and one in al_find_ex(). The patch does not change these functions. The
+report in mi_pack_runs() also came without the patch in another test; the
+one in al_find_ex() was seen only once.
+
+With four posted patches by Piyus Kedia on top, all for stream inodes, 3
+of 24 rounds failed. There was no damaged record or attribute and no KASAN
+report, but a stream had wrong contents after a new mount, or clusters in
+use were marked free in $Bitmap, or both. The four patches are:
+<20261208011904.3084222-1-piyus@iiitd.ac.in>
+<20261207170007.2894137-1-piyus@iiitd.ac.in>
+<20261207143105.2695891-1-piyus@iiitd.ac.in>
+<20261207170045.2895105-1-piyus@iiitd.ac.in>
+
+A reproducer is available to the maintainers in private.
+
+ fs/ntfs3/inode.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/fs/ntfs3/inode.c b/fs/ntfs3/inode.c
+index 45f894d182dd..ba9fc0d9f0e0 100644
+--- a/fs/ntfs3/inode.c
++++ b/fs/ntfs3/inode.c
+@@ -1101,16 +1101,19 @@ static int ntfs_iomap_end(struct inode *inode, loff_t pos, loff_t length,
+ 			struct ATTRIB *attr;
+ 			struct mft_inode *mi;
+ 
++			ni_lock(ni);
+ 			attr = ni_find_attr(ni, NULL, NULL, ATTR_DATA,
+ 					    ni->file.ads.name, ni->file.ads.len,
+ 					    NULL, &mi);
+ 			if (!attr || attr->non_res) {
++				ni_unlock(ni);
+ 				err = -EINVAL;
+ 				goto out;
+ 			}
+ 
+ 			data_size = le32_to_cpu(attr->res.data_size);
+ 			if (!(pos < data_size && endbyte <= data_size)) {
++				ni_unlock(ni);
+ 				err = -EINVAL;
+ 				goto out;
+ 			}
+@@ -1120,6 +1123,9 @@ static int ntfs_iomap_end(struct inode *inode, loff_t pos, loff_t length,
+ 			       iomap_inline_data(iomap, pos), written);
+ 			mi->dirty = true;
+ 			ni->i_valid = data_size;
++			ni_unlock(ni);
++			/* iomap did it before the copy, fsync() may have cleared it. */
++			mark_inode_dirty(inode);
+ 		} else if (ni->i_valid < endbyte) {
+ 			ni->i_valid = endbyte;
+ 			mark_inode_dirty(inode);
+
+base-commit: 204d9a62039b78714199e4e77b03d07618af1f3e
+-- 
+2.56.1
+

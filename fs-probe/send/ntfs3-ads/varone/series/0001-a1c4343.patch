@@ -1,0 +1,70 @@
+From: Richard Varone <rich.varone271@gmail.com>
+Subject: [PATCH 1/5] fs/ntfs3: compare the name of every attribute list entry
+Date: Wed, 23 Dec 2026 06:11:39 -0500
+Message-ID: <20261223111144.998658-2-rich.varone271@gmail.com>
+
+An attribute with many fragments is spread over several MFT records, and
+the attribute list of the file has one entry for each part. al_find_ex()
+compares the names only for entries with a VCN of 0. For the other entries
+it checks the type and the length of the name.
+
+If a file has a named stream that is spread over several records, and
+another stream whose name has the same length and sorts after the first,
+the search for the other stream can return a later part of the first one.
+ni_find_attr() does not find the wanted name in that record and marks the
+whole file as bad. Reading or writing the other stream is enough for that.
+Then the file and all its streams cannot be written any more, the volume is
+marked dirty, and the next mount is refused.
+
+Compare the name of every entry. Skip entries with another name instead of
+stopping at a greater one: al_add_le() can put a name between two entries
+of another name, so the entries of one stream are not always next to each
+other.
+
+Claude, an AI assistant, found the problem while it reviewed another
+change, and wrote the fix, the test and this message.
+
+Fixes: be71b5cba2e6 ("fs/ntfs3: Add attrib operations")
+Cc: stable@vger.kernel.org
+Signed-off-by: Richard Varone <rich.varone271@gmail.com>
+---
+ fs/ntfs3/attrlist.c | 22 ++++++++--------------
+ 1 file changed, 8 insertions(+), 14 deletions(-)
+
+diff --git a/fs/ntfs3/attrlist.c b/fs/ntfs3/attrlist.c
+index 8710560cf294..b9f915125cf3 100644
+--- a/fs/ntfs3/attrlist.c
++++ b/fs/ntfs3/attrlist.c
+@@ -217,21 +217,15 @@ struct ATTR_LIST_ENTRY *al_find_ex(struct ntfs_inode *ni,
+ 		if (le->name_len != name_len)
+ 			continue;
+ 
+-		le_vcn = le64_to_cpu(le->vcn);
+-		if (!le_vcn) {
+-			/*
+-			 * Compare entry names only for entry with vcn == 0.
+-			 */
+-			diff = ntfs_cmp_names(le_name(le), name_len, name,
+-					      name_len, ni->mi.sbi->upcase,
+-					      true);
+-			if (diff < 0)
+-				continue;
+-
+-			if (diff > 0)
+-				return ret;
+-		}
++		/*
++		 * Compare the name of every entry. Do not stop at a greater
++		 * name: al_add_le() can put a name between two entries of
++		 * another one.
++		 */
++		if (memcmp(le_name(le), name, name_len * sizeof(short)))
++			continue;
+ 
++		le_vcn = le64_to_cpu(le->vcn);
+ 		if (!vcn)
+ 			return le;
+ 
+-- 
+2.56.1
+

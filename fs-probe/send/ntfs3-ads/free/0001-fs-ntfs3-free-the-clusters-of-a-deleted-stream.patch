@@ -1,0 +1,103 @@
+From 1cee29d4d9c7f2b4ded122f6defc8afabfbaec40 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Wed, 23 Dec 2026 17:40:52 +0900
+Subject: [PATCH] fs/ntfs3: free the clusters of a deleted stream
+
+Unlinking a stream only removed its attribute. The clusters of a
+non-resident stream stayed marked in $Bitmap with nothing using them.
+ni_delete_all() does not see them: it frees what the records of a
+deleted file still list.
+
+Load the whole run list before the attribute goes and deallocate it
+when the inode is cleared, so that a stream that is still open can be
+read until then.
+
+Fixes: be310476e886 ("fs/ntfs3: Add basic support for alternative data streams")
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ntfs3/frecord.c | 34 ++++++++++++++++++++++++++++++++++
+ fs/ntfs3/namei.c   |  3 +--
+ fs/ntfs3/ntfs_fs.h |  1 +
+ 3 files changed, 36 insertions(+), 2 deletions(-)
+
+diff --git a/fs/ntfs3/frecord.c b/fs/ntfs3/frecord.c
+index 96ec602..d59df24 100644
+--- a/fs/ntfs3/frecord.c
++++ b/fs/ntfs3/frecord.c
+@@ -123,6 +123,10 @@ void ni_clear(struct ntfs_inode *ni)
+ 	if (ni->ni_flags & NI_FLAG_DIR)
+ 		indx_clear(&ni->dir);
+ 	else {
++		if (!ni->vfs_inode.i_nlink && ni->base && !is_ni_base(ni)) {
++			/* See ni_remove_stream. */
++			run_deallocate(ni->mi.sbi, &ni->file.run, true);
++		}
+ 		run_close(&ni->file.run);
+ 		ntfs_sub_da(ni->mi.sbi, run_len(&ni->file.run_da));
+ 		run_close(&ni->file.run_da);
+@@ -416,6 +420,36 @@ next_le2:
+ 	}
+ }
+ 
++/*
++ * ni_remove_stream - Remove the attribute of a stream.
++ *
++ * The stream may be open, so its clusters stay in 'file.run' and are
++ * deallocated in ni_clear.
++ */
++int ni_remove_stream(struct ntfs_inode *ni)
++{
++	struct ATTRIB *attr;
++	int err;
++
++	attr = ni_find_attr(ni, NULL, NULL, ATTR_DATA, ni->file.ads.name,
++			    ni->file.ads.len, NULL, NULL);
++	if (!attr)
++		return -ENOENT;
++
++	if (attr->non_res && attr->nres.alloc_size) {
++		down_write(&ni->file.run_lock);
++		err = attr_load_runs_range(ni, ATTR_DATA, ni->file.ads.name,
++					   ni->file.ads.len, &ni->file.run, 0,
++					   le64_to_cpu(attr->nres.alloc_size));
++		up_write(&ni->file.run_lock);
++		if (err)
++			return err;
++	}
++
++	return ni_remove_attr(ni, ATTR_DATA, ni->file.ads.name,
++			      ni->file.ads.len, false, NULL);
++}
++
+ /*
+  * ni_ins_new_attr - Insert the attribute into record.
+  *
+diff --git a/fs/ntfs3/namei.c b/fs/ntfs3/namei.c
+index b48c496..bf2609e 100644
+--- a/fs/ntfs3/namei.c
++++ b/fs/ntfs3/namei.c
+@@ -198,8 +198,7 @@ static int ntfs_unlink(struct inode *dir, struct dentry *dentry)
+ 	} else {
+ 		ni_lock(ni);
+ 		/* Remove ADS. */
+-		err = ni_remove_attr(ni, ATTR_DATA, ni->file.ads.name,
+-				     ni->file.ads.len, false, NULL);
++		err = ni_remove_stream(ni);
+ 		ni_unlock(ni);
+ 
+ 		if (!err) {
+diff --git a/fs/ntfs3/ntfs_fs.h b/fs/ntfs3/ntfs_fs.h
+index d240058..bdae04a 100644
+--- a/fs/ntfs3/ntfs_fs.h
++++ b/fs/ntfs3/ntfs_fs.h
+@@ -592,6 +592,7 @@ bool ni_add_subrecord(struct ntfs_inode *ni, CLST rno, struct mft_inode **mi);
+ int ni_remove_attr(struct ntfs_inode *ni, enum ATTR_TYPE type,
+ 		   const __le16 *name, u8 name_len, bool base_only,
+ 		   const __le16 *id);
++int ni_remove_stream(struct ntfs_inode *ni);
+ int ni_create_attr_list(struct ntfs_inode *ni);
+ int ni_expand_list(struct ntfs_inode *ni);
+ int ni_insert_nonresident(struct ntfs_inode *ni, enum ATTR_TYPE type,
+-- 
+2.54.0 (Apple Git-157)
+

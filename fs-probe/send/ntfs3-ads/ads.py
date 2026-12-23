@@ -373,9 +373,13 @@ def s_unlink():
 	dmesg()
 
 def s_sonly():
-	s_stress(None)
+	for r in range(4):
+		try:
+			s_stress(None, r)
+		except SystemExit as e:
+			note('STOPPED: %s' % e); dmesg(); sh('umount -l %s' % M, True)
 
-def s_stress(fss=os.environ.get('FSS')):
+def s_stress(fss=os.environ.get('FSS'), seed=0):
 	note('## %s six processes that change streams of shared files' % ('fsstress, with' if fss else 'only'))
 	fresh('2G'); mnt()
 	for i in range(8):
@@ -386,7 +390,7 @@ def s_stress(fss=os.environ.get('FSS')):
 	for k in range(6):
 		pid = os.fork()
 		if not pid:
-			r, st, rc, w, no = random.Random(k), {}, 0, '', 0
+			r, st, rc, w, no = random.Random(k + 100 * seed), {}, 0, '', 0
 			try:
 				for i in range(1500):
 					c = r.randrange(9)
@@ -473,7 +477,8 @@ def s_crash2():
 def s_mkcrash():
 	fill(False); shutil.copyfile(IMG, out + '/crash.raw')
 
-if __name__ == '__main__':
+def main():
+	global log
 	os.makedirs(out, exist_ok=True); os.makedirs(W, exist_ok=True)
 	sh('mount -t tmpfs -o size=3g none ' + W); os.makedirs(M)
 	open('/proc/sys/vm/dirty_writeback_centisecs', 'w').write('0')
@@ -481,6 +486,12 @@ if __name__ == '__main__':
 	for s in sys.argv[3:]:
 		log = open('%s/%s-%s.txt' % (out, s, kname), 'w')
 		note('# %s %s kernel %s' % (s, kname, os.uname().release)); t0 = time.time()
-		globals()['s_' + s]()
+		try:
+			globals()['s_' + s]()
+		except SystemExit as e:
+			note('STOPPED: %s' % e); dmesg()
 		note('END %d s' % (time.time() - t0)); log.close()
 		sh('umount -l %s; losetup -D' % M, True)
+
+if __name__ == '__main__':
+	main()

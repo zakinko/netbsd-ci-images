@@ -1,0 +1,120 @@
+From: Richard Varone <rich.varone271@gmail.com>
+Subject: [PATCH 2/5] fs/ntfs3: keep the entries of an attribute list in order
+Date: Wed, 23 Dec 2026 06:11:40 -0500
+Message-ID: <20261223111144.998658-3-rich.varone271@gmail.com>
+
+The entries of an attribute list are sorted by type, name and VCN. An
+attribute with many fragments has one entry for each of its parts.
+al_find_le_to_insert() compares the names only for entries with a VCN of 0,
+so it puts a new name in front of the second part of such an attribute.
+
+If a file has a named stream "aa" that is spread over several MFT records,
+and a stream "bb" is added, the list is then: aa, bb, aa, aa. ntfsck
+reports errors, and later changes of "aa" fail:
+
+- When "aa" grows, its new part is put in front of "bb", and with that in
+  front of older parts. The write fails with EINVAL, and after the next
+  mount "aa" cannot be read (EIO).
+
+- When "aa" gets shorter, attr_set_size_ex() steps back in the list to the
+  part before. It finds "bb" there and marks the inode of the stream bad.
+
+The data of the file itself, which has no name, is hit in the same way when
+it is spread over several records and a stream is added.
+
+Compare the names of all entries. If a list is already out of order, put a
+new part behind the last smaller part of the same attribute, so that
+al_find_ex() still finds all of them. Making a stream shorter still fails
+when its list is already out of order: this patch prevents new cases, it
+does not sort old lists.
+
+Claude, an AI assistant, found the problem while it tested another change,
+and wrote the fix, the test and this message.
+
+Fixes: be71b5cba2e6 ("fs/ntfs3: Add attrib operations")
+Cc: stable@vger.kernel.org
+Signed-off-by: Richard Varone <rich.varone271@gmail.com>
+---
+ fs/ntfs3/attrlist.c | 41 ++++++++++++++++++++++-------------------
+ 1 file changed, 22 insertions(+), 19 deletions(-)
+
+diff --git a/fs/ntfs3/attrlist.c b/fs/ntfs3/attrlist.c
+index b9f915125cf3..cd46be0ebab7 100644
+--- a/fs/ntfs3/attrlist.c
++++ b/fs/ntfs3/attrlist.c
+@@ -219,8 +219,8 @@ struct ATTR_LIST_ENTRY *al_find_ex(struct ntfs_inode *ni,
+ 
+ 		/*
+ 		 * Compare the name of every entry. Do not stop at a greater
+-		 * name: al_add_le() can put a name between two entries of
+-		 * another one.
++		 * name: a list from an older version can have a name between
++		 * two entries of another one.
+ 		 */
+ 		if (memcmp(le_name(le), name, name_len * sizeof(short)))
+ 			continue;
+@@ -244,14 +244,19 @@ struct ATTR_LIST_ENTRY *al_find_ex(struct ntfs_inode *ni,
+ /*
+  * al_find_le_to_insert
+  *
+- * Find the first list entry which matches type, name and VCN.
++ * Find the place for a new list entry: before the first entry that is not
++ * smaller in type, name and VCN.
++ *
++ * A list from an older version can have a name between two entries of another
++ * one. Keep the entries of each name in the order of their VCNs even then,
++ * al_find_ex() relies on it.
+  */
+ static struct ATTR_LIST_ENTRY *al_find_le_to_insert(struct ntfs_inode *ni,
+ 						    enum ATTR_TYPE type,
+ 						    const __le16 *name,
+ 						    u8 name_len, CLST vcn)
+ {
+-	struct ATTR_LIST_ENTRY *le = NULL, *prev;
++	struct ATTR_LIST_ENTRY *le = NULL, *prev, *pos = NULL;
+ 	u32 type_in = le32_to_cpu(type);
+ 
+ 	ni = ni->base;
+@@ -263,26 +268,24 @@ static struct ATTR_LIST_ENTRY *al_find_le_to_insert(struct ntfs_inode *ni,
+ 			continue;
+ 
+ 		if (diff > 0)
+-			return le;
++			return pos ? pos : le;
+ 
+-		if (!le->vcn) {
+-			/*
+-			 * Compare entry names only for entry with vcn == 0.
+-			 */
+-			diff = ntfs_cmp_names(le_name(le), le->name_len, name,
+-					      name_len, ni->mi.sbi->upcase,
+-					      true);
+-			if (diff < 0)
+-				continue;
+-
+-			if (diff > 0)
++		diff = ntfs_cmp_names(le_name(le), le->name_len, name, name_len,
++				      ni->mi.sbi->upcase, true);
++		if (!diff) {
++			if (le64_to_cpu(le->vcn) >= vcn)
+ 				return le;
+-		}
+ 
+-		if (le64_to_cpu(le->vcn) >= vcn)
+-			return le;
++			/* Right after the last smaller VCN of this name. */
++			pos = Add2Ptr(le, le16_to_cpu(le->size));
++		} else if (diff > 0 && !pos) {
++			pos = le;
++		}
+ 	}
+ 
++	if (pos)
++		return pos;
++
+ 	return prev ? Add2Ptr(prev, le16_to_cpu(prev->size)) : ni->attr_list.le;
+ }
+ 
+-- 
+2.56.1
+

@@ -1,0 +1,111 @@
+From: Richard Varone <rich.varone271@gmail.com>
+Subject: [PATCH 4/5] fs/ntfs3: take ni_lock to read the parents of a file in fsync()
+Date: Wed, 23 Dec 2026 06:11:42 -0500
+Message-ID: <20261223111144.998658-5-rich.varone271@gmail.com>
+
+fsync() also writes the directories a file is in. ni_write_parents() reads
+their numbers from the name attributes in the MFT record without ni_lock.
+
+When another task renames the file at the same time, attributes move while
+they are read. The search then finds a broken attribute and marks the inode
+as bad. Every later write or rename of that file fails with EINVAL, fsync()
+can fail too, and the volume is marked dirty. The number of the parent can
+be wrong as well, and then that directory is not written.
+
+Look up the directories under the lock. Write them after it is dropped:
+ntfs_rename() locks the directory before the file, so waiting for the
+directory with the lock of the file held could deadlock.
+
+Claude, an AI assistant, found the problem while it tested another change,
+and wrote the fix, the tests and this message.
+
+Fixes: dcd9d6a47199 ("fs/ntfs3: fsync files by syncing parent inodes")
+Cc: stable@vger.kernel.org
+Signed-off-by: Richard Varone <rich.varone271@gmail.com>
+---
+Kamil Chojnowski posted a fix for the same fault first:
+https://lore.kernel.org/r/20261030-ntfs3-resident-fixes-v1-5-7b6c857d4330@diath.net
+The cover letter says how the two differ.
+
+ fs/ntfs3/frecord.c | 41 +++++++++++++++++++++++++++++++++++++----
+ 1 file changed, 37 insertions(+), 4 deletions(-)
+
+diff --git a/fs/ntfs3/frecord.c b/fs/ntfs3/frecord.c
+index f1c4864dd826..2171e717f696 100644
+--- a/fs/ntfs3/frecord.c
++++ b/fs/ntfs3/frecord.c
+@@ -2988,7 +2988,7 @@ loff_t ni_seek_data_or_hole(struct ntfs_inode *ni, loff_t offset, bool data)
+ /*
+  * ni_write_parents
+  *
+- * Helper function for ntfs_file_fsync.
++ * Helper function for ntfs_file_fsync. The caller must not hold any ni_lock.
+  */
+ int ni_write_parents(struct ntfs_inode *ni, int sync)
+ {
+@@ -2997,11 +2997,36 @@ int ni_write_parents(struct ntfs_inode *ni, int sync)
+ 	struct ATTR_LIST_ENTRY *le = NULL;
+ 	struct ntfs_sb_info *sbi = ni->mi.sbi;
+ 	struct super_block *sb = sbi->sb;
++	struct inode **dirs = NULL;
++	u32 count = 0, n = 0, i;
+ 
+ 	if (!is_ni_base(ni))
+ 		return 0;
+ 
++	/*
++	 * ntfs_rename() changes the names, and locks a directory before the
++	 * file. Get the directories under the lock, write them without it.
++	 */
++	ni_lock(ni);
++
+ 	while ((attr = ni_find_attr(ni, attr, &le, ATTR_NAME, NULL, 0, NULL,
++				    NULL)))
++		count++;
++
++	if (count) {
++		dirs = kmalloc_array(count, sizeof(*dirs), GFP_NOFS);
++		if (!dirs) {
++			ni_unlock(ni);
++			return -ENOMEM;
++		}
++	}
++
++	attr = NULL;
++	le = NULL;
++
++	/* Never store more than the array can hold. */
++	while (n < count &&
++	       (attr = ni_find_attr(ni, attr, &le, ATTR_NAME, NULL, 0, NULL,
+ 				    NULL))) {
+ 		struct inode *dir;
+ 		struct ATTR_FILE_NAME *fname;
+@@ -3028,14 +3053,22 @@ int ni_write_parents(struct ntfs_inode *ni, int sync)
+ 			continue;
+ 		}
+ 
+-		if (!is_bad_inode(dir)) {
+-			int err2 = write_inode_now(dir, sync);
++		dirs[n++] = dir;
++	}
++
++	ni_unlock(ni);
++
++	for (i = 0; i < n; i++) {
++		if (!is_bad_inode(dirs[i])) {
++			int err2 = write_inode_now(dirs[i], sync);
++
+ 			if (!err)
+ 				err = err2;
+ 		}
+-		iput(dir);
++		iput(dirs[i]);
+ 	}
+ 
++	kfree(dirs);
+ 	return err;
+ }
+ 
+-- 
+2.56.1
+

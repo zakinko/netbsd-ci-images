@@ -1,0 +1,161 @@
+From: Richard Varone <rich.varone271@gmail.com>
+Subject: [PATCH 3/5] fs/ntfs3: wait for ni_lock when fsync() writes an inode
+Date: Wed, 23 Dec 2026 06:11:41 -0500
+Message-ID: <20261223111144.998658-4-rich.varone271@gmail.com>
+
+ni_write_inode() only tries to take ni_lock. When another task holds it,
+the inode is marked dirty again and 0 is returned, so fsync() reports
+success although the MFT record was not written. After a power cut the
+new size, the new cluster map or the contents of a small file are missing.
+This happens for ordinary files.
+
+Wait for the lock when the inode is written for data integrity: in fsync(),
+sync, the last iput() at unmount and the metadata commit for NFS. None of
+these holds a ni_lock. Two callers keep the trylock, because they can
+already hold one: ntfs_rename(), through ntfs_sync_inode(), holds the one
+of the same directory, and ntfs_set_state() can be called with the one of
+another inode.
+
+fdatasync() has the same problem, because it calls write_inode_now()
+without sync. The size and the cluster map are needed to read the data
+back, so always pass sync there. ntfs_file_fsync() waits for the block
+device afterwards anyway.
+
+Check for a bad inode after the lock is taken, because the inode can
+become bad while the task waits.
+
+Claude, an AI assistant, found the problem while it tested another change,
+and wrote the fix, the tests and this message.
+
+Fixes: 4342306f0f0d ("fs/ntfs3: Add file operations and implementation")
+Fixes: dcd9d6a47199 ("fs/ntfs3: fsync files by syncing parent inodes")
+Cc: stable@vger.kernel.org
+Signed-off-by: Richard Varone <rich.varone271@gmail.com>
+---
+ fs/ntfs3/file.c    |  3 ++-
+ fs/ntfs3/frecord.c | 19 +++++++++++++------
+ fs/ntfs3/fsntfs.c  |  2 +-
+ fs/ntfs3/inode.c   |  3 ++-
+ fs/ntfs3/ntfs_fs.h |  6 ++++--
+ fs/ntfs3/super.c   |  1 -
+ 6 files changed, 22 insertions(+), 12 deletions(-)
+
+diff --git a/fs/ntfs3/file.c b/fs/ntfs3/file.c
+index f72e8483a833..995c55e44cc3 100644
+--- a/fs/ntfs3/file.c
++++ b/fs/ntfs3/file.c
+@@ -1533,7 +1533,8 @@ int ntfs_file_fsync(struct file *file, loff_t start, loff_t end, int datasync)
+ 	if (ret)
+ 		return ret;
+ 
+-	ret = write_inode_now(inode, !datasync);
++	/* fdatasync() needs the size and the cluster map on disk as well. */
++	ret = write_inode_now(inode, 1);
+ 
+ 	if (!ret) {
+ 		ret = ni_write_parents(ntfs_i(inode), !datasync);
+diff --git a/fs/ntfs3/frecord.c b/fs/ntfs3/frecord.c
+index 16ac847de48d..f1c4864dd826 100644
+--- a/fs/ntfs3/frecord.c
++++ b/fs/ntfs3/frecord.c
+@@ -3168,8 +3168,11 @@ static bool ni_update_parent(struct ntfs_inode *ni, struct NTFS_DUP_INFO *dup,
+ 
+ /*
+  * ni_write_inode - Write MFT base record and all subrecords to disk.
++ *
++ * With @wait the caller must not hold any ni_lock. Without it the inode stays
++ * dirty when somebody else holds the lock, and nothing is written.
+  */
+-int ni_write_inode(struct inode *inode, int sync, const char *hint)
++int ni_write_inode(struct inode *inode, int sync, bool wait, const char *hint)
+ {
+ 	int err = 0, err2;
+ 	struct ntfs_inode *ni = ntfs_i(inode);
+@@ -3186,19 +3189,23 @@ int ni_write_inode(struct inode *inode, int sync, const char *hint)
+ 	if (!is_ni_base(ni))
+ 		return 0;
+ 
+-	/* Avoid any operation if inode is bad. */
+-	if (unlikely(is_bad_ni(ni)))
+-		return -EINVAL;
+-
+ 	if (unlikely(ntfs3_forced_shutdown(sb)))
+ 		return -EIO;
+ 
+-	if (!ni_trylock(ni)) {
++	if (wait) {
++		ni_lock(ni);
++	} else if (!ni_trylock(ni)) {
+ 		/* 'ni' is under modification, skip for now. */
+ 		mark_inode_dirty_sync(inode);
+ 		return 0;
+ 	}
+ 
++	/* Avoid any operation if inode is bad, maybe since we waited. */
++	if (unlikely(is_bad_ni(ni))) {
++		ni_unlock(ni);
++		return -EINVAL;
++	}
++
+ 	if (!ni->mi.mrec)
+ 		goto out;
+ 
+diff --git a/fs/ntfs3/fsntfs.c b/fs/ntfs3/fsntfs.c
+index b55311ccd229..9cfa0025eaa2 100644
+--- a/fs/ntfs3/fsntfs.c
++++ b/fs/ntfs3/fsntfs.c
+@@ -1017,7 +1017,7 @@ int ntfs_set_state(struct ntfs_sb_info *sbi, enum NTFS_DIRTY_FLAGS dirty)
+ 	/* verify(!ntfs_update_mftmirr()); */
+ 
+ 	/* write mft record on disk. */
+-	err = _ni_write_inode(&ni->vfs_inode, 1);
++	err = _ni_try_write_inode(&ni->vfs_inode, 1);
+ 
+ 	return err;
+ }
+diff --git a/fs/ntfs3/inode.c b/fs/ntfs3/inode.c
+index ba9fc0d9f0e0..57ae88ee25b4 100644
+--- a/fs/ntfs3/inode.c
++++ b/fs/ntfs3/inode.c
+@@ -1271,7 +1271,8 @@ int ntfs3_write_inode(struct inode *inode, struct writeback_control *wbc)
+ 
+ int ntfs_sync_inode(struct inode *inode)
+ {
+-	return _ni_write_inode(inode, 1);
++	/* ntfs_rename() holds the lock. */
++	return _ni_try_write_inode(inode, 1);
+ }
+ 
+ /*
+diff --git a/fs/ntfs3/ntfs_fs.h b/fs/ntfs3/ntfs_fs.h
+index 16e7eab3e16d..3bb9e06db0c7 100644
+--- a/fs/ntfs3/ntfs_fs.h
++++ b/fs/ntfs3/ntfs_fs.h
+@@ -618,8 +618,10 @@ struct ATTR_FILE_NAME *ni_fname_type(struct ntfs_inode *ni, u8 name_type,
+ int ni_new_attr_flags(struct ntfs_inode *ni, enum FILE_ATTRIBUTE new_fa);
+ enum REPARSE_SIGN ni_parse_reparse(struct ntfs_inode *ni, struct ATTRIB *attr,
+ 				   struct REPARSE_DATA_BUFFER *buffer);
+-int ni_write_inode(struct inode *inode, int sync, const char *hint);
+-#define _ni_write_inode(i, w) ni_write_inode(i, w, __func__)
++int ni_write_inode(struct inode *inode, int sync, bool wait, const char *hint);
++#define _ni_write_inode(i, w) ni_write_inode(i, w, w, __func__)
++/* For callers that may hold the ni_lock of this or of another inode. */
++#define _ni_try_write_inode(i, w) ni_write_inode(i, w, false, __func__)
+ int ni_read_folio_cmpr(struct ntfs_inode *ni, struct folio *folio);
+ int ni_decompress_file(struct ntfs_inode *ni);
+ int ni_read_frame(struct ntfs_inode *ni, u64 frame_vbo, struct page **pages,
+diff --git a/fs/ntfs3/super.c b/fs/ntfs3/super.c
+index 3a638d2503a7..171f6633d5c6 100644
+--- a/fs/ntfs3/super.c
++++ b/fs/ntfs3/super.c
+@@ -931,7 +931,6 @@ static struct dentry *ntfs_fh_to_parent(struct super_block *sb, struct fid *fid,
+ 				    ntfs_export_get_inode);
+ }
+ 
+-/* TODO: == ntfs_sync_inode */
+ static int ntfs_nfs_commit_metadata(struct inode *inode)
+ {
+ 	return _ni_write_inode(inode, 1);
+-- 
+2.56.1
+

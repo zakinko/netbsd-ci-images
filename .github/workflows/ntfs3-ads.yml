@@ -1,31 +1,51 @@
 name: ntfs3 の named stream の変更が disk に残るかを測る
 
 # ntfs3 master (6ad211033e3e) に次の kernel を建てて (KASAN と lockdep 付き)、
-# fs-probe/send/ntfs3-ads/ads.py を走らせる。
+# fs-probe/send/ntfs3-ads/ の ads.py と del.py を走らせる。
 #   base   何も当てない
-#   shao   Shawn Shao の "mark the base inode dirty after ADS unlink" だけ
-#   shaok  shao に Piyus Kedia の stream の直し 5 本
-#   fix    shao に fix/ の 3 本と、送付済みの "drop the mapping pairs" v2
-#   full   v2、Kedia、shao、fix/ の全部
-# full が残した volume は windows の job で chkdsk に掛ける。
+#   pre    Shawn Shao の unlink の直しと、Richard Varone の ni_lock の 1 本
+#   var    pre に Richard Varone の 5 本
+#   varv2  var に、送付済みの "drop the mapping pairs" v2
+#   free   var に free/ (消した stream の cluster を返す)
+#   all    varv2 に Piyus Kedia の 5 本と free/
+# compressed と sparse の stream は windows の job が作り、残った volume は
+# 最後にまた windows の chkdsk に掛ける。
 on:
   workflow_dispatch:
     inputs:
-      quick: { type: boolean, default: false, description: 'stream だけの stress を、inode を bad にした所の stack 付きで' }
+      kernels: { type: string, default: '["base","pre","var","varv2","free","all"]' }
+      sections: { type: string, default: '', description: '空なら全部。del.py の section 名を空白で区切る' }
 
 concurrency: { group: ntfs3-ads, cancel-in-progress: true }
 
 jobs:
-  linux:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 150
+  volumes:
+    runs-on: windows-2025
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - shell: pwsh
+        run: ./fs-probe/send/ntfs3-ads/mk.ps1 vol
+      - uses: actions/upload-artifact@v4
+        with: { name: ntfs3-ads-volumes, path: vol, retention-days: 7 }
+
+  linux:
+    needs: volumes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix: { k: '${{ fromJSON(inputs.kernels) }}' }
+    env: { K: '${{ matrix.k }}', SECTIONS: '${{ inputs.sections }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: ntfs3-ads-volumes, path: vol }
       - uses: actions/cache@v4
-        with: { path: ~/.cache/ccache, key: 'ntfs3-ads-ccache-${{ github.run_id }}', restore-keys: ntfs3-ads-ccache- }
+        with: { path: ~/.cache/ccache, key: 'ntfs3-ads-ccache-${{ matrix.k }}-${{ github.run_id }}', restore-keys: "ntfs3-ads-ccache-${{ matrix.k }}-\nntfs3-ads-ccache-" }
       - run: |
           sudo apt-get -q update
-          sudo apt-get -qy install virtme-ng qemu-system-x86 qemu-utils flex bison bc libelf-dev libssl-dev dwarves ntfs-3g attr psmisc ccache autoconf automake libtool pkg-config libgcrypt20-dev uuid-dev xfslibs-dev libaio-dev libacl1-dev libattr1-dev
+          sudo apt-get -qy install virtme-ng qemu-system-x86 qemu-utils flex bison bc libelf-dev libssl-dev dwarves ntfs-3g attr psmisc ccache autoconf automake libtool pkg-config libgcrypt20-dev uuid-dev xfslibs-dev libaio-dev libacl1-dev libattr1-dev dmsetup
           sudo chmod 666 /dev/kvm
           for i in 1 2 3 4; do git clone -q --depth 1 -b master https://github.com/Paragon-Software-Group/linux-ntfs3.git $HOME/linux && break; sleep 30; done
           [ $(git -C $HOME/linux rev-parse HEAD) = 6ad211033e3e31dbbc8c6c1b8a0949adc7ddf2e9 ]
@@ -35,77 +55,75 @@ jobs:
           (cd $HOME/np && ./autogen.sh && ./configure --disable-shared && make -j4) > $HOME/np.log 2>&1 || tail -20 $HOME/np.log
           c=$(find $HOME/np -name ntfsck -type f -perm -u+x | head -1); [ -n "$c" ] && sudo cp $c /usr/local/bin/ntfsck; ls -l /usr/local/bin
           git clone -q --depth 1 https://git.kernel.org/pub/scm/devel/sparse/sparse.git $HOME/sparse && make -s -C $HOME/sparse -j4 && sudo make -s -C $HOME/sparse PREFIX=/usr/local install
+          mkdir -p out
+          for v in vol/*.vhd; do
+            s=$(sfdisk -J $v | python3 -c 'import json, sys; p = json.load(sys.stdin)["partitiontable"]["partitions"][0]; print(p["start"], p["size"])'); echo "$v $s"
+            set -- $s; dd if=$v of=out/$(basename $v .vhd).raw bs=512 skip=$1 count=$2 conv=sparse status=none
+          done
       - name: 建てる
         run: |
           set -e
           D=$GITHUB_WORKSPACE/fs-probe/send/ntfs3-ads
           V2=$GITHUB_WORKSPACE/fs-probe/send/ntfs3-sashiko/v2/s03
-          export CCACHE_DIR=$HOME/.cache/ccache CCACHE_MAXSIZE=2G CCACHE_COMPILERCHECK=content
+          export CCACHE_DIR=$HOME/.cache/ccache CCACHE_MAXSIZE=1G CCACHE_COMPILERCHECK=content
           export KBUILD_BUILD_TIMESTAMP=2026-12-23 KBUILD_BUILD_USER=ci KBUILD_BUILD_HOST=ci
           mk() { command make CC='ccache gcc' "$@"; }
           cd $HOME/linux
           mk -s x86_64_defconfig kvm_guest.config
           scripts/config -e BLK_DEV_LOOP -e NLS_UTF8 -e NLS_ISO8859_1 -e VIRTIO_FS -e FUSE_FS -e OVERLAY_FS -e NET_9P -e NET_9P_VIRTIO -e 9P_FS -e TMPFS -e MAGIC_SYSRQ \
+            -e MD -e BLK_DEV_DM -e DM_LOG_WRITES -e DEBUG_FS -e FAULT_INJECTION -e FAILSLAB -e FAULT_INJECTION_DEBUG_FS \
             -d WERROR -d NTFS_FS -e NTFS3_FS -e NTFS3_LZX_XPRESS -e KASAN -e KASAN_GENERIC -d KASAN_INLINE -e KASAN_OUTLINE -e PROVE_LOCKING -e DEBUG_ATOMIC_SLEEP -e DETECT_HUNG_TASK
           mk -s olddefconfig
-          for c in NTFS3_FS KASAN PROVE_LOCKING DETECT_HUNG_TASK; do grep -q "^CONFIG_$c=y" .config; done
+          for c in NTFS3_FS KASAN PROVE_LOCKING DETECT_HUNG_TASK DM_LOG_WRITES FAILSLAB FAULT_INJECTION_DEBUG_FS; do grep -q "^CONFIG_$c=y" .config || { echo "no $c"; exit 1; }; done
           ap() { for f in "$@"; do patch -p1 -F0 -f -i $f < /dev/null > $HOME/pl || { cat $HOME/pl; echo "$f: failed"; exit 1; }; if grep -qiE 'fuzz|FAILED|reject' $HOME/pl; then cat $HOME/pl; exit 1; fi; echo "applied $(basename $f): $(grep -i offset $HOME/pl | tr '\n' ' ')"; done; }
-          bz() { mk -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-$1; echo "built $1"; }
-          rst() { git checkout -q fs; git status --short; }
           w() { touch fs/ntfs3/*.c; command make W=123 C=2 fs/ntfs3/ > $HOME/wl-$1 2>&1 || true; echo "$1: CHECK lines $(grep -c ' CHECK ' $HOME/wl-$1), CC lines $(grep -c ' CC ' $HOME/wl-$1)"; [ $(grep -c ' CC ' $HOME/wl-$1) -gt 10 ] || { tail -20 $HOME/wl-$1; exit 1; }; grep -E 'warning:|error:' $HOME/wl-$1 | sed -E 's/:[0-9]+(:[0-9]+)?:/:/' | sort > $HOME/ws-$1 || true; }
-          sparse --version
-          if [ "${{ inputs.quick }}" = true ]; then
-            sed -i '/^void ntfs_bad_inode/,/^}/s/^{/{\n\tdump_stack();/' fs/ntfs3/fsntfs.c; git diff | cat
-            ap $D/shao/*.patch $D/kedia/*.patch; bz shaok
-            ap $V2/*.patch $D/fix/*.patch; bz full; exit 0
-          fi
-          bz base; w base
-          prev=base
-          ap $D/shao/*.patch; bz shao
-          for p in $D/fix/*.patch; do ap $p; n=$(basename $p .patch | cut -c1-4); perl scripts/checkpatch.pl --strict $p || true; w $n; echo "== $n: new warnings against $prev"; comm -13 $HOME/ws-$prev $HOME/ws-$n; echo "=="; prev=$n; mk -s -j$(nproc) bzImage; done
-          ap $V2/*.patch; bz fix; rst
-          ap $D/shao/*.patch $D/kedia/*.patch; bz shaok; rst
-          ap $V2/*.patch $D/kedia/*.patch $D/shao/*.patch $D/fix/*.patch; bz full; rst
-          ccache -s | head -8
+          [ $K = base ] || ap $D/shao/*.patch $D/varone/pre/*.patch
+          case $K in base | pre) ;; *) ap $D/varone/series/*.patch;; esac
+          case $K in varv2 | all) ap $V2/*.patch;; esac
+          [ $K != all ] || ap $D/kedia/*.patch
+          case $K in free | all)
+            if [ $K = free ]; then mk -s prepare; mk -s -j$(nproc) fs/ntfs3/; w before; fi
+            ap $D/free/*.patch
+            if [ $K = free ]; then w after; echo "== new warnings"; comm -13 $HOME/ws-before $HOME/ws-after; echo "=="; for p in $D/free/*.patch; do perl scripts/checkpatch.pl --strict $p || true; done; fi;;
+          esac
+          mk -s -j$(nproc) bzImage; cp arch/x86/boot/bzImage $HOME/bz-$K; git diff --stat; ccache -s | head -8
       - name: 測る
         run: |
-          mkdir -p out; D=$PWD/fs-probe/send/ntfs3-ads
-          v() { k=$1 t=$2; shift 2; FSS=$HOME/xt/ltp/fsstress timeout $t vng --run $HOME/bz-$k --user root --memory 6G --cpus 4 --rwdir=$PWD/out -- env FSS=$HOME/xt/ltp/fsstress python3 -I $D/ads.py $PWD/out $k "$@" < /dev/null > out/console-$k-$1.log 2>&1 || echo "vng $k exit $?"; }
-          if [ "${{ inputs.quick }}" = true ]; then for k in shaok full; do v $k 1200 sonly stress; done; rm -f out/img-*.raw; tail -n +1 out/*.txt out/console*; exit 0; fi
-          for k in base shao fix full; do v $k 2000 newfile again unlink contend plain matrix; done
-          for k in shaok full; do v $k 1200 stress; done
-          v base 300 mkcrash
-          cat > $HOME/cr.sh <<'X'
-          exec python3 -I "$1/ads.py" "$2" "$3" "$4"
-          X
-          for k in base full; do
-            cp out/crash.raw $HOME/disk.raw
-            for s in crash1 crash2; do timeout 300 vng --run $HOME/bz-$k --user root --memory 4G --cpus 2 --disk $HOME/disk.raw --rwdir=$PWD/out -- sh $HOME/cr.sh $D $PWD/out $k $s < /dev/null > out/console-$k-$s.log 2>&1 || echo "vng $k $s exit $?"; done
-          done
-          rm -f out/crash.raw
+          D=$PWD/fs-probe/send/ntfs3-ads
+          v() { t=$1; shift; timeout $t vng --run $HOME/bz-$K --user root --memory 6G --cpus 4 --rwdir=$PWD/out -- env FSS=$HOME/xt/ltp/fsstress python3 -I $D/del.py $PWD/out $K "$@" < /dev/null > out/console-$K-$1.log 2>&1 || echo "vng $1 exit $?"; }
+          if [ -n "$SECTIONS" ]; then v 7000 $SECTIONS; else
+            v 1200 more newfile again unlink
+            v 900 contend
+            v 3000 matrix
+            v 600 plain
+            case $K in base | varv2) ;; *) v 2400 del; v 900 nomem; v 900 log;; esac
+            v 1500 sonly
+            v 900 stress
+          fi
+          rm -f out/win-*.raw
           mkdir vhd
-          for n in matrix stress; do
-            truncate -s $(($(stat -c %s out/img-$n-full.raw) + 2097152)) v.raw; echo 'type=7,start=2048' | sfdisk -q v.raw
-            dd if=out/img-$n-full.raw of=v.raw bs=1M seek=1 conv=notrunc,sparse status=none
-            qemu-img convert -f raw -O vpc -o subformat=fixed,force_size=on v.raw vhd/$n-links.vhd
+          for i in out/img-*-$K.raw out/left-*-$K.raw; do
+            [ -f $i ] || continue; case $K in free | all) ;; *) rm -f $i; continue;; esac
+            truncate -s $(($(stat -c %s $i) + 2097152)) v.raw; echo 'type=7,start=2048' | sfdisk -q v.raw
+            dd if=$i of=v.raw bs=1M seek=1 conv=notrunc,sparse status=none
+            qemu-img convert -f raw -O vpc -o subformat=fixed,force_size=on v.raw vhd/$(basename $i .raw).vhd; rm -f $i v.raw
           done
-          rm -f out/img-*.raw
           tail -n +1 out/*.txt
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: ntfs3-ads, path: out, retention-days: 30 }
+        with: { name: 'ntfs3-ads-${{ matrix.k }}', path: 'out/*.*', retention-days: 30 }
       - uses: actions/upload-artifact@v4
-        if: ${{ !inputs.quick }}
-        with: { name: ntfs3-ads-vhd, path: vhd, retention-days: 7 }
+        if: matrix.k == 'free' || matrix.k == 'all'
+        with: { name: 'ntfs3-ads-vhd-${{ matrix.k }}', path: vhd, retention-days: 7, if-no-files-found: ignore }
 
   windows:
     needs: linux
-    if: ${{ !inputs.quick }}
+    if: ${{ !cancelled() }}
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: ntfs3-ads-vhd, path: in }
+        with: { pattern: 'ntfs3-ads-vhd-*', path: in, merge-multiple: true }
       - shell: pwsh
         run: ./fs-probe/send/ntfs3-ads/chk.ps1 in
