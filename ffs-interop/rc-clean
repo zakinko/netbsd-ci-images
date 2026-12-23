@@ -14,7 +14,8 @@ mt() {	# label 引数...
 }
 um() { umount $1 > $F 2>&1; echo "T $2 umount exit $? $(tail -1 $F)"; dc "$2"; }
 data() { yes "$1" | head -c 65536 > /var/shm/d; }
-fillk() {	# dir: 中身が順番で決まる file を、data と inode だけ disk へ
+fillk() {	# dir: 中身が順番で決まる file を、data と inode だけ disk へ。
+	# 空きの表は後から書かれるので、sync を呼ばずに落とす。
 	mkdir $1/d; j=0
 	while [ $j -lt $NF ]; do data "k $j"; dd if=/var/shm/d of=$1/d/$j bs=64k oflag=creat,sync 2> /dev/null; j=$((j + 1)); done
 	echo "T $N files $(ls $1/d | wc -l) $(df -k $1 | tail -1)"
@@ -36,10 +37,10 @@ fs() {	# label 引数...
 	l=$1; shift; $B/fsck_ffs "$@" /dev/r$D > $F 2>&1; r=$?
 	echo "T $l fsck $* exit $r, DUP $(grep -c DUP $F), 行 $(grep -vcE '^\*\*|files,|^$' $F): $(grep -vE '^\*\* (Last|Phase)|^$' $F | head -3 | tr '\n' ';')"
 }
-k_c1() { newfs -I -O1 /dev/r$D > /dev/null 2>&1; mt $N /dev/$D $K && fillk $K; dc $N-end; }
-k_c2() { newfs -I -O2 /dev/r$D > /dev/null 2>&1; mt $N /dev/$D $K && fillk $K; dc $N-end; }
-k_cu() { newfs -I -O2 /dev/r$D > /dev/null 2>&1; mt $N -r /dev/$D $K; mt $N -u -o rw /dev/$D $K && fillk $K; dc $N-end; }
-k_cl() { newfs -I -O2 /dev/r$D > /dev/null 2>&1; mt $N -o log /dev/$D $K && fillk $K; dc $N-end; }
+k_c1() { newfs -I -O1 /dev/r$D > /dev/null 2>&1; mt $N /dev/$D $K; }
+k_c2() { newfs -I -O2 /dev/r$D > /dev/null 2>&1; mt $N /dev/$D $K; }
+k_cu() { newfs -I -O2 /dev/r$D > /dev/null 2>&1; mt $N -r /dev/$D $K; mt $N -u -o rw /dev/$D $K; }
+k_cl() { newfs -I -O2 /dev/r$D > /dev/null 2>&1; mt $N -o log /dev/$D $K; }
 ret() {	# 戻った image
 	dc $N; fs $N -p
 	mt $N /dev/$D /mnt || return; dmesg | grep -E "$D.*not clean|replay" | tail -2 | sed "s/^/T $N dmesg | /"
@@ -85,5 +86,8 @@ for N in $(cat /testnames); do
 	K=/k/$dn; mkdir -p $K; echo "T == $N"
 	case $M:$N in kill:*) k_$N ;; *:tn|*:uf|*:z?) t_$N ;; *) ret ;; esac
 done
-if [ $M = kill ]; then echo "T KILLME"; sleep 600; fi
+if [ $M = kill ]; then
+	sync; dn=0; for N in $(cat /testnames); do dn=$((dn + 1)); fillk /k/$dn; done
+	echo "T KILLME"; sleep 600
+fi
 echo "T END"; sync; halt -p
