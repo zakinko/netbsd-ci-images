@@ -14,5 +14,5 @@ if not re.search(r'db\{?\d*\}?>', o): print('no ddb:', o[-300:])
 else:
     print(say('set $maxoff=0'), say('bt')); p = say('ps', 12); print(p)
     for l in p.splitlines():
-        m = re.match(r'\s*(\d+)\s+.*\b(mount|mount_ffs|fsck_ffs|sync|umount|ioflush)\b', l)
+        m = re.match(r'\s*([1-9]\d*)\s+.*\b(biolock|tstile|fstrans\w*|vnode)\s*$', l)
         if m: print('--', l); print(say('bt/t 0t' + m.group(1)))

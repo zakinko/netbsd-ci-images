@@ -25,7 +25,7 @@ jobs:
         with: { name: open-nbsd, path: in, run-id: '${{ inputs.image_run }}', github-token: '${{ github.token }}' }
       - run: |
           sudo apt-get -q update; sudo apt-get -qy install qemu-system-x86 zstd
-          sudo chmod 666 /dev/kvm; find in -name '*.img' | xargs ls -l; mv "$(find in -name ns1.img)" linux.img
+          sudo chmod 666 /dev/kvm; gcc -O2 -o snapcheck $P/snapcheck.c; find in -name '*.img' | xargs ls -l; mv "$(find in -name ns1.img)" linux.img
       - run: |
           set +e
           . $P/bsdvm.sh; vm_get netbsd ${{ inputs.rel }}; vm_start
@@ -42,12 +42,13 @@ jobs:
               vm 'fsck_ffs -fn /dev/rvnd0d > o.txt 2>&1; echo "R   fsck -fn exit $?, $(wc -l < o.txt) lines"; grep -v "^$" o.txt | cut -c1-90 | sort | uniq -c | sort -rn | head -12' || echo "R   fsck -fn did not return"
               vm 'fsck_ffs -fy /dev/rvnd0d > o.txt 2>&1; echo "R   fsck -fy exit $?, $(wc -l < o.txt) lines"; fsck_ffs -fn /dev/rvnd0d > o.txt 2>&1; echo "R   again fsck -fn exit $?"' || echo "R   fsck -fy did not return"
             fi
-            vm 'mount /dev/vnd0d m; echo "R   mount exit $?"; ls -la m/.snap; echo x > m/new; sync; umount m; echo "R   umount exit $?"' || echo "R   mount did not return"
+            [ $w = mount ] || { vm 'gzip -1 < t.img' | gunzip > $c.fsck; ./snapcheck count $c.fsck; }
+            vm 'mount /dev/vnd0d m; echo "R   mount exit $?"; ls -la m/.snap; set -x; echo x > m/new; sync; mkdir m/newd; rm m/new; umount m; echo "R   umount exit $?"' || echo "R   mount did not return"
             VMT=40 vm 'dmesg | tail -4; ps -axlww | grep -E "UID|mount|fsck|sync|umount" | grep -v grep
-              for p in $(pgrep "mount|fsck|sync"); do echo "R   stack of $p"; echo "bt/t 0t$p" | crash 2>&1 | grep -v "^Crash\|^crash>$" | head -30; done' || echo "R   the machine does not answer"
+              for p in $(ps -axo pid,wchan | awk "/biolock|tstile|vnode|fstrans/ { print \$1 }"); do echo "R   stack of $p"; echo "bt/t 0t$p" | crash 2>&1 | grep -v "^Crash\|^crash>$" | head -30; done' || echo "R   the machine does not answer"
             printf 'chardev-send-break s0\n' | timeout 5 nc -q 2 127.0.0.1 4444 > /dev/null
             python3 $P/ddb.py; echo ---- serial; tail -c 2500 $VD/serial.log; kill -9 $VMPID; wait $VMPID; unset VMT
           done; done
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: nbsd-stop, path: '*.img', retention-days: 14 }
+        with: { name: nbsd-stop, path: "*.img\n*.fsck", retention-days: 14 }
