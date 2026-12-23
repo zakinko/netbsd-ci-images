@@ -377,7 +377,7 @@ def s_sonly():
 		try:
 			s_stress(None, r)
 		except SystemExit as e:
-			note('STOPPED: %s' % e); dmesg(); sh('umount -l %s' % M, True)
+			note('STOPPED: %s' % str(e)[:60]); dmesg('refus|dirty|KASAN|BUG|ntfs3', 6); sh('umount -l %s' % M, True)
 
 def s_stress(fss=os.environ.get('FSS'), seed=0):
 	note('## %s six processes that change streams of shared files' % ('fsstress, with' if fss else 'only'))
@@ -488,8 +488,9 @@ def main():
 		note('# %s %s kernel %s' % (s, kname, os.uname().release)); t0 = time.time()
 		try:
 			globals()['s_' + s]()
-		except SystemExit as e:
-			note('STOPPED: %s' % e); dmesg()
+		except (SystemExit, Exception) as e:
+			import traceback
+			note('STOPPED: %s' % traceback.format_exc()); dmesg()
 		note('END %d s' % (time.time() - t0)); log.close()
 		sh('umount -l %s; losetup -D' % M, True)
 

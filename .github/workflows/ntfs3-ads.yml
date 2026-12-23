@@ -7,13 +7,14 @@ name: ntfs3 の named stream の変更が disk に残るかを測る
 #   var    pre に Richard Varone の 5 本
 #   varv2  var に、送付済みの "drop the mapping pairs" v2
 #   free   var に free/ (消した stream の cluster を返す)
-#   all    varv2 に Piyus Kedia の 5 本と free/
+#   varx   var に varone-fixup/ (stream の writeback で本体の valid size を書かない)
+#   all    varx に v2、Piyus Kedia の 5 本、free/
 # compressed と sparse の stream は windows の job が作り、残った volume は
 # 最後にまた windows の chkdsk に掛ける。
 on:
   workflow_dispatch:
     inputs:
-      kernels: { type: string, default: '["base","pre","var","varv2","free","all"]' }
+      kernels: { type: string, default: '["base","pre","var","varv2","varx","free","all"]' }
       sections: { type: string, default: '', description: '空なら全部。del.py の section 名を空白で区切る' }
 
 concurrency: { group: ntfs3-ads, cancel-in-progress: true }
@@ -79,10 +80,11 @@ jobs:
           w() { touch fs/ntfs3/*.c; command make W=123 C=2 fs/ntfs3/ > $HOME/wl-$1 2>&1 || true; echo "$1: CHECK lines $(grep -c ' CHECK ' $HOME/wl-$1), CC lines $(grep -c ' CC ' $HOME/wl-$1)"; [ $(grep -c ' CC ' $HOME/wl-$1) -gt 10 ] || { tail -20 $HOME/wl-$1; exit 1; }; grep -E 'warning:|error:' $HOME/wl-$1 | sed -E 's/:[0-9]+(:[0-9]+)?:/:/' | sort > $HOME/ws-$1 || true; }
           [ $K = base ] || ap $D/shao/*.patch $D/varone/pre/*.patch
           case $K in base | pre) ;; *) ap $D/varone/series/*.patch;; esac
+          case $K in varx | all) ap $D/varone-fixup/*.patch;; esac
           case $K in varv2 | all) ap $V2/*.patch;; esac
           [ $K != all ] || ap $D/kedia/*.patch
           case $K in free | all)
-            if [ $K = free ]; then mk -s prepare; mk -s -j$(nproc) fs/ntfs3/; w before; fi
+            if [ $K = free ]; then mk -s prepare; mk -s -j$(nproc) fs/ntfs3/; w before; w before; fi
             ap $D/free/*.patch
             if [ $K = free ]; then w after; echo "== new warnings"; comm -13 $HOME/ws-before $HOME/ws-after; echo "=="; for p in $D/free/*.patch; do perl scripts/checkpatch.pl --strict $p || true; done; fi;;
           esac
@@ -92,7 +94,7 @@ jobs:
           D=$PWD/fs-probe/send/ntfs3-ads
           v() { t=$1; shift; timeout $t vng --run $HOME/bz-$K --user root --memory 6G --cpus 4 --rwdir=$PWD/out -- env FSS=$HOME/xt/ltp/fsstress python3 -I $D/del.py $PWD/out $K "$@" < /dev/null > out/console-$K-$1.log 2>&1 || echo "vng $1 exit $?"; }
           if [ -n "$SECTIONS" ]; then v 7000 $SECTIONS; else
-            v 1200 more newfile again unlink
+            v 2400 more newfile again unlink
             v 900 contend
             v 3000 matrix
             v 600 plain

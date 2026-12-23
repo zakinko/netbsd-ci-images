@@ -66,7 +66,7 @@ def st(img=IMG):
 	(f, l, t), m = state(img)
 	return 'in use but free %d, marked but unused %d, owned twice %d%s' % (f, l, t, ', volume dirty' if m.flags & 1 else '')
 
-def frag(p, q, n, opt='noprealloc'):
+def frag(p, q, n, opt='prealloc=0'):
 	"""Two streams that grow in turn, one cluster at a time."""
 	mnt(opt)
 	a = os.open(p, os.O_RDWR | os.O_CREAT); b = os.open(q, os.O_RDWR | os.O_CREAT)
@@ -125,7 +125,7 @@ def s_more():
 	def mmw(fd): mm(fd, 1 << 20, 500000, B[:5000])
 	for how in ('fsync', 'fdatasync', 'O_DSYNC', 'sync', 'drop_caches', 'remount'):
 		for nm, w in (('write', wr), ('mmap', mmw)):
-			fresh('64M'); mnt(); fd = os.open(M + '/f:s', os.O_RDWR | os.O_CREAT); pw(fd, A[:20000], 0); os.ftruncate(fd, 1 << 20)
+			fresh('64M'); mnt(); put(M + '/f', b'f'); fd = os.open(M + '/f:s', os.O_RDWR | os.O_CREAT); pw(fd, A[:20000], 0); os.ftruncate(fd, 1 << 20)
 			os.fsync(fd); os.close(fd); um(); mnt()
 			fd = os.open(M + '/f:s', os.O_RDWR | (os.O_DSYNC if how == 'O_DSYNC' else 0)); w(fd)
 			if how in ('fsync', 'fdatasync'):
@@ -175,7 +175,7 @@ def s_more():
 	s = os.open(M + '/g:s', os.O_RDWR); pw(s, B[:9000], 0); os.fsync(s); snap(); os.close(s); um()
 	note('  through d/f: %s; through g: %s' % (diff(B[:9000], cat(SNAP, 'd/f', 's')), diff(B[:9000], cat(SNAP, 'g', 's'))))
 	note('## a stream spread over several records')
-	fresh('64M'); frag(M + '/f:s', M + '/f:t', 1500); m = state()[1]
+	fresh('64M'); mnt(); put(M + '/f', b'f'); um(); frag(M + '/f:s', M + '/f:t', 1500); m = state()[1]
 	note('  %d records, %d runs; s %s, t %s; %s' % (m.recs, m.sruns, diff(want_frag(A, 1500), cat(IMG, 'f', 's')), diff(want_frag(B, 1500), cat(IMG, 'f', 't')), st()))
 	mnt(); fd = os.open(M + '/f:s', os.O_RDWR); pw(fd, B[:4096], 1500 * 4096); os.fsync(fd); snap()
 	note('  append and fsync(): %s' % diff(want_frag(A, 1500) + B[:4096], cat(SNAP, 'f', 's')))

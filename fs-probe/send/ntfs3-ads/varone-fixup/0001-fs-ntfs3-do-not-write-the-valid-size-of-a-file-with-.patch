@@ -1,0 +1,52 @@
+From 1751351bbb706e64ba3559cacd65c80c42cacb32 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Wed, 23 Dec 2026 22:25:13 +0900
+Subject: [PATCH] fs/ntfs3: do not write the valid size of a file with its
+ stream
+
+Writing back a stream also puts the valid size of the unnamed data in
+the record. The base inode's own dirty pages were not written then, so
+after a crash the file could show the old contents of its new clusters.
+
+Update only the valid size of the stream. The base inode is still dirty
+and its own writeback writes its data first.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ntfs3/frecord.c | 13 ++++++++++---
+ 1 file changed, 10 insertions(+), 3 deletions(-)
+
+diff --git a/fs/ntfs3/frecord.c b/fs/ntfs3/frecord.c
+index 96ec602..7123082 100644
+--- a/fs/ntfs3/frecord.c
++++ b/fs/ntfs3/frecord.c
+@@ -3278,6 +3278,15 @@ int ni_write_inode(struct inode *inode, int sync, bool wait, const char *hint)
+ 		bool modified = false;
+ 		struct timespec64 ts;
+ 
++		if (stream != ni) {
++			/*
++			 * The data of the base inode may not be written yet,
++			 * so leave its valid size to its own writeback.
++			 */
++			ni_update_stream_valid(stream);
++			goto update_list;
++		}
++
+ 		/* Update times in standard attribute. */
+ 		std = ni_std(ni);
+ 		if (!std) {
+@@ -3331,9 +3340,7 @@ int ni_write_inode(struct inode *inode, int sync, bool wait, const char *hint)
+ 				ni->ni_flags &= ~NI_FLAG_UPDATE_PARENT;
+ 		}
+ 
+-		if (stream != ni)
+-			ni_update_stream_valid(stream);
+-
++update_list:
+ 		/* Update attribute list. */
+ 		if (ni->attr_list.size && ni->attr_list.dirty) {
+ 			if (inode->i_ino != MFT_REC_MFT || sync) {
+-- 
+2.54.0 (Apple Git-157)
+
