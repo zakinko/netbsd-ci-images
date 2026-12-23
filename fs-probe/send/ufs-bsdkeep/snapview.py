@@ -1,6 +1,8 @@
 # Render the snapshots of two images block by block, as the BSDs do, and compare:
 #   snapview.py <before.img> <after.img>
 # An empty pointer means the block in its place, 1 and 2 a block that was not in use.
+# The indirect blocks of a snapshot are in its own view too, and change with every
+# copy; FreeBSD does not copy those either (ffs_copyonwrite(), "everything of our own").
 import struct, sys
 class FS:
     def __init__(s, fn):
@@ -23,8 +25,9 @@ class FS:
     def nums(s, o, n): return struct.unpack_from('<%d%s' % (n, 'q' if s.u2 else 'I'), s.d, o)
     def view(s, ino):
         o = s.iblk(ino) * s.fs + ino % s.ipg % s.inopb * s.isz
-        p = s.nums(o + (112 if s.u2 else 40), 15); out = list(p[:12]); n = s.bs // (8 if s.u2 else 4)
+        p = s.nums(o + (112 if s.u2 else 40), 15); out = list(p[:12]); s.own = set(); n = s.bs // (8 if s.u2 else 4)
         def rec(b, lv):
+            s.own.add(b // s.frag)
             for q in s.nums(b * s.fs, n):
                 if lv: rec(q, lv - 1) if q > 2 else None
                 else: out.append(q)
@@ -44,15 +47,16 @@ class FS:
 A, B = FS(sys.argv[1]), FS(sys.argv[2])
 print('R   snapshots', A.snaps, B.snaps); bad = 0
 for i in A.snaps:
-    va, vb = A.view(i), B.view(i); n = same = 0; own = {}
+    va, vb = A.view(i), B.view(i); n = same = mine = 0; own = {}
     for l, (p, q) in enumerate(zip(va, vb)):
         if q > 2: own[q] = own.get(q, 0) + 1
         x, y = A.blk(l, p), B.blk(l, q)
         if x == y: same += p != q; continue
+        if l in A.own: mine += 1; continue
         n += 1
         if n <= 8:
             k = [j for j in range(A.bs) if x[j] != y[j]]
             print(f'R     ino {i} block {l} pointer {p} -> {q}, {A.what(l)}: {len(k)} bytes differ, {k[0]}..{k[-1]}; {x[k[0]:k[0]+16].hex()} -> {y[k[0]:k[0]+16].hex()}')
     dup = sum(v > 1 for v in own.values()); bad += n + dup
-    print(f'R   snapshot {i}: {len(va)} blocks, {same} copied or taken since, {n} differ, {dup} pointers twice')
+    print(f'R   snapshot {i}: {len(va)} blocks, {same} copied or taken since, {n} differ, {mine} of its own indirect blocks changed, {dup} pointers twice')
 sys.exit(bad != 0)
