@@ -16,7 +16,8 @@ on:
       crash_run: { description: 'crash7-s2s のある ufs-bsdkeep の run', default: '51334369867' }
       prep_run: { description: 'kernel を作った run (空なら作る)', default: '' }
 
-concurrency: { group: ufs-open-${{ github.run_id }} }
+concurrency:
+  group: ufs-open-${{ github.run_id }}
 env: { P: fs-probe/send/ufs-bsdkeep }
 
 jobs:
@@ -80,6 +81,7 @@ jobs:
           sudo mkdir root/p; sudo cp $P/*.sh $P/*.py root/p/; sudo chmod +x root/p/init-near.sh; sudo du -sh root
           truncate -s 1G root.img; sudo mkfs.ext4 -q -d root root.img; sudo chown $(id -u) root.img
       - run: |
+          set +e
           for i in d2s d2; do for k in ${{ inputs.kernels }}; do for pg in 64 4; do
             cp --sparse=always k/$i.img t.img
             if [ $pg = 64 ]; then cp root.img r.img
@@ -106,6 +108,7 @@ jobs:
           sudo chmod 666 /dev/kvm; gunzip in/s*.gz; gcc -O2 -Wall -o snapcheck $P/snapcheck.c; mkdir log
           for i in s1 s1s s2 s2s; do echo "R $i"; ./snapcheck count in/$i.img; done
       - run: |
+          set +e
           n=0
           for k in ${{ inputs.kernels }}; do for i in s2s s1s s2 s1; do for w in inode meta free read all; do for e in stop heal; do
             case $i-$w in s2-inode|s2-read|s1-inode|s1-read|s1-all) continue ;; esac
@@ -159,6 +162,7 @@ jobs:
           for i in in/*.img; do echo "R $i"; python3 $P/ufsinfo.py sb $i; ./snapcheck count $i; done
       - name: 書く
         run: |
+          set +e
           mkdir -p out/img ck; cp --sparse=always in/*.img out/img/
           timeout 2400 vng -v --run k/bz-new --user root --memory 3G --cpus 4 --append kasan_multi_shot --rwdir=$PWD/out \
             -- env WORK=400 SEED=1 sh $P/guest.sh $PWD/out snap < /dev/null > log 2>&1 || true
@@ -200,6 +204,7 @@ jobs:
           time cp --sparse=always h.img before.img; df -h .
       - name: 書く
         run: |
+          set +e
           mkdir -p out; timeout 3000 vng -v --run k/bz-new --user root --memory 9G --cpus 4 --disk $PWD/h.img --rwdir=$PWD/out -- sh $P/huge.sh $PWD/out < /dev/null > log 2>&1 || true
           grep -aE '^S ' log; grep -aE -A20 'KASAN|WARNING: ' log | head -40; wc -l out/huge.sha
           python3 $P/ufsinfo.py ino h.img $(seq -f '/h%g/n/x' 0 299) | grep -oE 'h[0-9]+/n/x ino=[0-9]+|db0=[0-9]+' | paste - - | awk '{split($3, a, "="); if (a[2] > 4294967296) {n++; l = $0}} END {print "R new files above 2^32:", n, l}'
@@ -245,6 +250,7 @@ jobs:
           done; done
       - name: 止まる image
         run: |
+          set +e
           mkdir -p out/img; cp --sparse=always in/ns1.img out/img/
           timeout 900 vng -v --run k/bz-base --user root --memory 3G --cpus 4 --rwdir=$PWD/out -- env WORK=400 SEED=1 sh $P/guest.sh $PWD/out base < /dev/null > log 2>&1 || true
           cat out/base.txt; for i in in out/img; do python3 $P/ufsinfo.py sb $i/ns1.img; s=$(python3 $P/ufsinfo.py sb $i/ns1.img | sed 's/.*snap=\[\(.*\)\]/\1/;s/,//g'); python3 $P/ufsinfo.py raw $i/ns1.img $s; done
@@ -284,6 +290,7 @@ jobs:
           for i in all/crash*.gz; do gunzip -c $i > ck/linux-$(basename $i .gz); done; gunzip in/s2s.img.gz in/s2.img.gz; rm -rf all; ls ck
       - name: FreeBSD だけで書いて止める
         run: |
+          set +e
           . $P/bsdvm.sh; vm_get freebsd 15.0; vm_start; vm_put $P; vm_stop; cp $VD/freebsd-15.0.qcow2 $VD/keep
           for i in s2s s2; do for t in 5 7 9 11 13 15; do
             cp $VD/keep $VD/freebsd-15.0.qcow2; c=ck/fbsd$t-$i.img; cp --sparse=always in/$i.img $c; vm_start $PWD/$c
@@ -292,6 +299,7 @@ jobs:
           done; done; cp $VD/keep $VD/freebsd-15.0.qcow2
       - name: fsck
         run: |
+          set +e
           . $P/bsdvm.sh; OS=freebsd REL=15.0
           for i in ck/*.img; do echo "R before $i"; ./snapcheck count $i; done
           for r in 1 2 3; do
