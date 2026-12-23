@@ -74,6 +74,7 @@ jobs:
           fullmk) r fullmk32 32 fullmk -w 32 -B 131072; r fullmk64 32 fullmk -w 64 -B 131072 ;;
           create64) r create64 128 plain -w 64 -b 8192 -f 1024 ;;
           create64s) r create64s 128 plain -w 64 -b 512 -f 512 ;;
+          rw64) for i in 1 2 3; do r rw64-$i 128 rw -w 64; r rw64b-$i 96 rw -w 64 -b 65536 -f 8192; done ;;
           create32s) r create32s 128 plain -w 32 -b 512 -f 512 ;;
           esac; done
           # 番地を名前に

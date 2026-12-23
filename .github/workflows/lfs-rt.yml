@@ -31,7 +31,7 @@ jobs:
           gh release download ${{ inputs.tag }} -R $GITHUB_REPOSITORY -D res -p '*.img.gz'; gzip -d res/*.img.gz
           for i in res/*.img; do r $(basename $i .img) 0 rt; done
           # 番地を名前に
-          grep -aoE '^[a-z0-9]+-?[0-9]* make\| \?\(\) at ffffffff[0-9a-f]{8}' res/log | while read -r n m q at a; do
+          grep -aoE '^[-a-z0-9.]+ make\| \?\(\) at ffffffff[0-9a-f]{8}' res/log | while read -r n m q at a; do
             echo "$n $a $(awk -v a=$a '$1 > a { print p; exit } { p = $3 }' k/syms)"; done | tee res/trace
           gzip -1 res/*.img; ls -l res
       - uses: actions/upload-artifact@v4

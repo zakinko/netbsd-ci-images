@@ -13,7 +13,7 @@ if [ $M = ref ]; then
 	umount /mnt; say ref umount $?
 	exit 0
 fi
-if [ $K = rt ]; then
+rt() {
 	# 他の OS で書いた image: fsck、全読み、書き足し、fsck
 	fsck_lfs -n -f $R > $O/fsck1 2>&1; say fsck1 exit $?; grep -vE '^\*\*|^$' $O/fsck1 | head -8
 	mount -t lfs -r $B /mnt; say mount1 exit $?
@@ -28,11 +28,15 @@ if [ $K = rt ]; then
 	umount /mnt; say umount $?
 	fsck_lfs -n -f $R > $O/fsck 2>&1; say fsck exit $?; grep -vE '^\*\*|^$' $O/fsck | head -8
 	exit 0
-fi
+}
+[ $K = rt ] && rt
 newfs_lfs -F "$@" $R > $O/newfs 2>&1; say newfs exit $?
 tail -4 $O/newfs
 mount -t lfs $B /mnt; r=$?; say mount exit $r
 [ $r = 0 ] || exit 1
+if [ $K = rw ]; then	# 対照: NetBSD だけで作り、mount し直して rt と同じ事をする
+	mkdir /mnt/a; sh $HERE/content.sh /mnt/a > $O/content0.err 2>&1; say content0 $?; umount /mnt; say umount0 $?; rt
+fi
 case $K in
 churn)
 	# 満杯近くまで書いては消し、cleaner に segment を回させる
