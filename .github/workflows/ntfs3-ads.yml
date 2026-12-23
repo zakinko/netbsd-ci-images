@@ -10,6 +10,8 @@ name: ntfs3 の named stream の変更が disk に残るかを測る
 # full が残した volume は windows の job で chkdsk に掛ける。
 on:
   workflow_dispatch:
+    inputs:
+      quick: { type: boolean, default: false, description: 'stream だけの stress を、inode を bad にした所の stack 付きで' }
 
 concurrency: { group: ntfs3-ads, cancel-in-progress: true }
 
@@ -52,6 +54,11 @@ jobs:
           rst() { git checkout -q fs; git status --short; }
           w() { touch fs/ntfs3/*.c; command make W=123 C=2 fs/ntfs3/ > $HOME/wl-$1 2>&1 || true; echo "$1: CHECK lines $(grep -c ' CHECK ' $HOME/wl-$1), CC lines $(grep -c ' CC ' $HOME/wl-$1)"; [ $(grep -c ' CC ' $HOME/wl-$1) -gt 10 ] || { tail -20 $HOME/wl-$1; exit 1; }; grep -E 'warning:|error:' $HOME/wl-$1 | sed -E 's/:[0-9]+(:[0-9]+)?:/:/' | sort > $HOME/ws-$1 || true; }
           sparse --version
+          if [ "${{ inputs.quick }}" = true ]; then
+            sed -i '/^void ntfs_bad_inode/,/^}/s/^{/{\n\tdump_stack();/' fs/ntfs3/fsntfs.c; git diff | cat
+            ap $D/shao/*.patch $D/kedia/*.patch; bz shaok
+            ap $V2/*.patch $D/fix/*.patch; bz full; exit 0
+          fi
           bz base; w base
           prev=base
           ap $D/shao/*.patch; bz shao
@@ -64,6 +71,7 @@ jobs:
         run: |
           mkdir -p out; D=$PWD/fs-probe/send/ntfs3-ads
           v() { k=$1 t=$2; shift 2; FSS=$HOME/xt/ltp/fsstress timeout $t vng --run $HOME/bz-$k --user root --memory 6G --cpus 4 --rwdir=$PWD/out -- env FSS=$HOME/xt/ltp/fsstress python3 -I $D/ads.py $PWD/out $k "$@" < /dev/null > out/console-$k-$1.log 2>&1 || echo "vng $k exit $?"; }
+          if [ "${{ inputs.quick }}" = true ]; then for k in shaok full; do v $k 1200 sonly stress; done; rm -f out/img-*.raw; tail -n +1 out/*.txt out/console*; exit 0; fi
           for k in base shao fix full; do v $k 2000 newfile again unlink contend plain matrix; done
           for k in shaok full; do v $k 1200 stress; done
           v base 300 mkcrash
@@ -87,10 +95,12 @@ jobs:
         if: always()
         with: { name: ntfs3-ads, path: out, retention-days: 30 }
       - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.quick }}
         with: { name: ntfs3-ads-vhd, path: vhd, retention-days: 7 }
 
   windows:
     needs: linux
+    if: ${{ !inputs.quick }}
     runs-on: windows-2025
     timeout-minutes: 20
     steps:

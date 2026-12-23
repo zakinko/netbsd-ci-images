@@ -22,7 +22,7 @@ def sh(c, ok=False):
 		raise SystemExit('%s: %d %s %s' % (c, r.returncode, r.stdout, r.stderr))
 	return r
 
-def dmesg(pat='KASAN|BUG|WARNING|possible|deadlock|UBSAN|Oops|Call Trace| ntfs3\\(|ni_|al_|ntfs_', n=40):
+def dmesg(pat='KASAN|ntfs_bad_inode|CPU:|attr_|BUG|WARNING|possible|deadlock|UBSAN|Oops|Call Trace| ntfs3\\(|ni_|al_|ntfs_', n=40):
 	r = sh("dmesg | grep -E '%s' | grep -v 'is not supported' | head -%d; dmesg -C" % (pat, n), True)
 	for l in r.stdout.splitlines():
 		note('  dmesg: ' + l)
@@ -372,14 +372,17 @@ def s_unlink():
 	note('  f:s after umount: %s, f: %s' % (desc(cat(IMG, 'f', 's')), desc(cat(IMG, 'f', '')))); fsck(IMG, 'after')
 	dmesg()
 
+def s_sonly():
+	s_stress(None)
+
 def s_stress(fss=os.environ.get('FSS')):
-	note('## fsstress, with six processes that change streams of shared files')
-	fresh('512M'); mnt()
+	note('## %s six processes that change streams of shared files' % ('fsstress, with' if fss else 'only'))
+	fresh('2G'); mnt()
 	for i in range(8):
 		put('%s/f%d' % (M, i), b'%d' % i)
 	os.sync()
-	p = subprocess.Popen([fss, '-d', M + '/fss', '-n', '3000', '-p', '3', '-s', '1'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) if fss else None
-	kids, fails = [], 0
+	p = subprocess.Popen([fss, '-d', M + '/fss', '-n', '3000', '-p', '3', '-s', '1', '-f', 'resvsp=0', '-f', 'fallocate=0'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) if fss else None
+	kids = []
 	for k in range(6):
 		pid = os.fork()
 		if not pid:
