@@ -44,6 +44,7 @@ for z in *.img.zst; do
 	look $n.fsck2 "fsck after writing"
 	vnconfig -u vn0; rm -f /var/h2/x.img
 done
+echo "== kernel"; dmesg | grep -iE 'hammer2|chain|panic|CHECK' | sort | uniq -c | sort -rn | head -40
 if [ -f f.want.TEST ]; then
 	echo "== a volume and its copy, both mounted"	# job-craft.sh does the same on Linux
 	truncate -s 1G $W/a.img; newfs_hammer2 -L TEST $W/a.img > /dev/null || bad newfs
@@ -53,10 +54,11 @@ if [ -f f.want.TEST ]; then
 	mount_hammer2 /dev/vn1@TEST /mnt/b; echo only-in-b > /mnt/b/who; umount /mnt/b
 	mount_hammer2 /dev/vn0@TEST /mnt/a; echo only-in-a > /mnt/a/who; umount /mnt/a
 	mount_hammer2 /dev/vn0@TEST /mnt/a; echo "mount a: $?"; mount_hammer2 /dev/vn1@TEST /mnt/b; echo "mount b: $?"
-	echo "a says: $(cat /mnt/a/who 2>&1)   b says: $(cat /mnt/b/who 2>&1)"
-	echo written-to-a > /mnt/a/new; sync; echo "in b: $(cat /mnt/b/new 2>&1)"
-	umount /mnt/b; umount /mnt/a
-	for v in vn0 vn1; do mount_hammer2 /dev/$v@TEST /mnt/a; echo "alone, $v: $(cat /mnt/a/who 2>&1) / $(cat /mnt/a/new 2>&1)"; umount /mnt/a; done
+	# DragonFly 6.4.2 refuses the second mount as Linux does, and then the
+	# first one never answers.  A process stuck there cannot be killed, so
+	# this comes last and is left as it is.
+	cat /mnt/a/who > $W/who 2>&1 & c=$!
+	sleep 30; if kill -0 $c 2>/dev/null; then echo "reading a file of a: no answer in 30 seconds"
+	else echo "a says: $(cat $W/who)"; umount /mnt/b; umount /mnt/a; fi
 fi
-echo "== kernel"; dmesg | grep -iE 'hammer2|chain|panic|CHECK' | sort | uniq -c | sort -rn | head -40
 exit $rc
