@@ -9,8 +9,8 @@ for i in "$@"; do
 	mount -t $t $d /mnt > o.txt 2>&1; r=$?; echo "O $S $b mount exit $r $(tail -1 o.txt)"
 	if [ $r = 0 ]; then
 		mkdir /mnt/o; j=0; awk 'BEGIN { for (i = 0; i < 8192; i++) printf "other12\n" }' > o.d
-		while [ $j -lt 300 ]; do cp o.d /mnt/o/$j || break; j=$((j + 1)); done
-		sync; umount /mnt; echo "O $S $b wrote $j, umount $?"
+		while [ $j -lt 300 ]; do cp o.d /mnt/o/$j && cp o.d /mnt/d/o$j || break; j=$((j + 1)); done
+		sync; umount /mnt; echo "O $S $b wrote $j x 2, umount $?"
 	fi
 	sync; echo "O $S $b after $(./sbraw $i | grep -oE 'clean [0-9]+|flags 0x[0-9a-f]+' | tr '\n' ' ')"
 	if [ $S = FreeBSD ]; then mdconfig -d -u ${d#/dev/}; else vnconfig -u vnd0; fi

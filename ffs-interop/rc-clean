@@ -16,7 +16,7 @@ um() { umount $1 > $F 2>&1; echo "T $2 umount exit $? $(tail -1 $F)"; dc "$2"; }
 data() { yes "$1" | head -c 65536 > /var/shm/d; }
 fillk() {	# dir: 中身が順番で決まる file を、data と inode だけ disk へ
 	mkdir $1/d; j=0
-	while [ $j -lt $NF ]; do data "k $j"; dd if=/var/shm/d of=$1/d/$j bs=64k oflag=sync 2> /dev/null; j=$((j + 1)); done
+	while [ $j -lt $NF ]; do data "k $j"; dd if=/var/shm/d of=$1/d/$j bs=64k oflag=creat,sync 2> /dev/null; j=$((j + 1)); done
 	echo "T $N files $(ls $1/d | wc -l) $(df -k $1 | tail -1)"
 }
 cmpk() {	# label: 消えた物と、中身が違う物を数える
@@ -26,6 +26,11 @@ cmpk() {	# label: 消えた物と、中身が違う物を数える
 		j=$((j + 1))
 	done
 	echo "T $1 files $NF: damaged $bad, missing $gone"
+}
+cmpo() {	# 他の OS が書いた物
+	bad=0; n=0; awk 'BEGIN { for (i = 0; i < 8192; i++) printf "other12\n" }' > /var/shm/d
+	for i in /mnt/o/* /mnt/d/o*; do [ -f $i ] || continue; n=$((n + 1)); cmp -s /var/shm/d $i || bad=$((bad + 1)); done
+	echo "T $N other files $n: damaged $bad"
 }
 fs() {	# label 引数...
 	l=$1; shift; $B/fsck_ffs "$@" /dev/r$D > $F 2>&1; r=$?
@@ -38,7 +43,7 @@ k_cl() { newfs -I -O2 /dev/r$D > /dev/null 2>&1; mt $N -o log /dev/$D $K && fill
 ret() {	# 戻った image
 	dc $N; fs $N -p
 	mt $N /dev/$D /mnt || return; dmesg | grep -E "$D.*not clean|replay" | tail -2 | sed "s/^/T $N dmesg | /"
-	cmpk $N; echo "T $N other $(ls /mnt/o 2> /dev/null | wc -l)"; um /mnt $N
+	cmpk $N; cmpo; um /mnt $N
 	fs $N -n -f; fs $N -y -f; fs $N-2 -n -f
 	mt $N-2 -r /dev/$D /mnt && { cmpk $N-2; um /mnt $N-2; }
 }

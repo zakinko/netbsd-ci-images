@@ -35,8 +35,7 @@ jobs:
           LIM=300 sh ffs-interop/host.sh $v kill img/c1.img img/c2.img img/cu.img img/cl.img
           for n in c1 c2 cu cl; do echo "S killed $n $(./sbr img/$n.img)"; for o in n f o; do cp --sparse=always img/$n.img img/$n$o.img; done; rm img/$n.img; done
           sudo mv root r.raw /mnt/; mv in keep-in
-          sudo truncate -s 64m img/tn.img img/z0.img img/z2.img
-          mkdir f o x; mv img/*f.img f/; mv img/*o.img o/; mv img/* x/; ls -ls f o x
+          mkdir f o x; truncate -s 64m x/tn.img x/z0.img x/z2.img; mv img/*f.img f/; mv img/*o.img o/; mv img/* x/; ls -ls f o x
       - uses: vmactions/freebsd-vm@v1
         with: { release: "15.0", run: "sh ffs-interop/cleanos.sh f/*.img" }
       - uses: vmactions/openbsd-vm@v1
@@ -44,5 +43,5 @@ jobs:
       - name: NetBSD へ戻す
         run: |
           v=${{ matrix.v }}; sudo mv /mnt/root /mnt/r.raw .; rm -rf in; mv keep-in in
-          T=r1 LIM=600 sh ffs-interop/host.sh $v run x/*n.img f/*.img; T=r2 LIM=600 sh ffs-interop/host.sh $v run o/*.img
+          T=r1 LIM=600 sh ffs-interop/host.sh $v run x/c*n.img f/*.img; T=r2 LIM=600 sh ffs-interop/host.sh $v run o/*.img
           T=r3 LIM=300 sh ffs-interop/host.sh $v run x/tn.img x/z0.img x/z2.img
