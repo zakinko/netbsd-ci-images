@@ -1,0 +1,32 @@
+name: 途中で止めた image を FreeBSD の fsck に何度か掛ける
+
+# 手で回すだけ。一度の fsck -fy で終わらない image が、二度目で終わるかと、何が残ったかを見る。
+on:
+  workflow_dispatch:
+    inputs:
+      run: { description: 'ufs-bsdkeep の run', required: true }
+      img: { description: 'image の名前', default: 'crash7-s2s' }
+
+concurrency: { group: ufs-fsck-again, cancel-in-progress: true }
+
+jobs:
+  fsck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: bk-ckf, path: all, run-id: '${{ inputs.run }}', github-token: '${{ github.token }}' }
+      - run: mkdir ck; mv all/${{ inputs.img }}.img.gz ck/; rm -rf all
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15.0"
+          copyback: false
+          run: |
+            set +e
+            gunzip ck/*.gz; md=$(mdconfig -a -t vnode -f ck/${{ inputs.img }}.img)
+            for n in 1 2 3; do
+              fsck_ffs -fy /dev/$md > o.txt 2>&1; echo "R fsck -fy number $n: exit $?, $(wc -l < o.txt) lines"
+              [ $n = 1 ] && grep -E 'SNAP|snap|BLK|COPY|DUP|BAD|RERUN|PLEASE' o.txt | sort | uniq -c | sort -rn | head -20 | sed 's/^/R   /'
+              fsck_ffs -fn /dev/$md > o.txt 2>&1; echo "R then -fn: $(wc -l < o.txt) lines"; grep -vE '^$' o.txt | head -30 | sed 's/^/R   /'
+            done
+            true
