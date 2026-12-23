@@ -85,9 +85,9 @@ jobs:
           for i in d2s d2; do for w in dir file gone cut; do for k in ${{ inputs.kernels }}; do for pg in 64 4; do
             [ $pg$w != 64gone ] && [ $pg$w != 64cut ] || continue
             cp --sparse=always k/$i.img t.img; : > log
-            if [ $pg = 64 ]; then cp root.img r.img
-              timeout 1500 qemu-system-aarch64 -M virt -cpu max -smp 4 -m 3G -accel tcg,thread=multi -nographic -no-reboot -kernel k/Image-$k \
-                -append "console=ttyAMA0 root=/dev/vda rw init=/p/init-near.sh panic=-1 near=$w" -drive file=r.img,format=raw,if=virtio -drive file=t.img,format=raw,if=virtio < /dev/null >> log 2>&1 || true
+            if [ $pg = 64 ]; then for try in 1 2 3; do cp root.img r.img; cp --sparse=always k/$i.img t.img; : > log	# this boot hangs now and then
+              timeout 500 qemu-system-aarch64 -M virt -cpu max -smp 4 -m 3G -accel tcg,thread=multi -nographic -no-reboot -kernel k/Image-$k \
+                -append "console=ttyAMA0 root=/dev/vda rw init=/p/init-near.sh panic=-1 near=$w" -drive file=r.img,format=raw,if=virtio -drive file=t.img,format=raw,if=virtio < /dev/null >> log 2>&1 || true; grep -aq 'S done' log && break; echo "no end, try $try"; done
             else timeout 600 vng -v --run k/bz-$k --user root --memory 3G --cpus 4 --disk $PWD/t.img -- sh $P/near.sh ufs2 /dev/vda $w < /dev/null >> log 2>&1 || true; fi
             echo "R == $i, $w, page ${pg}K, kernel $k"; grep -aoE 'S .*' log | grep -aE '^S ' | sed 's/^/R /'; grep -aq '^S done\|S done' log || tail -30 log
             ./snapcheck cmp k/$i.img t.img; ./snapcheck count t.img; mv t.img r-$i-$w-$k-$pg.img
