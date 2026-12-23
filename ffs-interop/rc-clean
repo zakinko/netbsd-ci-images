@@ -35,11 +35,13 @@ cmpo() {	# 他の OS が書いた物
 }
 fs() {	# label 引数...
 	l=$1; shift; $B/fsck_ffs "$@" /dev/r$D > $F 2>&1; r=$?
+	sed "s/^/F $N $l $* | /" $F
 	echo "T $l fsck $* exit $r, DUP $(grep -c DUP $F), 行 $(grep -vcE '^\*\*|files,|^$' $F): $(grep -vE '^\*\* (Last|Phase)|^$' $F | head -3 | tr '\n' ';')"
 }
 k_c1() { newfs -I -O1 /dev/r$D > /dev/null 2>&1; mt $N /dev/$D $K; }
 k_c2() { newfs -I -O2 /dev/r$D > /dev/null 2>&1; mt $N /dev/$D $K; }
 k_cu() { newfs -I -O2 /dev/r$D > /dev/null 2>&1; mt $N -r /dev/$D $K; mt $N -u -o rw /dev/$D $K; }
+k_cm() { newfs -I -O1 /dev/r$D > /dev/null 2>&1; mt $N -o log /dev/$D $K; }
 k_cl() { newfs -I -O2 /dev/r$D > /dev/null 2>&1; mt $N -o log /dev/$D $K; }
 ret() {	# 戻った image
 	dc $N; fs $N -p
@@ -82,13 +84,19 @@ t_uf() {	# replay の要る log と、知らない flag (bit 16) を持つ物: �
 	a=$(dd if=/dev/r$D bs=1m 2> /dev/null | cksum); mt uf /dev/$D /mnt; dmesg | grep -E '/mnt.*replay|unknown' | tail -2 | sed 's/^/T uf dmesg | /'
 	b=$(dd if=/dev/r$D bs=1m 2> /dev/null | cksum); [ "$a" = "$b" ] && echo "T uf disk same" || echo "T uf disk CHANGED"
 }
+t_unc() {	# 他の OS が mount -f した物: 検査の前に読めるか、fsck -p で直るか
+	dc $N; mt $N-ro -r /dev/$D /mnt && um /mnt $N-ro; mt $N-rw /dev/$D /mnt && um /mnt $N-rw
+	dmesg | grep -E "unknown.*flags|$D.*not clean" | tail -2 | sed "s/^/T $N dmesg | /"
+	fs $N -p; dc $N-p; [ $r = 0 ] || { fs $N -y; dc $N-y; }
+	mt $N-2 /dev/$D /mnt && { cmpk $N; cmpo; um /mnt $N-2; }; fs $N -n -f
+}
 t_z0() { zz 000; }
 t_z2() { zz 002; }
 dn=0
 for N in $(cat /testnames); do
 	dn=$((dn + 1)); D=ld${dn}d; (cd /dev && [ -c rld${dn}d ] || sh MAKEDEV ld$dn > /dev/null 2>&1)
 	K=/k/$dn; mkdir -p $K; echo "T == $N"
-	case $M:$N in kill:*) k_$N ;; *:tn|*:uf|*:z?) t_$N ;; *) ret ;; esac
+	case $M:$N in kill:*) k_$N ;; *:tn|*:uf|*:z?) t_$N ;; *:[fo][12][ukpr]) t_unc ;; *) ret ;; esac
 done
 if [ $M = kill ]; then
 	dn=0; for N in $(cat /testnames); do dn=$((dn + 1)); data old; cp /var/shm/d /k/$dn/old; done

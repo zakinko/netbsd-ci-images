@@ -1,0 +1,97 @@
+#!/bin/sh
+# /etc/rc として走る (ffs-log)。log 付きで使っていて落ちた fs の、log を使うかの判定。
+# mode: back (kernel が先に見る)、backp (fsck_ffs -p が先)、loop (落とす時機を変えて
+# 何度も。版と回数は最後の disk の先頭)、mkroot (ld1 に ffs の root を作る)。
+PATH=/sbin:/bin:/usr/sbin:/usr/bin; export PATH
+mount -t ext2fs -u -o rw /dev/ld0d / 2>&1
+mount -t tmpfs tmpfs /var/shm
+mkdir -p /mnt /k
+M=$(cat /testmode); V=$(cat /testver); F=/var/shm/o; NF=300; IT=
+if [ $M = loop ]; then set -- $(dd if=/dev/rld1d count=1 2> /dev/null | head -1); V=$1; IT=$2; fi
+B=/$V; echo "T# $V $M $IT $(uname -rv | cut -c1-80)"
+st() { sync; echo "T $1 disk $($B/dumpfs -s /dev/r$D 2> /dev/null | grep -oE 'clean	0x[0-9a-f]*|wapbl' | tr '\n\t' '  ')"; }
+dm() { dmesg | tail -n +$((n0 + 1)) | grep -vE '^/k/|^ld|^$' | sed "s/^/T $1 dmesg | /"; n0=$(dmesg | wc -l); }
+mt() {	# label 引数...
+	l=$1; shift; mount -t ffs "$@" > $F 2>&1; r=$?; echo "T $l mount $* exit $r $(tail -1 $F)"; dm $l; st "$l"; return $r
+}
+um() { umount $1 > $F 2>&1; echo "T $2 umount exit $? $(tail -1 $F)"; st "$2"; }
+data() { yes "$1" | head -c 65536 > /var/shm/d; }
+fs() {	# label 引数...
+	l=$1; shift; $B/fsck_ffs "$@" /dev/r$D > $F 2>&1; r=$?
+	echo "T $l fsck $* exit $r"; head -40 $F | sed "s/^/T $l $* | /"; return $r
+}
+check() {	# NetBSD が落ちる前に書いた物と、他の OS が足した物
+	j=0; bad=0; gone=0; ob=0; og=0
+	while [ $j -lt $NF ]; do
+		if [ -f /mnt/d/$j ]; then data "k $j"; cmp -s /var/shm/d /mnt/d/$j || bad=$((bad + 1)); else gone=$((gone + 1)); fi
+		for f in /mnt/o/$j /mnt/d/o$j; do
+			if [ -f $f ]; then [ "$(cat $f 2> /dev/null)" = "o $j" ] || ob=$((ob + 1)); else og=$((og + 1)); fi
+		done
+		j=$((j + 1))
+	done
+	a=$(awk 'BEGIN { for (i = 0; i < 2457600; i++) printf "other12\n" }' | cksum)
+	b=$(dd if=/mnt/old bs=64k skip=1 2> /dev/null | cksum)
+	echo "T $1 own $NF: damaged $bad missing $gone; other's 600: damaged $ob missing $og; appended $(ls -l /mnt/old | awk '{ print $5 }') $([ "$a" = "$b" ] && echo same || echo DIFFERS)"
+}
+back() {
+	st $N; [ $M = backp ] && fs $N -p
+	if mt $N /dev/$D /mnt; then check $N; um /mnt $N
+	else
+		mt $N-r -r /dev/$D /mnt && { check $N-r; um /mnt $N-r; }
+		mt $N-fr -f -r /dev/$D /mnt && { mt $N-fru -u -o rw /dev/$D /mnt; um /mnt $N-fr; }
+		fs $N -p; mt $N-fixed /dev/$D /mnt && { check $N-fixed; um /mnt $N-fixed; }
+	fi
+	fs $N-full -n -f || { fs $N-full -y -f; }
+	mt $N-log -o log /dev/$D /mnt && { check $N-log; echo a > /mnt/a; um /mnt $N-log; fs $N-log -n -f; }
+}
+stress() {	# directory、scenario、device
+	j=0; k=${1:?}
+	while :; do
+		mkdir $k/x$j; for f in 1 2 3 4 5 6 7 8; do dd if=/dev/zero of=$k/x$j/$f bs=8k count=$f 2> /dev/null; done; mv $k/x$j $k/y$j
+		[ $j -gt 5 ] && rm -rf "${k:?}"/y$((j - 5))
+		case $2 in
+		sy) sync ;;
+		sw) mount -u -o nolog $k; echo a > $k/z$j; mount -u -o log $k ;;
+		ro) mount -u -r $k && mount -u -o rw,log $k ;;
+		um) umount $k && mount -t ffs -o log $3 $k ;;
+		sn) fssconfig -c fss0 $k $k/snap && { sleep 1; fssconfig -u fss0; rm -f "${k:?}"/snap; } ;;
+		dt) case $((j % 4)) in 0) a=-86400 ;; 1) a=86400 ;; 2) a=-2 ;; 3) a=2 ;; esac
+			date $(date -r $(($(date +%s) + a)) +%Y%m%d%H%M.%S) ;;
+		esac > /dev/null 2>&1
+		j=$((j + 1))
+	done
+}
+loop() {
+	O=-O2; [ $N = s1 ] && O=-O1; [ $N = be ] && O="-O2 -B be"
+	if [ $IT = 0 ]; then newfs -I $O /dev/r$D > /dev/null 2>&1
+	elif [ $((IT % 3)) = 1 ]; then $B/fsck_ffs -y /dev/r$D > $F 2>&1; r=$?; a=$(grep -iE 'another|replaying|INCONSIS|CORRUPT|BAD|CONTINUE' $F | head -3 | tr '\n' ';'); echo "L $V $IT $N fsck exit $r $a"
+	elif [ $((IT % 3)) = 2 ]; then $B/fsck_ffs -p /dev/r$D > $F 2>&1; echo "L $V $IT $N fsck-p exit $? $(tail -1 $F)"; fi
+	mount -t ffs -o log /dev/$D $K > $F 2>&1; r=$?; echo "L $V $IT $N mount exit $r $(tail -1 $F) $(dmesg | tail -n +$((n0 + 1)) | grep -E 'replay|another|not clean' | tr '\n' ';')"; n0=$(dmesg | wc -l)
+	if [ $((IT % 4)) = 3 ]; then umount $K; $B/fsck_ffs -n -f /dev/r$D > $F 2>&1; echo "L $V $IT $N full exit $? $(grep -vE '^\*\*|files,|^$' $F | head -2 | tr '\n' ';')"; mount -t ffs -o log /dev/$D $K; n0=$(dmesg | wc -l); fi
+	stress $K $N /dev/$D &
+}
+mkroot() {
+	newfs -I -O2 /dev/r$D > /dev/null 2>&1; mount -t ffs -o async /dev/$D /mnt
+	(cd / && pax -rw -pe bin sbin lib libexec usr etc var root rescue /mnt) 2>&1 | tail -3
+	cp /etc/rc.orig /mnt/etc/rc; cp $B/fsck_ffs /mnt/sbin/fsck_ffs; cd /mnt; mkdir -p dev proc kern tmp mnt d
+	cp /dev/MAKEDEV* dev; (cd dev && sh MAKEDEV all) > /dev/null 2>&1
+	echo "/dev/ld0d / ffs rw,log 1 1" > etc/fstab
+	printf '%s\n' rc_configured=YES no_swap=YES postfix=NO sshd=NO dhcpcd=NO ntpd=NO inetd=NO cron=NO syslogd=NO makemandb=NO certctl_init=NO >> etc/rc.conf
+	cat > etc/rc.local <<-'X'
+	echo "T MULTIUSER $(uname -v | cut -c1-60) $(mount | head -1)"
+	echo "T others files $(ls /o 2> /dev/null | wc -l) $(ls -l /old 2> /dev/null)"
+	if [ -f /once ]; then echo "T END"; sync; halt -p; fi
+	echo a > /once; echo b > /old; sync; i=0; while [ $i -lt 300 ]; do echo $i > /d/$i; i=$((i + 1)); done; sync
+	while [ $i -lt 3000 ]; do echo $i > /d/$i; i=$((i + 1)); done; echo "T KILLME"; sleep 600
+	X
+	ls -l dev/console dev/ld0d sbin/init | sed 's/^/T root | /'; cd /; umount /mnt; echo "T mkroot umount $?"
+}
+n0=$(dmesg | wc -l); dn=0; [ $M = loop ] && dn=1
+(cd /dev && sh MAKEDEV fss) > /dev/null 2>&1
+for N in $(cat /testnames); do
+	dn=$((dn + 1)); D=ld${dn}d; (cd /dev && [ -c rld${dn}d ] || sh MAKEDEV ld$dn > /dev/null 2>&1)
+	K=/k/$dn; mkdir -p $K; [ $M = loop ] || echo "T == $N"
+	case $M in loop) loop ;; mkroot) mkroot ;; *) back ;; esac
+done
+if [ $M = loop ]; then echo "T KILLME"; sleep 600; fi
+echo "T END"; sync; halt -p

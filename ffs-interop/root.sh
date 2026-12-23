@@ -5,4 +5,4 @@ for s in base etc; do curl --retry 8 --retry-all-errors --retry-delay 30 -sSfL $
 for v in "$@"; do
 	sudo mkdir -p root/$v; for p in in/$v/*; do [ ${p##*/} = netbsd ] || sudo cp -R $p root/$v/; done; sudo chmod -R a+rx root/$v
 done
-sudo cp ffs-interop/rc root/etc/rc
+sudo cp root/etc/rc root/etc/rc.orig; sudo cp ffs-interop/rc root/etc/rc

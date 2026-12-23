@@ -1,0 +1,282 @@
+name: trunk で mount 中の fs_clean と古い log (ffs-clean-trunk)
+# NetBSD の trunk (ctl) と、直しを一つ (v1)、二つ (v2) 足した物を比べる。ctl は
+# branch の 2 個前、v1 は 1 個前、v2 は branch。set が clean なら log 無しの
+# mount 中に書く値 (v1) と FS_UNCLEAN (v2)、log なら log より後に他の OS が書いた fs。
+on:
+  workflow_dispatch:
+    inputs:
+      branch: { description: '試す branch', type: string, required: true }
+      set: { description: 'clean か log', type: choice, options: [clean, log], required: true }
+      toolskey: { description: '道具の cache の鍵の commit', type: string, default: 'b272467e2d987ddace97a4ac0fdd2d3c9ff529d7' }
+      build_run: { description: '建てた run (空なら建てる)', type: string, default: '' }
+      atf: { description: 'ATF も回す', type: boolean, default: true }
+      run: { description: '落とす試験も回す', type: boolean, default: true }
+permissions: { contents: read, actions: read }
+concurrency: { group: 'ffs-clean-trunk-${{ inputs.branch }}', cancel-in-progress: true }
+jobs:
+  build:
+    if: inputs.build_run == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - run: |
+          sudo apt-get -q update; sudo apt-get -qy install zlib1g-dev
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          git clone -q --filter=blob:none --single-branch -b ${{ inputs.branch }} https://github.com/zakinko/NetBSD-src.git $HOME/src
+          git -C $HOME/src log -3 --format='%H %cd %s'
+          git -C $HOME/src fetch -q --filter=blob:none --depth=1 origin ${{ inputs.toolskey }}
+      - uses: actions/cache/restore@v4
+        id: tools
+        with: { path: ~/tools, key: 'netbsd-tools-gcc-amd64-ck-${{ inputs.toolskey }}' }
+      - name: 道具
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          cd $HOME/src; git checkout -q ${{ inputs.toolskey }}
+          ./build.sh -U -u -m amd64 -j4 -O $HOME/obj -T $HOME/tools -D $HOME/dest tools > $HOME/tools.log 2>&1 || { tail -60 $HOME/tools.log; exit 1; }
+      - uses: actions/cache/save@v4
+        if: steps.tools.outputs.cache-hit != 'true'
+        with: { path: ~/tools, key: 'netbsd-tools-gcc-amd64-ck-${{ inputs.toolskey }}' }
+      - name: ctl と v1 と v2
+        run: |
+          cd $HOME/src; DEST=$HOME/dest; mkdir -p $DEST $GITHUB_WORKSPACE/out
+          for SNAP in $(curl --retry 8 --retry-all-errors --retry-delay 30 -fsSL https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/ | grep -oE '20[0-9]{12}Z' | sort -ur); do
+            curl -fsI https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/$SNAP/amd64/binary/sets/tests.tar.xz >/dev/null 2>&1 && break
+          done
+          echo $SNAP | tee $GITHUB_WORKSPACE/out/snap
+          for s in base comp; do curl --retry 8 --retry-all-errors --retry-delay 30 -sSfL https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/$SNAP/amd64/binary/sets/$s.tar.xz | tar -xJf - -C $DEST; done
+          chmod -R u+w $DEST/usr/include; rc=0; M=$HOME/tools/bin/nbmake-amd64
+          norm() { grep -E 'warning:' $1 | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort | uniq -c; }
+          X="-O2 -Wall -Wextra -Wshadow -Wcast-qual -Wconversion -Wsign-compare -Wmissing-prototypes -Wstrict-prototypes -Wpointer-arith -Wformat=2 -Wundef"
+          for v in ctl v1 v2; do
+            case $v in ctl) git checkout -q ${{ inputs.branch }}~2 ;; v1) git checkout -q ${{ inputs.branch }}~1 ;; v2) git checkout -q ${{ inputs.branch }} ;; esac
+            git log -1 --format="$v %H %s"; D=$GITHUB_WORKSPACE/out/$v; mkdir -p $D
+            printf 'include "arch/amd64/conf/GENERIC"\nno options WAPBL\n' > sys/arch/amd64/conf/NOWAPBL
+            for k in GENERIC NOWAPBL; do
+              ./build.sh -U -u -V BUILDID= -m amd64 -j4 -O $HOME/obj.$v -T $HOME/tools -D $HOME/dest kernel=$k > $HOME/k.log 2>&1 || { grep -E 'error' $HOME/k.log | head -20; tail -30 $HOME/k.log; exit 1; }
+              norm $HOME/k.log > $HOME/kw.$k.$v; echo "KERNEL $v $k built with -Werror, warnings $(wc -l < $HOME/kw.$k.$v)"
+              C=$HOME/obj.$v/sys/arch/amd64/compile/$k
+              if [ $k = GENERIC ]; then
+                cp $C/netbsd $D/; : > $HOME/x.log
+                for o in ffs_vfsops ffs_snapshot ffs_wapbl ffs_bswap vfs_wapbl; do mv $C/$o.o $C/$o.o.was; (cd $C && $M NOGCCERROR=yes COPTS="$X" $o.o) >> $HOME/x.log 2>&1 || tail -5 $HOME/x.log; done
+                norm $HOME/x.log > $HOME/xw.$v; echo "EXTRA $v kernel objects $(cd $C; ls ffs_vfsops.o ffs_snapshot.o ffs_wapbl.o ffs_bswap.o vfs_wapbl.o | wc -l), warnings $(wc -l < $HOME/xw.$v)"
+              fi
+            done
+            rm -rf $HOME/obj.$v/sys/arch/amd64/compile; git clean -fdxq sbin usr.sbin distrib sys/rump sys/modules
+            cp -f sys/ufs/ufs/*.h $DEST/usr/include/ufs/ufs/; cp -f sys/ufs/ffs/*.h $DEST/usr/include/ufs/ffs/
+            for h in wapbl.h wapbl_replay.h; do [ ! -f $DEST/usr/include/sys/$h ] || cp -f sys/sys/$h $DEST/usr/include/sys/; done
+            touch $HOME/stamp.$v; sleep 1
+            for d in sbin/fsck_ffs sbin/fsdb sbin/tunefs sbin/resize_ffs sbin/fsirand usr.sbin/dumpfs sbin/newfs usr.sbin/makefs sys/rump/librump/rumpvfs sys/rump/fs/lib/libffs sys/modules/ffs distrib/utils/x_fsck_ffs; do
+              r=0; (cd $d && $M -j4 MKMAN=no dependall) > $HOME/l 2>&1 || r=$?
+              grep -E 'warning:|error:' $HOME/l | sort -u || true
+              [ $r = 0 ] || { grep -vE '^\s|^---|^#' $HOME/l | tail -25 | cut -c1-300; rc=1; }
+              echo "BUILD $v $d exit $r"
+            done
+            for b in sbin/fsck_ffs sbin/fsdb sbin/tunefs sbin/resize_ffs sbin/fsirand usr.sbin/dumpfs; do
+              f=$(find $b $HOME/obj.$v -path "*$b/*" -name $(basename $b) -type f -perm -u+x -newer $HOME/stamp.$v 2>/dev/null | head -1); [ -n "$f" ] || { echo "no $b"; exit 1; }; cp $f $D/
+            done
+            for l in fs/lib/libffs:librumpfs_ffs librump/rumpvfs:librumpvfs; do
+              cp $(find sys/rump/${l%:*} $HOME/obj.$v -name "${l#*:}.so.*[0-9]" -type f -newer $HOME/stamp.$v | head -1) $D/${l#*:}.so
+            done
+            f=$(find sbin/fsck_ffs $HOME/obj.$v -path '*sbin/fsck_ffs/*' -name utilities.o | head -1); o=$(dirname $f); for x in utilities setup wapbl; do mv $o/$x.o $o/$x.o.was; done
+            (cd sbin/fsck_ffs && $M MKMAN=no NOGCCERROR=yes COPTS="$X" utilities.o setup.o wapbl.o) > $HOME/x.log 2>&1 || tail -5 $HOME/x.log
+            norm $HOME/x.log > $HOME/uw.$v; echo "EXTRA $v fsck_ffs warnings $(wc -l < $HOME/uw.$v)"
+            if [ $v != ctl ]; then for w in kw.GENERIC kw.NOWAPBL xw uw; do echo "NEW $v $w: $(comm -13 $HOME/$w.ctl $HOME/$w.$v | wc -l)"; comm -13 $HOME/$w.ctl $HOME/$w.$v; done; fi
+            sha256sum $D/*
+          done
+          exit $rc
+      - uses: actions/upload-artifact@v4
+        with: { name: clean-trunk-build, path: out, if-no-files-found: error, retention-days: 14 }
+
+  clean:
+    needs: build
+    if: ${{ !cancelled() && inputs.run && inputs.set == 'clean' && (needs.build.result == 'success' || inputs.build_run != '') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    strategy: { fail-fast: false, matrix: { v: [ctl, v1, v2] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: clean-trunk-build, path: in, run-id: '${{ inputs.build_run || github.run_id }}', github-token: '${{ github.token }}' }
+      - name: 用意と、書いている途中で落とす
+        run: |
+          sudo apt-get -q update > /dev/null; sudo apt-get -qy install qemu-system-x86 e2fsprogs > /dev/null; sudo chmod 666 /dev/kvm
+          v=${{ matrix.v }}; sh ffs-interop/root.sh $v
+          sudo cp ffs-interop/rc-clean root/etc/rc; cc -o sbr ffs-interop/sbraw.c
+          mkdir img; for n in c1 c2 cu cl; do truncate -s 256m img/$n.img; done
+          LIM=300 sh ffs-interop/host.sh $v kill img/c1.img img/c2.img img/cu.img img/cl.img
+          mkdir k; for n in c1 c2; do gzip -1c img/$n.img > k/$n.img.gz; done
+          for n in c1 c2 cu cl; do echo "S killed $n $(./sbr img/$n.img)"; for o in n f o; do cp --sparse=always img/$n.img img/$n$o.img; done; mv img/$n.img k/$n.raw; done
+          sudo mv root r.raw /mnt/; mv in keep-in
+          mkdir f o x; truncate -s 64m x/tn.img x/z0.img x/z2.img; mv img/*f.img f/; mv img/*o.img o/; mv img/* x/; ls -ls f o x; rm k/*.raw
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'killed-${{ matrix.v }}', path: "k", retention-days: 90 }
+      - uses: vmactions/freebsd-vm@v1
+        with: { release: "15.0", run: "sh ffs-interop/cleanos.sh append f/*.img 2>&1 | tee o-freebsd.log" }
+      - uses: vmactions/openbsd-vm@v1
+        with: { release: "8.0", run: "sh ffs-interop/cleanos.sh append o/*.img 2>&1 | tee o-openbsd.log" }
+      - name: NetBSD へ戻す
+        run: |
+          v=${{ matrix.v }}; sudo mv /mnt/root /mnt/r.raw .; mv keep-in in
+          T=r1 LIM=600 sh ffs-interop/host.sh $v run x/c*n.img f/*.img; T=r2 LIM=600 sh ffs-interop/host.sh $v run o/*.img
+          T=r3 LIM=300 sh ffs-interop/host.sh $v run x/tn.img x/z0.img x/z2.img
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'clean-log-${{ matrix.v }}', path: "c-*.log\no-*.log", retention-days: 90 }
+
+  # 落ちた fs を、他の OS が mount -f で使った後。src の z は、ctl の image の fs_clean を
+  # 0 にした物 (直しが無くても、fsck をせずに rw で使うと disk は 0 になる)。
+  unclean:
+    needs: clean
+    if: ${{ !cancelled() && inputs.run && inputs.set == 'clean' && needs.clean.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    strategy: { fail-fast: false, matrix: { s: [ctl, z, v1] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: clean-trunk-build, path: keep-in, run-id: '${{ inputs.build_run || github.run_id }}', github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@v4
+        with: { name: "killed-${{ matrix.s == 'v1' && 'v1' || 'ctl' }}", path: k }
+      - run: |
+          gunzip k/*.gz; mkdir f o
+          if [ ${{ matrix.s }} = z ]; then
+            printf '\0' | dd of=k/c1.img bs=1 seek=$((8192 + 209)) conv=notrunc; printf '\0' | dd of=k/c2.img bs=1 seek=$((65536 + 209)) conv=notrunc
+          fi
+          for n in 1 2; do for m in u k p r; do cp --sparse=always k/c$n.img f/f$n$m.img; cp --sparse=always k/c$n.img o/o$n$m.img; done; done; rm -r k
+      - uses: vmactions/freebsd-vm@v1
+        with: { release: "15.0", run: "sh ffs-interop/fbunc.sh f/*.img 2>&1 | tee u-freebsd.log" }
+      - uses: vmactions/openbsd-vm@v1
+        with: { release: "8.0", run: "sh ffs-interop/fbunc.sh o/*.img 2>&1 | tee u-openbsd.log" }
+      - name: NetBSD へ戻す
+        run: |
+          sudo apt-get -q update > /dev/null; sudo apt-get -qy install qemu-system-x86 e2fsprogs > /dev/null; sudo chmod 666 /dev/kvm
+          mv keep-in in; s=${{ matrix.s }}; [ $s = v1 ] && w=v1 || w=ctl
+          sh ffs-interop/root.sh $w v2; sudo cp ffs-interop/rc-clean root/etc/rc
+          for v in $w v2; do for o in f o; do
+            mkdir -p t-$v-$o; for i in $o/*.img; do cp --sparse=always $i t-$v-$o/; done
+            echo "#### from $s, back to $v"; T=$s-$o LIM=600 sh ffs-interop/host.sh $v run t-$v-$o/*.img
+          done; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'unclean-log-${{ matrix.s }}', path: "c-*.log\nu-*.log", retention-days: 90 }
+
+  # log 付きで使っていて落ちた fs (src の kernel) を、他の OS が使った後
+  stale:
+    needs: build
+    if: ${{ !cancelled() && inputs.run && inputs.set == 'log' && (needs.build.result == 'success' || inputs.build_run != '') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy: { fail-fast: false, matrix: { s: [ctl, v2], os: [freebsd, openbsd, none] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: clean-trunk-build, path: in, run-id: '${{ inputs.build_run || github.run_id }}', github-token: '${{ github.token }}' }
+      - name: 用意と、書いている途中で落とす
+        run: |
+          sudo apt-get -q update > /dev/null; sudo apt-get -qy install qemu-system-x86 e2fsprogs > /dev/null; sudo chmod 666 /dev/kvm
+          s=${{ matrix.s }}; sh ffs-interop/root.sh ctl v1 v2
+          sudo cp ffs-interop/rc-clean root/etc/rc; cc -o sbr ffs-interop/sbraw.c
+          mkdir img o; truncate -s 160m img/cl.img img/cm.img
+          LIM=300 sh ffs-interop/host.sh $s kill img/cm.img img/cl.img
+          for n in cm cl; do echo "S killed $n $(./sbr img/$n.img)"; done
+          if [ ${{ matrix.os }} = none ]; then
+            for m in n jt jc j0 ti cl fl lg; do cp --sparse=always img/cl.img o/l2$m.img; [ $m = n ] || python3 ffs-interop/poke.py o/l2$m.img $m; done; cp --sparse=always img/cm.img o/l1n.img
+          else for m in w k e r f; do cp --sparse=always img/cm.img o/l1$m.img; cp --sparse=always img/cl.img o/l2$m.img; done; fi
+          sudo mv root r.raw img /mnt/; mv in keep-in; ls -ls o
+      - if: matrix.os == 'freebsd'
+        uses: vmactions/freebsd-vm@v1
+        with: { release: "15.0", run: "sh ffs-interop/otherlog.sh o/*.img 2>&1 | tee l-freebsd.log" }
+      - if: matrix.os == 'openbsd'
+        uses: vmactions/openbsd-vm@v1
+        with: { release: "8.0", run: "sh ffs-interop/otherlog.sh o/*.img 2>&1 | tee l-openbsd.log" }
+      - name: NetBSD へ戻す
+        run: |
+          sudo mv /mnt/root .; mv keep-in in; sudo cp ffs-interop/rc-log root/etc/rc; s=${{ matrix.s }}; o=${{ matrix.os }}
+          [ $o = none ] && L="ctl v1 v2" || L="ctl v2"
+          for v in $L; do for m in back backp; do
+            mkdir -p t; for i in o/*.img; do cp --sparse=always $i t/; done
+            echo "#### killed in $s, used by $o, back to $v, $m"; T=$s-$o LIM=900 sh ffs-interop/host.sh $v $m t/*.img
+          done; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'stale-log-${{ matrix.s }}-${{ matrix.os }}', path: "c-*.log\nl-*.log", retention-days: 90 }
+
+  # NetBSD だけで使った disk を取り違えないか: 落とす時機を変えて何度も
+  loop:
+    needs: build
+    if: ${{ !cancelled() && inputs.run && inputs.set == 'log' && (needs.build.result == 'success' || inputs.build_run != '') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: clean-trunk-build, path: in, run-id: '${{ inputs.build_run || github.run_id }}', github-token: '${{ github.token }}' }
+      - run: |
+          sudo apt-get -q update > /dev/null; sudo apt-get -qy install qemu-system-x86 e2fsprogs > /dev/null; sudo chmod 666 /dev/kvm
+          sh ffs-interop/root.sh ctl v2; sudo cp ffs-interop/rc-log root/etc/rc; sh ffs-interop/loop.sh 160
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'loop-log', path: "loop.log", retention-days: 90 }
+
+  # root の file system が log より後に書かれた時、起動が止まらないか
+  root:
+    needs: build
+    if: ${{ !cancelled() && inputs.run && inputs.set == 'log' && (needs.build.result == 'success' || inputs.build_run != '') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy: { fail-fast: false, matrix: { v: [ctl, v2] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: clean-trunk-build, path: in, run-id: '${{ inputs.build_run || github.run_id }}', github-token: '${{ github.token }}' }
+      - run: |
+          sudo apt-get -q update > /dev/null; sudo apt-get -qy install qemu-system-x86 e2fsprogs > /dev/null; sudo chmod 666 /dev/kvm
+          v=${{ matrix.v }}; sh ffs-interop/root.sh $v; sudo cp ffs-interop/rc-log root/etc/rc; cc -o sbr ffs-interop/sbraw.c
+          mkdir o; truncate -s 2500m o/rootw.img; T=mk LIM=900 sh ffs-interop/host.sh $v mkroot o/rootw.img
+          sh ffs-interop/rootlog.sh $v o/rootw.img c-root1.log; ./sbr o/rootw.img
+          cp --sparse=always o/rootw.img same.img; sudo mv root r.raw same.img /mnt/; mv in keep-in
+      - uses: vmactions/freebsd-vm@v1
+        with: { release: "15.0", run: "sh ffs-interop/otherlog.sh o/*.img 2>&1 | tee l-freebsd.log" }
+      - run: |
+          mv keep-in in; sudo mv /mnt/same.img .; sudo chmod 666 same.img; v=${{ matrix.v }}
+          echo "#### after FreeBSD"; sh ffs-interop/rootlog.sh $v o/rootw.img c-root2.log
+          echo "#### once more"; sh ffs-interop/rootlog.sh $v o/rootw.img c-root3.log
+          echo "#### NetBSD only"; sh ffs-interop/rootlog.sh $v same.img c-root4.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'root-log-${{ matrix.v }}', path: "c-*.log\nl-*.log", retention-days: 90 }
+
+  atf:
+    needs: build
+    if: ${{ !cancelled() && inputs.atf && (needs.build.result == 'success' || inputs.build_run != '') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: clean-trunk-build, path: ffs-ckhash, run-id: '${{ inputs.build_run || github.run_id }}', github-token: '${{ github.token }}' }
+      - run: |
+          cp wapbl-fbsd/atf.sh ffs-ckhash/atf-w.sh
+          sudo apt-get update -qq; sudo apt-get install -y -qq qemu-system-x86 netcat-openbsd; sudo chmod 666 /dev/kvm
+          B=https://github.com/${{ github.repository }}/releases/download/images
+          curl --retry 8 --retry-all-errors --retry-delay 30 -fsSL -O $B/amd64-11.0.qcow2; curl --retry 8 --retry-all-errors --retry-delay 30 -fsSL -O $B/amd64-11.0.qemu
+          EXTRAARGS="-cpu host" KEEP=1 DIR=. sh runvm.sh amd64-11.0 2222
+      - name: ctl と v1 と v2 の atf
+        run: |
+          SNAP=$(cat ffs-ckhash/snap); SSH=$(cat ./amd64-11.0.ssh)
+          alive() { n=0; until $SSH true 2>/dev/null; do n=$((n+1)); [ $n -gt 90 ] && return 1; sleep 5; done; }
+          reboot_in() { $SSH "$1; (sleep 5; sync; sync; /sbin/reboot -q) >/dev/null 2>&1 &" || true; sleep 40; alive; }
+          (cd ffs-ckhash && tar cf - .) | $SSH 'mkdir -p /root/p/ck && cd /root/p/ck && tar xf -'
+          reboot_in "sh /root/p/ck/upgrade.sh $SNAP kernel"; $SSH uname -v
+          reboot_in "sh /root/p/ck/upgrade.sh $SNAP userland"; $SSH uname -v
+          for v in ctl v1 v2; do
+            reboot_in "sh /root/p/ck/install.sh $v"; $SSH uname -v; $SSH sh /root/p/ck/atf-w.sh $v | tee $v-atf.txt
+            mkdir -p after; $SSH "cd /root/p/atf-$v && tar czf - ." > after/$v.tgz
+          done
+          diff ctl-atf.txt v1-atf.txt || true; diff ctl-atf.txt v2-atf.txt || true
+      - if: always()
+        run: DIR=. sh stopvm.sh amd64-11.0 || true; tail -40 amd64-11.0.console.log; mkdir -p after; mv *-atf.txt amd64-11.0.console.log after/ || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'clean-trunk-atf', path: "after", retention-days: 90 }
