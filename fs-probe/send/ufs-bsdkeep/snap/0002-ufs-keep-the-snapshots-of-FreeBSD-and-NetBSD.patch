@@ -1,4 +1,4 @@
-From 9920fc3271c0ea9cddc071c5fac2045908a85fe7 Mon Sep 17 00:00:00 2001
+From fd5c15694d998e1906f6c2bf287273238c714c93 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
 Date: Wed, 23 Dec 2026 21:18:58 +0900
 Subject: [PATCH] ufs: keep the snapshots of FreeBSD and NetBSD
@@ -612,7 +612,7 @@ index d45347a25..68e305846 100644
  		if (!new_de)
 diff --git a/fs/ufs/snapshot.c b/fs/ufs/snapshot.c
 new file mode 100644
-index 000000000..1ee157fc7
+index 000000000..90afd8872
 --- /dev/null
 +++ b/fs/ufs/snapshot.c
 @@ -0,0 +1,494 @@
@@ -762,9 +762,9 @@ index 000000000..1ee157fc7
 +
 +/*
 + * Set the pointer at @p in @bh, and count @frags more in the inode.  With
-+ * @sync the caller goes on to write to the old block, so if this fails the
-+ * pointer must not look set the next time.  An indirect block is read again
-+ * then, but the inode is held.
++ * @sync the pointer was 0, and the caller goes on to write to the old block.
++ * If this fails it has to be 0 again, as the buffer stays in the cache and
++ * the next write would take the block for copied.
 + */
 +static int ufs_snap_set(struct super_block *sb, struct ufs_snapshot *snap,
 +			struct buffer_head *bh, void *p, u64 block,
@@ -773,35 +773,35 @@ index 000000000..1ee157fc7
 +	int sectors = frags << UFS_SB(sb)->s_uspi->s_nspfshift;
 +	int err = 0;
 +
-+	if (bh != snap->bh) {
-+		lock_buffer(bh);
-+		clear_buffer_write_io_error(bh);
-+		ufs_cpu_to_data_ptr(sb, p, block);
-+		mark_buffer_dirty(bh);
-+		unlock_buffer(bh);
-+		if (sync)
-+			err = ufs_snap_sync(bh);
-+		if (err || !sectors)
-+			return err;
-+	}
-+
-+	lock_buffer(snap->bh);
-+	clear_buffer_write_io_error(snap->bh);
++	lock_buffer(bh);
++	clear_buffer_write_io_error(bh);
++	ufs_cpu_to_data_ptr(sb, p, block);
 +	if (bh == snap->bh)
-+		ufs_cpu_to_data_ptr(sb, p, block);
-+	ufs_snap_add_sectors(sb, snap, sectors);
-+	unlock_buffer(snap->bh);
-+	if (bh != snap->bh || !sync)
-+		return 0;
++		ufs_snap_add_sectors(sb, snap, sectors);
++	else
++		mark_buffer_dirty(bh);
++	unlock_buffer(bh);
 +
-+	err = ufs_snap_sync(bh);
++	if (sync)
++		err = ufs_snap_sync(bh);
 +	if (err) {
 +		lock_buffer(bh);
 +		ufs_cpu_to_data_ptr(sb, p, 0);
-+		ufs_snap_add_sectors(sb, snap, -sectors);
++		set_buffer_uptodate(bh);
++		if (bh == snap->bh)
++			ufs_snap_add_sectors(sb, snap, -sectors);
++		else
++			mark_buffer_dirty(bh);
 +		unlock_buffer(bh);
++		return err;
 +	}
-+	return err;
++
++	if (bh != snap->bh && sectors) {
++		lock_buffer(snap->bh);
++		ufs_snap_add_sectors(sb, snap, sectors);
++		unlock_buffer(snap->bh);
++	}
++	return 0;
 +}
 +
 +/*

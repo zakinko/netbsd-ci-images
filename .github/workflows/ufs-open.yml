@@ -99,7 +99,7 @@ jobs:
     needs: prep
     if: ${{ !cancelled() && needs.prep.result != 'failure' && contains(inputs.jobs, 'fault') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -133,8 +133,8 @@ jobs:
               -- sh $P/fault.sh $ty $PWD/tab $e $n < /dev/null > log/$k-$i-$w-$e.log 2>&1 || true
             L=log/$k-$i-$w-$e.log
             echo "R == $k $i $w $e: $(grep -c flakey tab) places fail; KASAN $(grep -ac 'BUG: KASAN' $L) lockdep $(grep -acE 'possible (circular|recursive)|sleeping function' $L) WARNING $(grep -acE 'WARNING: ' $L) Oops $(grep -acE 'Oops:|BUG: unable|kernel BUG' $L)"
-            grep -aE '^S ' $L | sed 's/^/R   /'; python3 $P/ufsinfo.py sb t.img | grep -oE 'clean=[0-9]+' | sed 's/^/R   /'
-            ./snapcheck cmp in/$i.img t.img
+            grep -aE '^S ' $L | grep -vE 'Speculative|PCI:' | sed 's/^/R   /'; python3 $P/ufsinfo.py sb t.img | grep -oE 'clean=[0-9]+' | sed 's/^/R   /'
+            ./snapcheck cmp in/$i.img t.img; [ $e = stop ] || ./snapcheck count t.img
             grep -aE -A12 'WARNING: |BUG: KASAN' $L | head -20
           done; done; done; done
       - uses: actions/upload-artifact@v4
