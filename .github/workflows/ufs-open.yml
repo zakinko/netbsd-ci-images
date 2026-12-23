@@ -5,12 +5,12 @@ name: Linux の UFS の snapshot で、まだ測っていなかった場面
 #   fault  写しの途中の I/O 失敗で、写していない所に書かないか
 #   be     FreeBSD/powerpc64 と NetBSD (-B be) が作った big-endian の image
 #   huge   2^32 fragment を越える fs の snapshot
-#   nbsd   当てない kernel が書いた image で NetBSD が止まる件と、使用中の fs_clean 2
+#   clean2 NetBSD が mount したまま止まった image (fs_clean 2)
 #   fsck2  FreeBSD の fsck が二度要る件。FreeBSD だけで書いた image と比べる
 on:
   workflow_dispatch:
     inputs:
-      jobs: { description: '走らせる物', default: 'near fault be huge nbsd fsck2' }
+      jobs: { description: '走らせる物', default: 'near fault be huge clean2 fsck2' }
       kernels: { description: '比べる kernel', default: 'old new' }
       images_run: { description: 'image を作った ufs-bsdkeep の run', default: '51171557819' }
       crash_run: { description: 'crash7-s2s のある ufs-bsdkeep の run', default: '51334369867' }
@@ -67,7 +67,7 @@ jobs:
     needs: prep
     if: ${{ !cancelled() && needs.prep.result != 'failure' && contains(inputs.jobs, 'near') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 170
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -82,15 +82,15 @@ jobs:
           truncate -s 1G root.img; sudo mkfs.ext4 -q -d root root.img; sudo chown $(id -u) root.img
       - run: |
           set +e
-          for i in d2s d2; do for k in ${{ inputs.kernels }}; do for pg in 64 4; do
+          for i in d2s d2; do for w in dir file; do for k in ${{ inputs.kernels }}; do for pg in 64 4; do
             cp --sparse=always k/$i.img t.img
             if [ $pg = 64 ]; then cp root.img r.img
               timeout 1500 qemu-system-aarch64 -M virt -cpu max -smp 4 -m 3G -accel tcg,thread=multi -nographic -no-reboot -kernel k/Image-$k \
-                -append "console=ttyAMA0 root=/dev/vda rw init=/p/init-near.sh panic=-1" -drive file=r.img,format=raw,if=virtio -drive file=t.img,format=raw,if=virtio < /dev/null > log 2>&1 || true
-            else timeout 600 vng -v --run k/bz-$k --user root --memory 3G --cpus 4 --disk $PWD/t.img -- sh $P/near.sh ufs2 /dev/vda < /dev/null > log 2>&1 || true; fi
-            echo "R == $i, page ${pg}K, kernel $k"; grep -aoE 'S .*' log | grep -aE '^S ' | sed 's/^/R /'; grep -aq '^S done\|S done' log || tail -30 log
+                -append "console=ttyAMA0 root=/dev/vda rw init=/p/init-near.sh panic=-1 near=$w" -drive file=r.img,format=raw,if=virtio -drive file=t.img,format=raw,if=virtio < /dev/null > log 2>&1 || true
+            else timeout 600 vng -v --run k/bz-$k --user root --memory 3G --cpus 4 --disk $PWD/t.img -- sh $P/near.sh ufs2 /dev/vda $w < /dev/null > log 2>&1 || true; fi
+            echo "R == $i, $w, page ${pg}K, kernel $k"; grep -aoE 'S .*' log | grep -aE '^S ' | sed 's/^/R /'; grep -aq '^S done\|S done' log || tail -30 log
             ./snapcheck cmp k/$i.img t.img; ./snapcheck count t.img
-          done; done; done
+          done; done; done; done
 
   fault:
     needs: prep
@@ -217,20 +217,18 @@ jobs:
             cd m; sed "s/  */ /" ../huge.sha | while read h f; do [ "$(sha256 -q "$f")" = $h ] || echo "$f"; done | wc -l | sed "s/^/R files that differ /"; cd ..
             rm m/.snap/s1; sync; umount m; fsck_ffs -fn /dev/vtbd1 > o.txt 2>&1; echo "R after removing the snapshot: fsck $? lines $(wc -l < o.txt)"; grep -vE "^\*\*|^$" o.txt | head'; vm_stop
 
-  nbsd:
+  clean2:
     needs: prep
-    if: ${{ !cancelled() && needs.prep.result != 'failure' && contains(inputs.jobs, 'nbsd') }}
+    if: ${{ !cancelled() && needs.prep.result != 'failure' && contains(inputs.jobs, 'clean2') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: open-k, path: k, run-id: '${{ inputs.prep_run || github.run_id }}', github-token: '${{ github.token }}' }
-      - uses: actions/download-artifact@v4
-        with: { name: bk-nbsd, path: in, run-id: '${{ inputs.images_run }}', github-token: '${{ github.token }}' }
       - run: |
           sudo apt-get -q update; sudo apt-get -qy install virtme-ng qemu-system-x86 zstd
-          sudo chmod 666 /dev/kvm; gunzip in/*.gz; gcc -O2 -Wall -o snapcheck $P/snapcheck.c
+          sudo chmod 666 /dev/kvm; 
       - name: 使用中の印
         run: |
           set -e
@@ -245,34 +243,9 @@ jobs:
             cp --sparse=always $i.img t.img; case $i in two1) ty=44bsd ;; *) ty=ufs2 ;; esac
             echo "R == NetBSD had $i mounted: $(python3 $P/ufsinfo.py sb t.img)"
             printf 'mkdir -p /run/m; mount -t ufs -o ufstype=%s /dev/vda /run/m; echo "S $(grep /run/m /proc/mounts)"; echo x > /run/m/new && echo "S written"; umount /run/m; dmesg | grep -i ufs | sed "s/^/S /"\n' $ty > g.sh
-            timeout 120 vng -v --run k/bz-$k --user root --memory 2G --disk $PWD/t.img -- sh $PWD/g.sh < /dev/null > log 2>&1 || true
-            echo "R kernel $k: $(grep -aE '^S ' log | tr '\r\n' '  ')"; echo "R   then $(python3 $P/ufsinfo.py sb t.img | grep -oE 'clean=[0-9]+')"
+            timeout 120 vng -v --run k/bz-$k --user root --memory 3G --cpus 4 --disk $PWD/t.img -- sh $PWD/g.sh < /dev/null > log 2>&1 || true
+            grep -aq '^S ' log || tail -30 log; echo "R kernel $k: $(grep -aE '^S ' log | tr '\r\n' '  ')"; echo "R   then $(python3 $P/ufsinfo.py sb t.img | grep -oE 'clean=[0-9]+')"
           done; done
-      - name: 止まる image
-        run: |
-          set +e
-          mkdir -p out/img; cp --sparse=always in/ns1.img out/img/
-          timeout 900 vng -v --run k/bz-base --user root --memory 3G --cpus 4 --rwdir=$PWD/out -- env WORK=400 SEED=1 sh $P/guest.sh $PWD/out base < /dev/null > log 2>&1 || true
-          cat out/base.txt; for i in in out/img; do python3 $P/ufsinfo.py sb $i/ns1.img; s=$(python3 $P/ufsinfo.py sb $i/ns1.img | sed 's/.*snap=\[\(.*\)\]/\1/;s/,//g'); python3 $P/ufsinfo.py raw $i/ns1.img $s; done
-          ./snapcheck count out/img/ns1.img || true
-          . $P/bsdvm.sh; OS=netbsd REL=11.0; cp --sparse=always out/img/ns1.img h.img; vm_start $PWD/h.img; export VMT=120
-          vm 'sysctl -w ddb.onpanic=1; sysctl hw.disknames; dmesg | grep ld1'
-          vm 'time fsck_ffs -fn /dev/rld1d > o.txt 2>&1; echo "R fsck -fn exit $?, $(wc -l < o.txt) lines"; grep -vE "^$" o.txt | sort | uniq -c | sort -rn | head -20'; echo "R fsck: ssh exit $?"
-          vm 'mkdir -p m; echo "R mount"; time mount /dev/ld1d m; echo "R mount exit $?"; ls -la m m/.snap; dmesg | tail -5'; r=$?; echo "R mount: ssh exit $r"
-          VMT=30 vm 'ps -axlo pid,ppid,lwp,stat,wchan,command | grep -vE "\[|sshd" ; p=$(pgrep -x mount_ffs || pgrep -x mount); echo pid $p; echo "ps
-          bt/t 0t$p" | crash' || echo "R no answer from the machine"
-          python3 - <<'X'
-          import socket, time
-          s = socket.create_connection(('127.0.0.1', 7000)); s.settimeout(3)
-          for c in ('\r', 'bt\r', 'ps /l\r', 'show all locks\r'):
-              s.send(c.encode()); time.sleep(3)
-              try: print(s.recv(65536).decode('latin1')[:6000])
-              except Exception as e: print(e)
-          X
-          echo ---- serial; tail -c 6000 $VD/serial.log; kill -9 $VMPID; true
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: open-nbsd, path: "out/img\ntwo?.img", retention-days: 7 }
 
   fsck2:
     if: ${{ !cancelled() && contains(inputs.jobs, 'fsck2') }}
