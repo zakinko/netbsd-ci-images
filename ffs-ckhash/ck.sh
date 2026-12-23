@@ -429,13 +429,19 @@ for o in be le; do
 	fsck_ffs -B $o -f -y nb.img > nb.out 2>&1; echo "fsck_ffs -B $o -y rc=$?"
 	bad nb.img
 done
-echo "--- -B while our log is in it"
-xz -dc $PLAIN > nl0.img
-mnt nl0.img -o log && { echo l > $M/l; sync; sleep 2; cp nl0.img nl.img; }; un
+for w in FreeBSD NetBSD; do
+echo "--- -B while our log is in it, a file system $w made"
+if [ $w = FreeBSD ]; then xz -dc $PLAIN > nl0.img
+else rm -f nl0.img; dd if=/dev/zero of=nl0.img bs=1m count=64 2>/dev/null; newfs -F -s 64m -O2 nl0.img > /dev/null; fi
+# the copy is taken before the changes leave the log
+mnt nl0.img -o log && { i=0; while [ $i -lt 40 ]; do mkdir $M/l$i; i=$((i+1)); done; fsync $M; fsync $M/l39; cp nl0.img nl.img; }; un
+cp nl.img nl1.img; echo "without replay: $(fsck_ffs -n -f nl1.img 2>&1 | grep 'files,')"
 for o in be le; do
 	fsck_ffs -B $o -f -y nl.img > nb.out 2>&1; echo "fsck_ffs -B $o -y rc=$?"
-	grep -E 'JOURNAL|UNREF|CLEAR' nb.out | head -6
-	bad nl.img
+	grep -iE 'JOURNAL|UNREF|CLEAR' nb.out | head -6
+	bad nl.img; grep 'files,' k.out
+done
+mnt nl.img -o ro && echo "dirs $(ls $M | grep -c '^l[0-9]')"; un
 done
 
 }
