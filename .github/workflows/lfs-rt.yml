@@ -5,6 +5,9 @@ on:
     inputs:
       build_run: { description: 'lfs-fix でカーネルを建てた run', required: true }
       rel: { description: 'trunk / 11', default: trunk }
+      match: { description: 'image の名の正規表現', default: . }
+      n: { description: '回数', default: '1' }
+      cp: { description: '対照の newfs の引数 (空なら無し)', default: '' }
       tag: { description: 'image の在る release', required: true }
 permissions: { contents: read, actions: read }
 env:
@@ -29,7 +32,9 @@ jobs:
         run: |
           r() { sh lfs-img/run.sh "$@" 2>&1 | tee -a res/log; }
           gh release download ${{ inputs.tag }} -R $GITHUB_REPOSITORY -D res -p '*.img.gz'; gzip -d res/*.img.gz
-          for i in res/*.img; do r $(basename $i .img) 0 rt; done
+          for i in res/*.img; do echo $i | grep -qE '${{ inputs.match }}' || { rm $i; continue; }; b=$(basename $i .img); mv $i o.img
+            for t in $(seq ${{ inputs.n }}); do cp o.img res/$b.$t.img; r $b.$t 0 rt
+              [ -z '${{ inputs.cp }}' ] || { cp o.img res/$b.c$t.img; r $b.c$t 0 cp ${{ inputs.cp }}; }; done; done
           # 番地を名前に
           grep -aoE '^[-a-z0-9.]+ make\| \?\(\) at ffffffff[0-9a-f]{8}' res/log | while read -r n m q at a; do
             echo "$n $a $(awk -v a=$a '$1 > a { print p; exit } { p = $3 }' k/syms)"; done | tee res/trace

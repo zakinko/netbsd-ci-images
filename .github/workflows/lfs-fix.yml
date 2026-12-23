@@ -6,6 +6,7 @@ on:
     inputs:
       build_run: { description: '建てた run (空なら建てる)', default: '' }
       rel: { description: 'trunk / 11', default: trunk }
+      opts: { description: 'カーネルに足す option', default: '' }
       kinds: { description: '走らせる物', default: 'churn32 churn64 fullmk create64' }
 concurrency: { group: "lfs-fix-${{ inputs.rel }}-${{ inputs.kinds }}", cancel-in-progress: false }
 permissions: { contents: read, actions: read }
@@ -38,7 +39,7 @@ jobs:
       - name: ctl と fix
         run: |
           cd $HOME/src; mkdir -p $HOME/dest
-          printf 'include "arch/amd64/conf/GENERIC"\nfile-system LFS\n' > sys/arch/amd64/conf/LFSTEST
+          printf 'include "arch/amd64/conf/GENERIC"\nfile-system LFS\n%s\n' "$(for o in ${{ inputs.opts }}; do echo options $o; done)" > sys/arch/amd64/conf/LFSTEST
           for v in ctl fix; do
             case $v in ctl) git checkout -q $BASE ;; fix) git checkout -q $BRANCH ;; esac
             git log -1 --format="$v %H %s"

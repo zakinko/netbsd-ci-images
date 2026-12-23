@@ -29,6 +29,15 @@ rt() {
 	fsck_lfs -n -f $R > $O/fsck 2>&1; say fsck exit $?; grep -vE '^\*\*|^$' $O/fsck | head -8
 	exit 0
 }
+if [ $K = cp ]; then	# 対照: 同じ中身を NetBSD の volume に写してから rt と同じ事をする
+	mount -t lfs -r $B /mnt; mkdir /var/c; (cd /mnt; find . -print | pax -rw -pe /var/c) 2>&1 | head -3; umount /mnt
+	newfs_lfs -F "$@" $R > $O/newfs 2>&1; mount -t lfs $B /mnt; say cp mount $?
+	(cd /var/c; find . -type d) | while read -r d; do mkdir -p "/mnt/$d"; done
+	(cd /var/c; find . -type f) | while read -r f; do
+		dd if="/var/c/$f" of="/mnt/$f" bs=4096 conv=sparse 2> /dev/null
+		dd if=/dev/null of="/mnt/$f" bs=1 seek=$(stat -f %z "/var/c/$f") 2> /dev/null; done
+	umount /mnt; say cp umount $?; rt
+fi
 [ $K = rt ] && rt
 newfs_lfs -F "$@" $R > $O/newfs 2>&1; say newfs exit $?
 tail -4 $O/newfs
