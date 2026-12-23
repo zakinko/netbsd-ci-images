@@ -1,0 +1,2 @@
+bash lab/crash.sh r5-journal-through '{"name": "r5-journal-through", "args": "--metadata=1.2 --level=5 --chunk=16", "n": 4, "disks": 5, "ver": "1.2", "size": 8388608, "steps": [["burst", 12, 0.35]], "meta": [1048576, 1152921504606846976], "jr": 1, "jmode": "write-through"}' || true
+bash lab/crash.sh r6-journal-back '{"name": "r6-journal-back", "args": "--metadata=1.2 --level=6 --chunk=16", "n": 5, "disks": 6, "ver": "1.2", "size": 8388608, "steps": [["burst", 12, 0.35]], "meta": [1048576, 1152921504606846976], "jr": 1, "jmode": "write-back"}' || true
