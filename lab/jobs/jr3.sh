@@ -1,0 +1,3 @@
+# check a recording made elsewhere
+mkdir -p work; echo '{"name": "r6-journal-back", "args": "--metadata=1.2 --level=6 --chunk=16", "n": 5, "disks": 6, "ver": "1.2", "size": 8388608, "steps": [["burst", 12, 0.35]], "meta": [1048576, 1152921504606846976], "jr": 1, "jmode": "write-back"}' > work/jb.json; xz -dc lab/log/r6-journal-back.log.xz > work/jb.log; (printf "%016d" $(stat -c %s work/jb.log); cat work/jb.log) > work/jb.log2; truncate -s %4096 work/jb.log2
+OUTDEV=vdb TMO=2400 bash lab/run.sh work/bzImage work/x86 lab/crash_chk.py r6-journal-back-chk 6000 work/jb.json -- -drive file=work/jb.log2,format=raw,if=none,id=l0,cache=unsafe -device virtio-blk-pci,drive=l0
