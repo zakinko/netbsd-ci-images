@@ -35,6 +35,11 @@ churn)
 	say churn errors $(wc -l < $O/churn.err); head -2 $O/churn.err
 	sleep 5; df -k /mnt | tail -1
 	;;
+big)	# 32 bit に収まらない大きさ。中身は末尾と継ぎ目だけ
+	for g in 2 4 5 30 ${BIGG:-}; do
+		echo "around $g GB" | dd of=/mnt/g$g bs=1 seek=$((g * 1073741824 - 7)) conv=notrunc 2>> $O/content.err; say big $g $?
+	done
+	;;
 *)	sh $HERE/content.sh /mnt > $O/content.err 2>&1; say content $? $(wc -l < $O/content.err) lines; head -5 $O/content.err ;;
 esac
 sysctl vfs.lfs 2>/dev/null | grep -E 'stats' > $O/stats

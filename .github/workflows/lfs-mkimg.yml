@@ -4,7 +4,7 @@ name: NetBSD の LFS の image を作る
 on:
   workflow_dispatch:
     inputs:
-      only: { description: 'amd64 / sparc / all', default: all }
+      only: { description: 'amd64 / sparc / extra / all', default: all }
       ref_run: { description: '一覧だけ取り直す run の番号 (amd64)', default: '' }
 concurrency: { group: "lfs-mkimg-${{ inputs.only }}-${{ inputs.ref_run }}", cancel-in-progress: true }
 jobs:
@@ -40,7 +40,7 @@ jobs:
           done
           wc res/*.ref/list
       - name: image
-        if: inputs.ref_run == ''
+        if: inputs.ref_run == '' && inputs.only != 'extra'
         run: |
           r() { sh lfs-img/run.sh "$@" 2>&1 | tee -a res/log; }
           r l32 128 plain -w 32
@@ -57,11 +57,22 @@ jobs:
           r l32v1 64 plain -w 32 -v 1
           r l32f16 128 plain -w 32 -b 65536 -f 16384
           ls -ls res; gzip -1 res/*.img
+      - name: 追加の image
+        if: inputs.only == 'extra'
+        run: |
+          r() { sh lfs-img/run.sh "$@" 2>&1 | tee -a res/log; }
+          r l32big 64 big -w 32
+          r l64big 64 big -w 64
+          r l32churn1m 64 churn -w 32
+          r l64churn1m 64 churn -w 64
+          r l32churnnf 64 churn -w 32 -B 131072 -b 8192 -f 8192
+          r l64churnnf 64 churn -w 64 -B 131072 -b 8192 -f 8192
+          gzip -1 res/*.img
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ inputs.ref_run && 'ref' || 'lfs' }}-${{ matrix.v }}", path: res, retention-days: 14, compression-level: 0 }
+        with: { name: "${{ inputs.ref_run && 'ref' || inputs.only == 'extra' && 'extra' || 'lfs' }}-${{ matrix.v }}", path: res, retention-days: 14, compression-level: 0 }
   sparc:
-    if: inputs.only != 'amd64'
+    if: inputs.only == 'sparc' || inputs.only == 'all'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env: { GH_TOKEN: '${{ github.token }}' }
