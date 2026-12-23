@@ -5,10 +5,15 @@ on:
   workflow_dispatch:
     inputs:
       build_run: { description: '建てた run (空なら建てる)', default: '' }
+      rel: { description: 'trunk / 11', default: trunk }
       kinds: { description: '走らせる物', default: 'churn32 churn64 fullmk create64' }
-concurrency: { group: lfs-fix, cancel-in-progress: false }
+concurrency: { group: "lfs-fix-${{ inputs.rel }}-${{ inputs.kinds }}", cancel-in-progress: false }
 permissions: { contents: read, actions: read }
-env: { BASE: 661ad5851ccd93996604ebf6afb78ec76f4338fe, KEY: netbsd-tools-gcc-amd64-ck-b272467e2d987ddace97a4ac0fdd2d3c9ff529d7 }
+env:
+  BASE: ${{ inputs.rel == '11' && '654655e59c0a07a220db08a3e12954e2dd33b064' || '661ad5851ccd93996604ebf6afb78ec76f4338fe' }}
+  BRANCH: ${{ inputs.rel == '11' && 'lfs-fixes-11' || 'lfs-fixes' }}
+  KEY: ${{ inputs.rel == '11' && 'netbsd-tools-11-amd64-654655e59c0a' || 'netbsd-tools-gcc-amd64-ck-b272467e2d987ddace97a4ac0fdd2d3c9ff529d7' }}
+  SETS: ${{ inputs.rel == '11' && 'https://cdn.netbsd.org/pub/NetBSD/NetBSD-11.1/amd64/binary' || 'https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/latest/amd64/binary' }}
 jobs:
   build:
     if: inputs.build_run == ''
@@ -17,7 +22,7 @@ jobs:
     steps:
       - run: |
           sudo apt-get -q update; sudo apt-get -qy install zlib1g-dev
-          git clone -q --filter=blob:none -b lfs-fixes https://github.com/zakinko/NetBSD-src.git $HOME/src
+          git clone -q --filter=blob:none -b $BRANCH https://github.com/zakinko/NetBSD-src.git $HOME/src
           git -C $HOME/src log -4 --format='%H %s'
       - uses: actions/cache/restore@v4
         id: tools
@@ -27,12 +32,15 @@ jobs:
         run: |
           cd $HOME/src; git checkout -q $BASE
           ./build.sh -U -u -m amd64 -j4 -O $HOME/obj -T $HOME/tools -D $HOME/dest tools > $HOME/tools.log 2>&1 || { tail -60 $HOME/tools.log; exit 1; }
+      - uses: actions/cache/save@v4
+        if: steps.tools.outputs.cache-hit != 'true'
+        with: { path: ~/tools, key: '${{ env.KEY }}' }
       - name: ctl と fix
         run: |
           cd $HOME/src; mkdir -p $HOME/dest
           printf 'include "arch/amd64/conf/GENERIC"\nfile-system LFS\n' > sys/arch/amd64/conf/LFSTEST
           for v in ctl fix; do
-            case $v in ctl) git checkout -q $BASE ;; fix) git checkout -q lfs-fixes ;; esac
+            case $v in ctl) git checkout -q $BASE ;; fix) git checkout -q $BRANCH ;; esac
             git log -1 --format="$v %H %s"
             ./build.sh -U -u -V BUILDID= -m amd64 -j4 -O $HOME/obj -T $HOME/tools -D $HOME/dest kernel=LFSTEST > $HOME/k.log 2>&1 || { grep -E 'error' $HOME/k.log | head -20; tail -30 $HOME/k.log; exit 1; }
             D=$GITHUB_WORKSPACE/out/$v; mkdir -p $D
@@ -54,8 +62,7 @@ jobs:
           sudo apt-get -q update; sudo apt-get -qy install qemu-system-x86 e2fsprogs; sudo chmod 666 /dev/kvm
           mkdir root k res
           gh run download ${{ inputs.build_run || github.run_id }} -n lfs-fix-kernels -D kern; cp kern/${{ matrix.v }}/netbsd k/netbsd
-          B=https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/latest/amd64/binary
-          for s in base rescue etc; do curl --retry 8 --retry-all-errors -sSfL $B/sets/$s.tar.xz | sudo tar -xJpf - -C root; done
+          for s in base rescue etc; do curl --retry 8 --retry-all-errors -sSfL $SETS/sets/$s.tar.xz | sudo tar -xJpf - -C root; done
           sudo cp -R lfs-img root/lfs-img; sudo cp lfs-img/rc root/etc/rc
           truncate -s 2500M root.raw; sudo mke2fs -q -t ext2 -O none,filetype,sparse_super -I 128 -b 4096 -d root -F root.raw; sudo chmod 666 root.raw
       - name: 試験
@@ -66,6 +73,8 @@ jobs:
           churn64) for i in 1 2 3; do r churn64-$i 64 churn -w 64 -B 131072; done ;;
           fullmk) r fullmk32 32 fullmk -w 32 -B 131072; r fullmk64 32 fullmk -w 64 -B 131072 ;;
           create64) r create64 128 plain -w 64 -b 8192 -f 1024 ;;
+          create64s) r create64s 128 plain -w 64 -b 512 -f 512 ;;
+          create32s) r create32s 128 plain -w 32 -b 512 -f 512 ;;
           esac; done
           gzip -1 res/*.img; ls -l res
       - uses: actions/upload-artifact@v4
