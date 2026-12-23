@@ -105,7 +105,7 @@ jobs:
             fi
             if [ $k = snap ]; then
               for i in badsnap swap; do cp --sparse=always in/s2.img out/$i.img; done; cp --sparse=always in/f2.img out/swapno.img
-              python3 $P/ufsinfo.py set out/badsnap.img 1116 10
+              python3 $P/ufsinfo.py set out/badsnap.img sb 1116 10
             fi
             r=0; timeout 2400 vng -v --run $HOME/bz-$k --user root --memory 3G --cpus 4 --append kasan_multi_shot --rwdir=$PWD/out \
               -- env WORK=${{ inputs.work }} SEED=${{ inputs.seed }} sh $P/guest.sh $PWD/out $k < /dev/null > out/log/$k.log 2>&1 || r=$?
