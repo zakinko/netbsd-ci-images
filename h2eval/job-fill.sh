@@ -36,5 +36,13 @@ python3 $H/fill.py $M/f 5 B /t/l; python3 $H/fill.py $M/f 6 B /t/l
 python3 $H/fillck.py $M/f /t/l || rcall=1
 umnt || exit 1; mnt /dev/vdb@TEST || exit 1
 python3 $H/fillck.py $M/f /t/l || rcall=1
+note "space that only bulkfree can give back"
+truncate -s 2G /t/c.img; l=$(losetup -f --show /t/c.img); newfs_hammer2 -L TEST $l > /dev/null 2>&1; mnt $l@TEST /mnt/c && {
+	i=0; while [ $i -lt 400 ] && head -c 20000000 /dev/urandom 2>/dev/null > /mnt/c/same; do sync; i=$((i + 1)); done
+	echo "one file of 20M written over $i times: $(df -k /mnt/c | tail -1)"
+	rm /mnt/c/same; echo "rm: $?"
+	for i in 1 2 3; do hammer2 -s /mnt/c bulkfree /mnt/c > /dev/null 2>&1; echo "bulkfree: $?, $(df -k /mnt/c | tail -1)"; done
+	rm /mnt/c/same; echo "rm: $?"; echo x > /mnt/c/new; echo "write: $?"; umnt /mnt/c; }
+losetup -d $l; rm -f /t/c.img
 man $M /host/lx.fill; umnt; rmmod hammer2 || bad rmmod
 exit $rcall
