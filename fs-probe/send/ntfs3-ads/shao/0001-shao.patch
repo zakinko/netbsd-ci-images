@@ -1,0 +1,70 @@
+From: Shawn Shao <shawnq1@163.com>
+Subject: [PATCH] ntfs3: mark the base inode dirty after ADS unlink
+Date: Tue,  8 Dec 2026 12:30:16 +0000
+Message-Id: <20261208123016.2067982-1-shawnq1@163.com>
+
+Hello,
+
+Unlinking an alternate data stream removes its $DATA attribute from the
+base MFT record, but the ADS inode is not written back by ni_write_inode().
+The base VFS inode remains clean, so a clean unmount and remount can
+restore the removed stream from the unchanged on-disk record.
+
+After a successful ADS removal, mark the base inode dirty. The PoC creates
+and syncs two streams, unlinks both, and performs a clean unmount/remount.
+On the unpatched kernel the stream whose base inode was left clean
+reappeared, while the explicitly dirtied control remained absent. I tested
+this patch by itself, without the separate al_destroy() change present in
+the earlier combined control patch. With this change, both streams stayed
+absent after remount.
+
+Source version: Linux 7.4.0-rc5
+The linked reproduction instructions pin the exact source commit.
+compiler:       gcc 11.4.0, GNU ld 2.38
+QEMU:           qemu-system-x86_64 6.2.0
+
+Console output (unpatched kernel):
+https://gist.githubusercontent.com/shaos26/4cd066ec45c6b4f263f45949333c6a72/raw/b24fec4f4bf407f377216ca8e993783a5e49255e/unpatched-console-output.txt
+Fixed-kernel control output:
+https://gist.githubusercontent.com/shaos26/4cd066ec45c6b4f263f45949333c6a72/raw/b24fec4f4bf407f377216ca8e993783a5e49255e/fixed-kernel-console-output.txt
+Kernel config:
+https://gist.githubusercontent.com/shaos26/4cd066ec45c6b4f263f45949333c6a72/raw/b24fec4f4bf407f377216ca8e993783a5e49255e/kernel-config.txt
+PoC:
+https://gist.githubusercontent.com/shaos26/4cd066ec45c6b4f263f45949333c6a72/raw/b24fec4f4bf407f377216ca8e993783a5e49255e/poc.c
+Fixed-kernel control PoC:
+https://gist.githubusercontent.com/shaos26/4cd066ec45c6b4f263f45949333c6a72/raw/b24fec4f4bf407f377216ca8e993783a5e49255e/fixed-control-poc.c
+Initramfs init:
+https://gist.githubusercontent.com/shaos26/4cd066ec45c6b4f263f45949333c6a72/raw/b24fec4f4bf407f377216ca8e993783a5e49255e/init
+Initramfs builder:
+https://gist.githubusercontent.com/shaos26/4cd066ec45c6b4f263f45949333c6a72/raw/b24fec4f4bf407f377216ca8e993783a5e49255e/build-initramfs.sh
+QEMU runner and full build instructions:
+https://gist.githubusercontent.com/shaos26/4cd066ec45c6b4f263f45949333c6a72/raw/b24fec4f4bf407f377216ca8e993783a5e49255e/README.txt
+https://gist.githubusercontent.com/shaos26/4cd066ec45c6b4f263f45949333c6a72/raw/b24fec4f4bf407f377216ca8e993783a5e49255e/run-qemu.sh
+Proposed patch:
+https://gist.githubusercontent.com/shaos26/4cd066ec45c6b4f263f45949333c6a72/raw/b24fec4f4bf407f377216ca8e993783a5e49255e/patch.patch
+
+Fixes: be310476e886 ("fs/ntfs3: Add basic support for alternative data streams")
+Signed-off-by: Shawn Shao <shawnq1@163.com>
+---
+ fs/ntfs3/namei.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/fs/ntfs3/namei.c b/fs/ntfs3/namei.c
+index f4286c642752b..b48c4965e8b81 100644
+--- a/fs/ntfs3/namei.c
++++ b/fs/ntfs3/namei.c
+@@ -202,8 +202,10 @@ static int ntfs_unlink(struct inode *dir, struct dentry *dentry)
+ 				     ni->file.ads.len, false, NULL);
+ 		ni_unlock(ni);
+ 
+-		if (!err)
++		if (!err) {
+ 			drop_nlink(inode);
++			mark_inode_dirty(&ni->base->vfs_inode);
++		}
+ 	}
+ 
+ 	return err;
+Thanks,
+shaos
+

@@ -1,0 +1,131 @@
+From 7aa1fa12dc0d83d25ba05eac8a08c817010a80cf Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Wed, 23 Dec 2026 15:09:05 +0900
+Subject: [PATCH 1/2] fs/ntfs3: write a changed stream to disk
+
+A stream has its own inode, but its attribute is in the MFT records of
+the base inode. ni_write_inode() returned at once for a stream inode and
+nothing marked the base inode dirty, so a change made only to a stream
+stayed in memory: after a new mount the stream had its old size and
+contents, or did not exist if it was new.
+
+Let ni_write_inode() write the records of the base inode when it is
+called for a stream. ni_lock() of a stream is already the lock of its
+base inode. The valid size of a stream is only put in the attribute when
+the size changes, so update it here as ni_update_parent() does for the
+unnamed data. Leave the times and the parents to the base inode's own
+writeback, which knows if its data has been written.
+
+A stream made by a lookup changes no inode that is dirty, so mark the
+base inode.
+
+Fixes: be310476e886 ("fs/ntfs3: Add basic support for alternative data streams")
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ntfs3/frecord.c | 46 ++++++++++++++++++++++++++++++++++++++++------
+ fs/ntfs3/inode.c   |  1 +
+ 2 files changed, 41 insertions(+), 6 deletions(-)
+
+diff --git a/fs/ntfs3/frecord.c b/fs/ntfs3/frecord.c
+index 5e744b9..60f4fed 100644
+--- a/fs/ntfs3/frecord.c
++++ b/fs/ntfs3/frecord.c
+@@ -3167,13 +3167,43 @@ static bool ni_update_parent(struct ntfs_inode *ni, struct NTFS_DUP_INFO *dup,
+ 	return re_dirty;
+ }
+ 
++/*
++ * ni_update_stream_valid
++ *
++ * Update valid size in the attribute of a stream.
++ * ni_update_parent does the same for the unnamed data.
++ */
++static void ni_update_stream_valid(struct ntfs_inode *ni)
++{
++	struct ATTRIB *attr;
++	struct mft_inode *mi;
++	__le64 valid_le;
++
++	attr = ni_find_attr(ni, NULL, NULL, ATTR_DATA, ni->file.ads.name,
++			    ni->file.ads.len, NULL, &mi);
++	if (!attr || !attr->non_res)
++		return;
++
++	valid_le = cpu_to_le64(
++		min(ni->i_valid, le64_to_cpu(attr->nres.data_size)));
++	if (valid_le != attr->nres.valid_size) {
++		attr->nres.valid_size = valid_le;
++		mi->dirty = true;
++	}
++}
++
+ /*
+  * ni_write_inode - Write MFT base record and all subrecords to disk.
++ *
++ * The attributes of a stream are in the records of its base inode, so for
++ * a stream the records of the base inode are written. The times and the
++ * duplicate information in parents belong to the base inode alone.
+  */
+ int ni_write_inode(struct inode *inode, int sync, const char *hint)
+ {
+ 	int err = 0, err2;
+-	struct ntfs_inode *ni = ntfs_i(inode);
++	struct ntfs_inode *ns = ntfs_i(inode);
++	struct ntfs_inode *ni = ns->base;
+ 	struct super_block *sb = inode->i_sb;
+ 	struct ntfs_sb_info *sbi = sb->s_fs_info;
+ 	bool re_dirty = false;
+@@ -3184,11 +3214,8 @@ int ni_write_inode(struct inode *inode, int sync, const char *hint)
+ 	if (is_bad_inode(inode) || sb_rdonly(sb))
+ 		return 0;
+ 
+-	if (!is_ni_base(ni))
+-		return 0;
+-
+ 	/* Avoid any operation if inode is bad. */
+-	if (unlikely(is_bad_ni(ni)))
++	if (unlikely(is_bad_ni(ns) || is_bad_ni(ni)))
+ 		return -EINVAL;
+ 
+ 	if (unlikely(ntfs3_forced_shutdown(sb)))
+@@ -3204,10 +3231,16 @@ int ni_write_inode(struct inode *inode, int sync, const char *hint)
+ 		goto out;
+ 
+ 	if (is_rec_inuse(ni->mi.mrec) &&
+-	    !(sbi->flags & NTFS_FLAGS_LOG_REPLAYING) && inode->i_nlink) {
++	    !(sbi->flags & NTFS_FLAGS_LOG_REPLAYING) &&
++	    ni->vfs_inode.i_nlink) {
+ 		bool modified = false;
+ 		struct timespec64 ts;
+ 
++		if (!is_ni_base(ns)) {
++			ni_update_stream_valid(ns);
++			goto update_list;
++		}
++
+ 		/* Update times in standard attribute. */
+ 		std = ni_std(ni);
+ 		if (!std) {
+@@ -3261,6 +3294,7 @@ int ni_write_inode(struct inode *inode, int sync, const char *hint)
+ 				ni->ni_flags &= ~NI_FLAG_UPDATE_PARENT;
+ 		}
+ 
++update_list:
+ 		/* Update attribute list. */
+ 		if (ni->attr_list.size && ni->attr_list.dirty) {
+ 			if (inode->i_ino != MFT_REC_MFT || sync) {
+diff --git a/fs/ntfs3/inode.c b/fs/ntfs3/inode.c
+index c31423c..aefaa57 100644
+--- a/fs/ntfs3/inode.c
++++ b/fs/ntfs3/inode.c
+@@ -572,6 +572,7 @@ static int ntfs_init_ads_node(struct inode *inode, const __le16 *ads_name,
+ 			/* Looks like the only reasons: ENOSPC/ENOMEM .*/
+ 			return err;
+ 		}
++		mark_inode_dirty(&nb->vfs_inode);
+ 	}
+ 
+ 	if (is_attr_sparsed(attr))
+-- 
+2.54.0 (Apple Git-157)
+

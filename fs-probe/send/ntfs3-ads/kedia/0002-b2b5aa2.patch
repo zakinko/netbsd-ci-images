@@ -1,0 +1,102 @@
+From: Piyus Kedia <piyus@iiitd.ac.in>
+Subject: [PATCH] fs/ntfs3: do not return a stream inode from a base inode lookup
+Date: Mon,  7 Dec 2026 22:30:07 +0530
+Message-Id: <20261207170007.2894137-1-piyus@iiitd.ac.in>
+
+All streams of a file share its inode number.  ntfs_test_inode() tells
+them apart by ni->file.ads.len, which is 0 for the base inode but also
+for a stream inode until ntfs_init_ads_node() has set it.  A base
+lookup (ntfs_iget5_flags() without a stream name) that runs while
+another thread sets up a stream inode of the same file matches the
+I_NEW stream inode, waits for it and then uses it as the base inode.
+A stream inode has no MFT record, so ni->mi.mrec->seq is read from a
+NULL pointer.  Lookups in one directory are serialized by
+ni_lock_dir(), but a hard link in a second directory is enough: one
+thread creating streams through one name and one opening missing
+streams through the other got, on a plain volume:
+
+  BUG: KASAN: null-ptr-deref in ntfs_iget5_flags+0x19e/0x2d30
+  Read of size 2 at addr 0000000000000010 by task p/9514
+   ntfs_iget5_flags (fs/ntfs3/inode.c:746)
+   ntfs_iget5_flags (fs/ntfs3/inode.c:705)
+   dir_search_flags (fs/ntfs3/dir.c:318)
+   ntfs_lookup (fs/ntfs3/namei.c:96)
+
+followed by a NULL pointer dereference oops.
+
+Make ntfs_set_inode() point ni->base of a new stream inode at its base
+before the inode is hashed, and let a base lookup match only an inode
+whose base is unset or itself.
+
+This was found with syzkaller driven by an AI agent; the fix and this
+changelog were drafted with Claude Code and reviewed and tested by us.
+
+Fixes: be310476e886 ("fs/ntfs3: Add basic support for alternative data streams")
+Cc: stable@vger.kernel.org
+Signed-off-by: Kapil Vaswani <kapil@presceralabs.ai>
+Signed-off-by: Piyus Kedia <piyus@iiitd.ac.in>
+---
+Tested with KASAN on d70570cf8003 (fs/ntfs3 identical to c3500c5ef648;
+applies to next-20261204): the oops above in the first run on 3 of 3
+boots before, none in 5 runs (100000 stream creates) after.  The test
+then shows a separate problem: stream lookup and creation use the base
+MFT record without the base ni_lock, so the base gets marked bad.
+Reproducer available on request.
+
+ fs/ntfs3/inode.c | 12 ++++++++++--
+ 1 file changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/fs/ntfs3/inode.c b/fs/ntfs3/inode.c
+index 45f894d182dd..43b1e365e1a8 100644
+--- a/fs/ntfs3/inode.c
++++ b/fs/ntfs3/inode.c
+@@ -22,6 +22,7 @@
+ struct IGET5_PARAM {
+ 	const struct MFT_REF *ref;
+ 	const struct cpu_str *name;
++	struct inode *base;
+ };
+ 
+ /*
+@@ -666,7 +667,11 @@ static int ntfs_test_inode(struct inode *inode, void *data)
+ 
+ 	name = ig5->name;
+ 	if (!name || !name->ads_len) {
+-		if (!ni->file.ads.len) {
++		/*
++		 * A stream inode that is still being set up has ads.len 0,
++		 * but ntfs_set_inode() has already pointed its base elsewhere.
++		 */
++		if (!ni->file.ads.len && (!ni->base || ni->base == ni)) {
+ 			/* default file (not ads) match. */
+ 			return 1;
+ 		}
+@@ -685,6 +690,8 @@ static int ntfs_set_inode(struct inode *inode, void *data)
+ 	const struct IGET5_PARAM *ig5 = data;
+ 
+ 	inode->i_ino = ino_get(ig5->ref);
++	if (ig5->base)
++		ntfs_i(inode)->base = ntfs_i(ig5->base);
+ 	return 0;
+ }
+ 
+@@ -694,7 +701,7 @@ struct inode *ntfs_iget5_flags(struct super_block *sb,
+ {
+ 	int err;
+ 	/* Pack params to pass in iget5_locked. */
+-	struct IGET5_PARAM ig5 = { ref, name };
++	struct IGET5_PARAM ig5 = { ref, name, NULL };
+ 	u64 ino = ino_get(ref);
+ 	struct inode *inode, *base = NULL;
+ 	bool ads = name && name->ads_len;
+@@ -705,6 +712,7 @@ struct inode *ntfs_iget5_flags(struct super_block *sb,
+ 		base = ntfs_iget5_flags(sb, ref, NULL, 0);
+ 		if (IS_ERR(base))
+ 			return base;
++		ig5.base = base;
+ 	}
+ 
+ 	inode = iget5_locked(sb, ino, ntfs_test_inode, ntfs_set_inode, &ig5);
+-- 
+2.34.1
+

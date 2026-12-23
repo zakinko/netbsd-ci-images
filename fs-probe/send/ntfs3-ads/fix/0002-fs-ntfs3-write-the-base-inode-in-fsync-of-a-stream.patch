@@ -1,0 +1,49 @@
+From 0f761cb8b686ecf48c8e7b10e35ff3b39efefd1d Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Wed, 23 Dec 2026 15:09:05 +0900
+Subject: [PATCH 2/2] fs/ntfs3: write the base inode in fsync() of a stream
+
+fsync() wrote the inode it was called for and, for a file, the parent
+directories. For a stream that leaves out the base inode and its
+parents: a stream just made, or a stream of a file just made, was gone
+after a crash although fsync() had returned 0.
+
+Go on with the base inode after the stream, as fs/ntfs does.
+
+Fixes: be310476e886 ("fs/ntfs3: Add basic support for alternative data streams")
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ntfs3/file.c | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/fs/ntfs3/file.c b/fs/ntfs3/file.c
+index a02244e..5b7541c 100644
+--- a/fs/ntfs3/file.c
++++ b/fs/ntfs3/file.c
+@@ -1539,6 +1539,7 @@ static ssize_t ntfs_file_splice_write(struct pipe_inode_info *pipe,
+ int ntfs_file_fsync(struct file *file, loff_t start, loff_t end, int datasync)
+ {
+ 	struct inode *inode = file_inode(file);
++	struct ntfs_inode *ni = ntfs_i(inode);
+ 	struct super_block *sb = inode->i_sb;
+ 	struct ntfs_sb_info *sbi = sb->s_fs_info;
+ 	int err, ret;
+@@ -1552,8 +1553,14 @@ int ntfs_file_fsync(struct file *file, loff_t start, loff_t end, int datasync)
+ 
+ 	ret = write_inode_now(inode, !datasync);
+ 
++	if (!ret && !is_ni_base(ni)) {
++		/* A stream is reached through the records of its base inode. */
++		ni = ni->base;
++		ret = write_inode_now(&ni->vfs_inode, !datasync);
++	}
++
+ 	if (!ret) {
+-		ret = ni_write_parents(ntfs_i(inode), !datasync);
++		ret = ni_write_parents(ni, !datasync);
+ 	}
+ 
+ 	if (!ret) {
+-- 
+2.54.0 (Apple Git-157)
+

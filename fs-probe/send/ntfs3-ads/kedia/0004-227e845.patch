@@ -1,0 +1,85 @@
+From: Piyus Kedia <piyus@iiitd.ac.in>
+Subject: [PATCH] fs/ntfs3: free the stream name only in ntfs_free_inode()
+Date: Mon,  7 Dec 2026 20:01:05 +0530
+Message-Id: <20261207143105.2695891-1-piyus@iiitd.ac.in>
+
+ntfs_test_inode() compares the stream name of a lookup with
+ni->file.ads.name of each hashed inode with the same number.
+find_inode() calls it before it checks I_FREEING, and evict() unhashes
+the inode only after ->evict_inode(), where ni_clear() frees ads.name
+and sets it to NULL, leaving ads.len set.  A lookup of a stream that
+runs while another stream of the same file, with a name of the same
+length, is evicted therefore reads the freed name or passes NULL to
+memcmp().  Unlinking a stream evicts it.  Two threads, one creating
+and unlinking streams of a file and one opening missing streams of it,
+got this within seconds, and then a NULL pointer dereference oops:
+
+  BUG: KASAN: slab-use-after-free in memcmp+0x7b/0xb0
+  Read of size 8 at addr ffff88804c96d0c0 by task p/9511
+   memcmp (lib/string.c:665)
+   ntfs_test_inode (fs/ntfs3/inode.c:674)
+   find_inode (fs/inode.c:1060)
+   iget5_locked (fs/inode.c:1399)
+   ntfs_iget5_flags (fs/ntfs3/inode.c:710)
+  Freed by task 9513:
+   ni_clear (fs/ntfs3/frecord.c:135)
+   evict (fs/inode.c:829)
+   iput (fs/inode.c:2051)
+   filename_unlinkat (fs/namei.c:5741)
+
+Free ads.name in ntfs_free_inode() instead, which runs after the inode
+has left the hash and an RCU grace period has passed.
+
+This was found with syzkaller driven by an AI agent; the fix and this
+changelog were drafted with Claude Code and reviewed and tested by us.
+
+Fixes: be310476e886 ("fs/ntfs3: Add basic support for alternative data streams")
+Cc: stable@vger.kernel.org
+Signed-off-by: Kapil Vaswani <kapil@presceralabs.ai>
+Signed-off-by: Piyus Kedia <piyus@iiitd.ac.in>
+---
+Tested with KASAN on d70570cf8003 (fs/ntfs3 and fs/inode.c identical
+to mainline c3500c5ef648; the patch also applies to next-20261204).
+The two-thread test above: the reports and the oops in its first run in
+2 of 2 boots before, nothing in 5 runs (100000 unlinks) after.  A
+drop_caches variant: 5 of 20 runs before, 0 of 20 after, same output.
+Reproducer available on request.
+
+ fs/ntfs3/frecord.c | 3 +--
+ fs/ntfs3/super.c   | 6 ++++++
+ 2 files changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/fs/ntfs3/frecord.c b/fs/ntfs3/frecord.c
+index 16ac847de48d..c0150f808e24 100644
+--- a/fs/ntfs3/frecord.c
++++ b/fs/ntfs3/frecord.c
+@@ -132,8 +132,7 @@ void ni_clear(struct ntfs_inode *ni)
+ 			ni->file.offs_folio = NULL;
+ 		}
+ #endif
+-		kfree(ni->file.ads.name);
+-		ni->file.ads.name = NULL;
++		/* ads.name is freed in ntfs_free_inode(). */
+ 	}
+ 
+ 	if (ni->base && ni->base != ni) {
+diff --git a/fs/ntfs3/super.c b/fs/ntfs3/super.c
+index 29aabdc8a801..2a2ea8c02b68 100644
+--- a/fs/ntfs3/super.c
++++ b/fs/ntfs3/super.c
+@@ -692,6 +692,12 @@ static void ntfs_free_inode(struct inode *inode)
+ {
+ 	struct ntfs_inode *ni = ntfs_i(inode);
+ 
++	/*
++	 * Not in ni_clear(): ntfs_test_inode() compares ads.name for as
++	 * long as the inode is hashed, i.e. until after ->evict_inode().
++	 */
++	if (!(ni->ni_flags & NI_FLAG_DIR))
++		kfree(ni->file.ads.name);
+ 	mutex_destroy(&ni->ni_lock);
+ 	kmem_cache_free(ntfs_inode_cachep, ni);
+ }
+-- 
+2.34.1
+

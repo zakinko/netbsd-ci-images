@@ -1,0 +1,71 @@
+From: Piyus Kedia <piyus@iiitd.ac.in>
+Subject: [PATCH] fs/ntfs3: do not free the base inode's attribute list with a stream
+Date: Mon,  7 Dec 2026 22:30:45 +0530
+Message-Id: <20261207170045.2895105-1-piyus@iiitd.ac.in>
+
+al_destroy() works on ni->base, and ni_clear() calls it for every
+inode it clears, stream inodes included.  So evicting a stream inode
+frees the attribute list of the base inode, which stays in use, and
+does it without the base inode's lock.  Any failed stream lookup does
+this: open("file:nosuch") sets up a stream inode, ntfs_init_ads_node()
+returns -ENOENT and iget_failed() evicts it.  A reader of the list at
+that moment uses freed memory.  One thread opening a missing stream
+while another opened and read an existing stream of the same file got,
+on a plain volume:
+
+  BUG: KASAN: slab-use-after-free in ntfs_cmp_names+0x19d/0x270
+  Read of size 2 at addr ffff88802a9770bc by task p/9427
+   ntfs_cmp_names (fs/ntfs3/upcase.c:47)
+   al_find_ex (fs/ntfs3/attrlist.c:225)
+   ni_find_attr (fs/ntfs3/frecord.c:223)
+   attr_data_get_block_locked (fs/ntfs3/attrib.c:1048)
+  Freed by task 9424:
+   al_destroy (fs/ntfs3/attrlist.c:34)
+   ni_clear (fs/ntfs3/frecord.c:110)
+   evict (fs/inode.c:829)
+   ntfs_iget5_flags (fs/ntfs3/inode.c:741)
+
+Without a reader the file loses its list: its other streams are no
+longer found, and after later stream creates and a remount it showed
+no streams at all.
+
+Let al_destroy() free the list of the inode it is given; a stream
+inode has none of its own.
+
+This was found with syzkaller driven by an AI agent; the fix and this
+changelog were drafted with Claude Code and reviewed and tested by us.
+
+Fixes: be310476e886 ("fs/ntfs3: Add basic support for alternative data streams")
+Cc: stable@vger.kernel.org
+Signed-off-by: Kapil Vaswani <kapil@presceralabs.ai>
+Signed-off-by: Piyus Kedia <piyus@iiitd.ac.in>
+---
+Tested with KASAN on d70570cf8003 (fs/ntfs3 identical to c3500c5ef648;
+applies to next-20261204): the test above reported in 3 of 3 runs of
+300 rounds before, 0 of 3 after, where the reader then succeeded in
+900 of 900 rounds (8 to 24 of 300 before).  After one failed lookup a
+file keeps all its streams across creates and a remount (it lost them
+before).  Reproducer available on request.
+
+ fs/ntfs3/attrlist.c | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/fs/ntfs3/attrlist.c b/fs/ntfs3/attrlist.c
+index 8710560cf294..674cf7f4b938 100644
+--- a/fs/ntfs3/attrlist.c
++++ b/fs/ntfs3/attrlist.c
+@@ -29,7 +29,10 @@ static inline bool al_is_valid_le(const struct ntfs_inode *ni,
+ 
+ void al_destroy(struct ntfs_inode *ni)
+ {
+-	ni = ni->base;
++	/*
++	 * Not ni->base: ni_clear() calls this for stream inodes too, and the
++	 * base inode may still be using its list.
++	 */
+ 	run_close(&ni->attr_list.run);
+ 	kvfree(ni->attr_list.le);
+ 	ni->attr_list.le = NULL;
+-- 
+2.34.1
+

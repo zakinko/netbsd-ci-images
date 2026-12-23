@@ -1,0 +1,109 @@
+From: Piyus Kedia <piyus@iiitd.ac.in>
+Subject: [PATCH] fs/ntfs3: walk the attribute list under ni_lock in ni_query_ads()
+Date: Tue,  8 Dec 2026 06:50:07 +0530
+Message-Id: <20261208012007.3085505-1-piyus@iiitd.ac.in>
+
+Reading "file:query_streams" lists the named $DATA attributes through
+ni_query_ads(), which walks the base inode's attribute list with
+ni_enum_attr_ex() and keeps the list entry pointer across
+ntfs_utf16_to_nls() and copy_to_iter(), but takes no lock.  Adding an
+attribute to the file, e.g. creating a stream, can reallocate the list
+in al_add_le(), and the walk goes on in freed memory.  One thread reading
+file:query_streams in a loop while another created streams of the file
+hit this in 5 of 5 runs on a plain volume; with the reader held in
+copy_to_iter() by userfaultfd, every time:
+
+  BUG: KASAN: slab-use-after-free in al_enumerate+0x2f/0x150
+  Read of size 2 at addr ffff888049e53884 by task u6/9534
+   al_enumerate (fs/ntfs3/attrlist.c:147)
+   ni_enum_attr_ex (fs/ntfs3/frecord.c:281)
+   ni_query_ads (fs/ntfs3/frecord.c:3404)
+   ntfs_file_read_iter (fs/ntfs3/file.c:851)
+  Freed by task 9531:
+   al_add_le (fs/ntfs3/attrlist.c:336)
+   ni_insert_resident (fs/ntfs3/frecord.c:1514)
+   ntfs_iget5_flags (fs/ntfs3/inode.c:569)
+
+Hold ni_lock for the walk.  Drop it around copy_to_iter(), which may
+fault (as ntfs_readdir() does), and after a copy walk the list again
+from the start: *pos tells how far the listing got.
+
+This was found with syzkaller driven by an AI agent; the fix and this
+changelog were drafted with Claude Code and reviewed and tested by us.
+
+Fixes: be310476e886 ("fs/ntfs3: Add basic support for alternative data streams")
+Cc: stable@vger.kernel.org
+Signed-off-by: Kapil Vaswani <kapil@presceralabs.ai>
+Signed-off-by: Piyus Kedia <piyus@iiitd.ac.in>
+---
+Tested with KASAN on d70570cf8003 (fs/ntfs3 identical to c3500c5ef648;
+applies to next-20261204) with our other stream fixes applied: the race
+above in 5 of 5 runs before, 0 of 5 after; the userfaultfd case 3 of 3
+before, 0 of 3 after.  Applies on top of the pending ni_query_ads()
+short-copy patch ("if (*pos < vbo) break;") and was tested there too.
+It does not apply on top of our own short-copy fix for the same function,
+<20261207143019.2691260-1-piyus@iiitd.ac.in>; if that one is taken instead, I will rebase.
+Reproducer available on request.
+
+ fs/ntfs3/frecord.c | 22 ++++++++++++++++++++--
+ 1 file changed, 20 insertions(+), 2 deletions(-)
+
+diff --git a/fs/ntfs3/frecord.c b/fs/ntfs3/frecord.c
+index 16ac847de48d..95395fc52a08 100644
+--- a/fs/ntfs3/frecord.c
++++ b/fs/ntfs3/frecord.c
+@@ -3400,6 +3400,9 @@ ssize_t ni_query_ads(struct ntfs_inode *ni, loff_t *pos, struct iov_iter *iter)
+ 	 * Enumerate ADS.
+ 	 */
+ 	ni = ni->base;
++	ni_lock(ni);
++restart:
++	vbo = 0;
+ 	attr = NULL;
+ 	while ((attr = ni_enum_attr_ex(ni, attr, &le, NULL))) {
+ 		if (attr->type != ATTR_DATA || !attr->name_len)
+@@ -3407,8 +3410,10 @@ ssize_t ni_query_ads(struct ntfs_inode *ni, loff_t *pos, struct iov_iter *iter)
+ 
+ 		if (!buf) {
+ 			buf = kmalloc(PAGE_SIZE, GFP_NOFS);
+-			if (!buf)
+-				return -ENOMEM;
++			if (!buf) {
++				ret = -ENOMEM;
++				break;
++			}
+ 		}
+ 
+ 		/* attr - named DATA attribute (ADS). */
+@@ -3435,8 +3440,20 @@ ssize_t ni_query_ads(struct ntfs_inode *ni, loff_t *pos, struct iov_iter *iter)
+ 		if (vbo + err > *pos) {
+ 			size_t off = *pos - vbo;
+ 			used = err - off;
++			/*
++			 * Do not hold ni_lock across a copy that may fault.
++			 * The list may change meanwhile: walk it again after.
++			 */
++			ni_unlock(ni);
+ 			done = copy_to_iter(Add2Ptr(buf, off), min(used, bytes),
+ 					    iter);
++			ni_lock(ni);
++			if (done && done < bytes) {
++				ret += done;
++				*pos += done;
++				bytes -= done;
++				goto restart;
++			}
+ 		} else {
+ 			done = 0;
+ 		}
+@@ -3448,6 +3465,7 @@ ssize_t ni_query_ads(struct ntfs_inode *ni, loff_t *pos, struct iov_iter *iter)
+ 		bytes -= done;
+ 		vbo += err;
+ 	}
++	ni_unlock(ni);
+ 	kfree(buf);
+ 	return ret;
+ }
+-- 
+2.34.1
+
