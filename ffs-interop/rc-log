@@ -44,6 +44,9 @@ back() {
 	fs $N-full -n -f || { fs $N-full -y -f; }
 	mt $N-log -o log /dev/$D /mnt && { check $N-log; echo a > /mnt/a; um /mnt $N-log; fs $N-log -n -f; }
 }
+roup() {	# ro のまま更新してから rw にしても log は使われるか
+	st $N; mt $N-r -r /dev/$D /mnt; mt $N-ru -u -r /dev/$D /mnt; mt $N-rw -u -o rw /dev/$D /mnt; check $N; um /mnt $N; fs $N -n -f
+}
 stress() {	# directory、scenario、device
 	j=0; k=${1:?}
 	while :; do
@@ -92,7 +95,7 @@ n0=$(dmesg | wc -l); dn=0; [ $M = loop ] && dn=1
 for N in $(cat /testnames); do
 	dn=$((dn + 1)); D=ld${dn}d; (cd /dev && [ -c rld${dn}d ] || sh MAKEDEV ld$dn > /dev/null 2>&1)
 	K=/k/$dn; mkdir -p $K; [ $M = loop ] || echo "T == $N"
-	case $M in loop) loop ;; mkroot) mkroot ;; *) back ;; esac
+	case $M in roup) roup ;; loop) loop ;; mkroot) mkroot ;; *) back ;; esac
 done
 if [ $M = loop ]; then echo "T KILLME"; sleep 600; fi
 echo "T END"; sync; halt -p

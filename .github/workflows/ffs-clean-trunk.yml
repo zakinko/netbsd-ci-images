@@ -6,9 +6,10 @@ on:
   workflow_dispatch:
     inputs:
       branch: { description: '試す branch', type: string, required: true }
-      set: { description: 'clean か log', type: choice, options: [clean, log, snap], required: true }
+      set: { description: 'clean か log', type: choice, options: [clean, log, snap, root], required: true }
       toolskey: { description: '道具の cache の鍵の commit', type: string, default: 'b272467e2d987ddace97a4ac0fdd2d3c9ff529d7' }
       build_run: { description: '建てた run (空なら建てる)', type: string, default: '' }
+      ctl: { description: 'ctl は branch の何個前か', type: string, default: '2' }
       atf: { description: 'ATF も回す', type: boolean, default: true }
       run: { description: '落とす試験も回す', type: boolean, default: true }
 permissions: { contents: read, actions: read }
@@ -48,7 +49,7 @@ jobs:
           norm() { grep -E 'warning:' $1 | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort | uniq -c | LC_ALL=C sort; }
           X="-O2 -Wall -Wextra -Wshadow -Wcast-qual -Wconversion -Wsign-compare -Wmissing-prototypes -Wstrict-prototypes -Wpointer-arith -Wformat=2 -Wundef"
           for v in ctl v1 v2; do
-            case $v in ctl) git checkout -q ${{ inputs.branch }}~2 ;; v1) git checkout -q ${{ inputs.branch }}~1 ;; v2) git checkout -q ${{ inputs.branch }} ;; esac
+            case $v in ctl) git checkout -q ${{ inputs.branch }}~${{ inputs.ctl }} ;; v1) git checkout -q ${{ inputs.branch }}~1 ;; v2) git checkout -q ${{ inputs.branch }} ;; esac
             git log -1 --format="$v %H %s"; D=$GITHUB_WORKSPACE/out/$v; mkdir -p $D
             printf 'include "arch/amd64/conf/GENERIC"\nno options WAPBL\n' > sys/arch/amd64/conf/NOWAPBL
             for k in GENERIC NOWAPBL; do
@@ -244,10 +245,10 @@ jobs:
   # root の file system が log より後に書かれた時、起動が止まらないか
   root:
     needs: build
-    if: ${{ !cancelled() && inputs.run && inputs.set == 'log' && (needs.build.result == 'success' || inputs.build_run != '') }}
+    if: ${{ !cancelled() && inputs.run && (inputs.set == 'log' || inputs.set == 'root') && (needs.build.result == 'success' || inputs.build_run != '') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    strategy: { fail-fast: false, matrix: { v: [ctl, v2] } }
+    strategy: { fail-fast: false, matrix: { v: [ctl, v1, v2] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -265,6 +266,9 @@ jobs:
           echo "#### after FreeBSD"; sh ffs-interop/rootlog.sh $v o/rootw.img c-root2.log
           echo "#### once more"; sh ffs-interop/rootlog.sh $v o/rootw.img c-root3.log
           echo "#### NetBSD only"; sh ffs-interop/rootlog.sh $v same.img c-root4.log
+          sudo mv /mnt/root .; echo "#### full check"; sudo chmod 666 o/rootw.img; mkdir -p t; truncate -s 160m t/cm.img t/cl.img; T=fin sh ffs-interop/host.sh $v backp o/rootw.img
+          echo "#### ro to ro to rw"; sudo cp ffs-interop/rc-clean root/etc/rc; T=roup LIM=300 sh ffs-interop/host.sh $v kill t/cm.img t/cl.img; sudo cp ffs-interop/rc-log root/etc/rc
+          for m in 1 2; do [ $m = 1 ] && i=t/cm.img || i=t/cl.img; mv $i t/l${m}u.img; done; T=roup sh ffs-interop/host.sh $v roup t/l1u.img t/l2u.img
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: 'root-log-${{ matrix.v }}', path: "c-*.log\nl-*.log", retention-days: 90 }
