@@ -245,9 +245,9 @@ jobs:
           for i in two2 two1; do for k in base ${{ inputs.kernels }}; do
             cp --sparse=always $i.img t.img; : > log; case $i in two1) ty=44bsd ;; *) ty=ufs2 ;; esac
             echo "R == NetBSD had $i mounted: $(python3 $P/ufsinfo.py sb t.img)"
-            printf 'mkdir -p /run/m; mount -t ufs -o ufstype=%s /dev/vda /run/m; echo "S $(grep /run/m /proc/mounts)"; echo x > /run/m/new && echo "S written"; umount /run/m; dmesg | grep -i ufs | sed "s/^/S /"\n' $ty > g.sh
-            timeout 120 vng -v --run k/bz-$k --user root --memory 3G --cpus 4 --disk $PWD/t.img -- sh $PWD/g.sh < /dev/null >> log 2>&1 || true
-            grep -aq '^S ' log || tail -30 log; echo "R kernel $k: $(grep -aE '^S ' log | tr '\r\n' '  ')"; echo "R   then $(python3 $P/ufsinfo.py sb t.img | grep -oE 'clean=[0-9]+')"
+            mkdir -p out; rm -f out/g.txt; printf 'exec > '$PWD'/out/g.txt 2>&1; mkdir -p /run/m; mount -t ufs -o ufstype=%s /dev/vda /run/m; echo "S $(grep /run/m /proc/mounts)"; echo x > /run/m/new && echo "S written"; umount /run/m; dmesg | grep -i ufs | sed "s/^/S /"\n' $ty > g.sh
+            timeout 120 vng -v --run k/bz-$k --user root --memory 3G --cpus 4 --rwdir=$PWD/out --disk $PWD/t.img -- sh $PWD/g.sh < /dev/null >> log 2>&1 || true
+            echo "R kernel $k: $(tr '\n' ' ' < out/g.txt)"; echo "R   then $(python3 $P/ufsinfo.py sb t.img | grep -oE 'clean=[0-9]+')"
           done; done
 
   fsck2:
