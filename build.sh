@@ -34,7 +34,7 @@ K=$(pwd)
 for m in geom_raid geom_nop geom_gate; do
 	(cd /usr/src/sys/modules/geom/$m
 	make -s KERNBUILDDIR=$K SYSDIR=/usr/src/sys
-	find -L . /usr/obj -name "$m.ko" -exec cp {} "$top/out/kernel/" \;)
+	find -L . -name "$m.ko" -exec cp {} "$top/out/kernel/" \;)
 done
 rm -f ./*.o
 cd /usr/src
