@@ -1,0 +1,19 @@
+name: ufs-bsdkeep の image の snapshot を block ごとに比べる
+on:
+  workflow_dispatch:
+    inputs:
+      run: { description: 'ufs-bsdkeep の run', required: true }
+concurrency: { group: ufs-snapview, cancel-in-progress: true }
+jobs:
+  view:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'bk-ck?', path: ck, merge-multiple: true, run-id: '${{ inputs.run }}', github-token: '${{ github.token }}' }
+      - run: |
+          cd ck; gunzip *.img.gz
+          for i in s1 s1s s2 s2s s2full ns1 ns2 ns2s ns2full; do for k in base snap; do
+            echo "R == $k-$i against fix-$i (where Linux wrote nothing)"; python3 ../fs-probe/send/ufs-bsdkeep/snapview.py fix-$i.img $k-$i.img || true
+          done; done
