@@ -37,7 +37,7 @@ jobs:
           mkdir k; for n in c1 c2; do gzip -1c img/$n.img > k/$n.img.gz; done
           for n in c1 c2 cu cl; do echo "S killed $n $(./sbr img/$n.img)"; for o in n f o; do cp --sparse=always img/$n.img img/$n$o.img; done; rm img/$n.img; done
           sudo mv root r.raw /mnt/; mv in keep-in
-          mkdir f o x; truncate -s 64m x/tn.img x/z0.img x/z2.img; mv img/*f.img f/; mv img/*o.img o/; mv img/* x/; ls -ls f o x
+          mkdir f o x; truncate -s 64m x/tn.img x/z0.img x/z2.img; mv img/uf.img x/; mv img/*f.img f/; mv img/*o.img o/; mv img/* x/; ls -ls f o x
       - uses: actions/upload-artifact@v4
         with: { name: 'killed-${{ matrix.v }}', path: k, retention-days: 7 }
       - uses: vmactions/freebsd-vm@v1

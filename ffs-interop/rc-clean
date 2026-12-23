@@ -44,7 +44,11 @@ k_cl() { newfs -I -O2 /dev/r$D > /dev/null 2>&1; mt $N -o log /dev/$D $K; }
 ret() {	# 戻った image
 	dc $N; fs $N -p
 	mt $N /dev/$D /mnt || return; dmesg | grep -E "$D.*not clean|replay" | tail -2 | sed "s/^/T $N dmesg | /"
-	cmpk $N; cmpo; um /mnt $N
+	cmpk $N; cmpo
+	# clean と言われた物を NetBSD が使い続ける: d/0 の後ろに書くと、使用中なのに
+	# 空きと書かれた block へ行く。d/0 だけが変わるのが正しい
+	j=0; data more; while [ $j -lt 300 ]; do cat /var/shm/d; j=$((j + 1)); done >> /mnt/d/0; sync
+	um /mnt $N; mt $N-more -r /dev/$D /mnt && { cmpk $N-more; um /mnt $N-more; }
 	fs $N -n -f; fs $N -y -f; fs $N-2 -n -f
 	mt $N-2 -r /dev/$D /mnt && { cmpk $N-2; um /mnt $N-2; }
 }
