@@ -5,6 +5,7 @@
 #   sb <img>            fs_clean, fs_flags, fs_metackhash, fs_quota_magic, snapshots
 #   flip <img> sb|cg:N|ino:PATH   change something without the check hash
 #   set <img> sb <off> <n>        a 32bit word of the superblock
+#   blocks <img> <delta> <ino>..  add to di_blocks of UFS2 inodes, the check hash right
 import struct, sys
 T = []
 for i in range(256):
@@ -19,7 +20,7 @@ def crc(b):
     return c
 cmd, img = sys.argv[1:3]
 a = sys.argv[3:]
-f = open(img, 'r+b' if cmd in ('flip', 'set') else 'rb')
+f = open(img, 'r+b' if cmd in ('flip', 'set', 'blocks') else 'rb')
 def rd(o, n):
     f.seek(o); return f.read(n)
 for sb, E in ((s, e) for s in (65536, 8192) for e in '<>'):
@@ -114,3 +115,8 @@ elif cmd == 'flip':
     b = rd(o, 1); f.seek(o); f.write(bytes([b[0] ^ 0x55])); print('flipped', w, 'at', o)
 elif cmd == 'set':
     f.seek(sb + int(a[1])); f.write(struct.pack(E + 'I', int(a[2], 0)))
+elif cmd == 'blocks':
+    for i in map(int, a[1:]):
+        p = bytearray(rd(iloc(i), isz)); struct.pack_into(E + 'Q', p, 24, struct.unpack_from(E + 'Q', p, 24)[0] + int(a[0]))
+        if struct.unpack_from(E + 'I', p, 244)[0]: struct.pack_into(E + 'I', p, 244, crc(zero(bytes(p), 244)))
+        f.seek(iloc(i)); f.write(p); show(i, '-')

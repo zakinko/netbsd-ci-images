@@ -22,7 +22,7 @@ env: { P: fs-probe/send/ufs-bsdkeep }
 
 jobs:
   prep:
-    if: inputs.prep_run == '' && inputs.jobs != 'fsck2'
+    if: inputs.prep_run == '' && !startsWith(inputs.jobs, 'fsck2')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -289,6 +289,7 @@ jobs:
           sudo chmod 666 /dev/kvm; gcc -O2 -Wall -o snapcheck $P/snapcheck.c; mkdir ck log
           for i in all/crash*.gz; do gunzip -c $i > ck/linux-$(basename $i .gz); done; gunzip in/s2s.img.gz in/s2.img.gz; rm -rf all; ls ck
       - name: FreeBSD だけで書いて止める
+        if: inputs.jobs != 'fsck2 only'
         run: |
           set +e
           . $P/bsdvm.sh; vm_get freebsd 15.0; vm_start; vm_put $P; vm_stop; cp $VD/freebsd-15.0.qcow2 $VD/keep
@@ -300,7 +301,11 @@ jobs:
       - name: fsck
         run: |
           set +e
-          . $P/bsdvm.sh; OS=freebsd REL=15.0
+          . $P/bsdvm.sh; OS=freebsd REL=15.0; [ -e $VD/key ] || { vm_get freebsd 15.0; rm ck/*; }
+          # made by FreeBSD, unmounted, and nobody has written to it since; only di_blocks is 8 too small
+          for i in s2s s2; do for n in 12 13 14; do [ $i = s2s ] || n=$((n - 12)); cp --sparse=always in/$i.img ck/only$n-$i.img
+            q=$(python3 $P/ufsinfo.py sb in/$i.img | sed 's/.*snap=\[\(.*\)\]/\1/;s/,//g'); [ $i = s2s ] && q=$n || q=$(echo $q | cut -d' ' -f$((n + 1)))
+            python3 $P/ufsinfo.py blocks ck/only$n-$i.img -8 $q; done; done
           for i in ck/*.img; do echo "R before $i"; ./snapcheck count $i; done
           for r in 1 2 3; do
             vm_start; for i in ck/*.img; do b=$(basename $i .img)
