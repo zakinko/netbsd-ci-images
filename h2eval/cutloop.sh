@@ -14,9 +14,9 @@ cat $s/job.log; cp $s/console.log $o/console.write; ls -ls cut.log
 python3 $h/replay.py cut.base cut.log cuts $6 $7 2048 16777216 16779264 | tee $o/cuts.txt
 cp $s/keep.ref $o/
 echo "== the cuts, by kusumi's fsck"
-nb=0
+nb=0; torn=' '
 for i in cuts/r*.img; do
-	$e/bin/fsck_hammer2 -b $i > fsck.out 2>&1 || { nb=$((nb + 1)); echo "!! $i"; tail -3 fsck.out; }
+	$e/bin/fsck_hammer2 -b $i > fsck.out 2>&1 || { nb=$((nb + 1)); torn="$torn$(basename $i .img) "; echo "!! $i"; tr '\r' '\n' < fsck.out | grep -v 'blockref (' | tail -3 | cut -c1-200; }
 done
 echo "fsck: $(ls cuts/r*.img | wc -l) volumes, $nb bad"; [ $nb = 0 ] || rc=1
 echo "== the cuts, by the module"
@@ -30,9 +30,13 @@ for b in batch.??; do
 	echo "$b: $(grep -c ' on /dev/vd' $s/job.log) volumes, $(grep -c '^SAME' $s/job.log) checks same, $(grep -c '^DIFF' $s/job.log) differ"
 	grep -E '^!!|LOST|^DIFF' $s/job.log | head -30; cat $o/qemu.$b
 done
+echo x000 > $s/list
+$h/qemu.sh $e $s 1000 -drive file=cuts/x000.img,format=raw,if=virtio,snapshot=on > /dev/null
+echo "control, a volume older than its promises: $(grep -c LOST $s/job.log) losses told"
+grep -q LOST $s/job.log || { echo "!! the checker sees nothing"; rc=1; }
 k=0
 for i in cuts/r*.img; do
 	n=$(basename $i .img); k=$((k + 1))
-	if [ $((k % ${DFEVERY:-3})) = 0 ]; then zstd -q -T0 $i -o $o/$n.img.zst; cp cuts/$n.acks $o/; fi
+	if [ $((k % ${DFEVERY:-3})) = 0 ] || [ "${torn#* $n }" != "$torn" ]; then zstd -q -T0 $i -o $o/$n.img.zst; cp cuts/$n.acks $o/; fi
 done
 exit $rc

@@ -8,8 +8,8 @@ on:
   workflow_dispatch:
     inputs:
       scenes:
-        description: 'JSON list of read, write, fill, kill, cut'
-        default: '["read","write","fill","kill","cut"]'
+        description: 'JSON list of read, write, fill, kill, cut, craft'
+        default: '["read","write","fill","kill","cut","craft"]'
       kernels:
         description: 'JSON list of kasan, plain'
         default: '["kasan","plain"]'
@@ -172,6 +172,7 @@ jobs:
         scene: ${{ fromJSON(inputs.scenes) }}
         exclude:
           - scene: read
+          - scene: craft
     name: ${{ matrix.scene }} on DragonFly (${{ matrix.v }})
     steps:
       - uses: actions/checkout@v4
@@ -183,10 +184,10 @@ jobs:
           release: '6.4.2'
           prepare: sh h2eval/dfly-pkg.sh
           run: |
-            sh h2eval/dfly-check.sh in > in/dragonfly.txt 2>&1; echo $? > in/dragonfly.rc; rm -f in/*.zst
-            cat in/dragonfly.txt; exit $(cat in/dragonfly.rc)
+            { sh h2eval/dfly-check.sh in 2>&1; echo $? > in/dragonfly.rc; } | tee in/dragonfly.txt; rm -f in/*.zst
+            exit $(cat in/dragonfly.rc)
       - if: always()
-        run: '{ echo "```"; tail -c 60000 in/dragonfly.txt; echo "```"; } >> $GITHUB_STEP_SUMMARY; find in -name "*.zst" -delete'
+        run: 'find in -name "*.zst" -delete'
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: 'dragonfly-${{ matrix.scene }}-${{ matrix.v }}', path: in }

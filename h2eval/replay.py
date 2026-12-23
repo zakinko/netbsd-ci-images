@@ -50,6 +50,9 @@ while len(pts) < count and len(pts) < len(ents) - lo:
         pts.add(min(len(ents), max(lo, r.choice(hdr) + r.choice([0, 1, 1, 2, 3]))))
     else:
         pts.add(r.randrange(lo, len(ents) + 1))
+# Some of them while a volume header is half written.
+torn = set(i + 1 for i in r.sample(hdr, min(6, len(hdr))) if i + 1 >= lo)
+pts |= torn
 stable = out + '/stable.img'
 with open(stable, 'wb') as s:
     s.truncate(p1n * 512)
@@ -94,13 +97,18 @@ for n, c in enumerate(sorted(pts)):
     subprocess.check_call(['cp', '--sparse=always', stable, img])
     tail = [e for e in ents[done:c] if e[1] and not e[2] & DISC and p1 <= e[0] < p1 + p1n]
     # A FUA write that has completed is on the medium.
-    keep = r.choice([0, .3, .5, .7, .95, 1])
+    keep = .5 if c in torn else r.choice([0, .3, .5, .7, .95, 1])
     with open(img, 'r+b') as g:
         for e in tail:
-            apply(g, e, 1 if e[2] & FUA else (keep if r.random() < .5 else r.choice([0, 1])))
+            apply(g, e, 1 if e[2] & FUA else (keep if c in torn or r.random() < .5 else r.choice([0, 1])))
     with open('%s/r%03d.acks' % (out, n), 'w') as g:
         for a in acks.values():
             g.write(json.dumps(a) + '\n')
-    print('r%03d: cut at %d of %d, %d writes after the last flush, %d acknowledgments' %
-          (n, c, len(ents), len(tail), len(acks)))
+    if n == 0:                          # the control: old blocks, all promises
+        subprocess.check_call(['cp', '--sparse=always', img, out + '/x000.img'])
+    print('r%03d: cut at %d of %d, %d writes after the last flush, %d acknowledgments%s' %
+          (n, c, len(ents), len(tail), len(acks), ', in a header' if c in torn else ''))
+with open(out + '/x000.acks', 'w') as g:
+    for a in acks.values():
+        g.write(json.dumps(a) + '\n')
 os.unlink(stable)

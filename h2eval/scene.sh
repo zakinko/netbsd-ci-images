@@ -30,6 +30,8 @@ fill)
 kill)
 	img crash 8G; job crashw
 	$h/killloop.sh env $s crash.img out 8 || rc=1 ;;
+craft)
+	$h/craft.sh env $s out $((seed * 1000)) $((seed * 1000 + ${FUZZ:-250})) || rc=1 ;;
 cut)
 	img crash 8G; job crashw
 	$h/cutloop.sh env $s crash.img out 60 60 $seed || rc=1 ;;

@@ -10,4 +10,5 @@ bash /host/job.sh > /host/job.log 2>&1
 echo $? > /host/job.rc
 dmesg > /host/dmesg.txt
 sync -f /host; echo GUEST-DONE
-echo o > /proc/sysrq-trigger; sleep 100
+# Nothing may be read from the disk once it is off.
+echo o > /proc/sysrq-trigger; while :; do :; done
