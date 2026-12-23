@@ -21,7 +21,9 @@ jobs:
           sudo apt-get -q update
           sudo apt-get -qy install virtme-ng qemu-system-x86 flex bison bc libelf-dev libssl-dev dwarves
           sudo chmod 666 /dev/kvm; gunzip in/f1.img.gz in/f2.img.gz
-          python3 fs-probe/send/ufs-suj-poke.py nohash in/f2.img
+          # without the check hashes, which stop fsck before it looks at fs_clean
+          I="python3 fs-probe/send/ufs-bsdkeep/ufsinfo.py"; fl=$($I sb in/f2.img | grep -o ' flags=0x[0-9a-f]*' | cut -d= -f2)
+          $I set in/f2.img sb 1308 0; $I set in/f2.img sb 1312 $((fl & ~0x200)); $I sb in/f2.img
           git clone -q --depth 1 -b next-20261221 https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git $HOME/linux
       - run: |
           set -e
