@@ -1,6 +1,6 @@
-From 14791496934a8bd2edc9d8ac95bf1168b8c43585 Mon Sep 17 00:00:00 2001
+From 28c15147a14f11144171bdd5d1afbc27323913b2 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Wed, 23 Dec 2026 19:11:14 +0900
+Date: Wed, 23 Dec 2026 21:18:58 +0900
 Subject: [PATCH] ufs: leave the old uid and gid of a 44bsd inode alone
 
 A UFS1 inode had 16 bit ids at offset 4 once.  ufs still writes them for

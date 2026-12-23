@@ -1,0 +1,38 @@
+From 45c50f53505fa2f88628f926f057d5fe8b2f89fd Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Wed, 23 Dec 2026 21:18:58 +0900
+Subject: [PATCH] ufs: free what a failed truncate has allocated
+
+To make a file longer ufs_truncate() allocates its new last block.  That
+can take a full block for the old tail and indirect blocks before it, and
+when the filesystem is full, it can fail after some of them.  The size
+then stays as it was, but the file keeps the blocks, and fsck finds an
+incorrect block count and blocks missing in the bitmaps.
+
+Free them, as ufs_write_begin() does.
+
+Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
+---
+ fs/ufs/inode.c | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/fs/ufs/inode.c b/fs/ufs/inode.c
+index 31e02c2a6..75d83ce6e 100644
+--- a/fs/ufs/inode.c
++++ b/fs/ufs/inode.c
+@@ -1180,8 +1180,11 @@ static int ufs_truncate(struct inode *inode, loff_t size)
+ 
+ 	err = ufs_alloc_lastblock(inode, size);
+ 
+-	if (err)
++	if (err) {
++		/* a tail or an indirect block can be there already */
++		ufs_write_failed(inode->i_mapping, size);
+ 		goto out;
++	}
+ 
+ 	block_truncate_page(inode->i_mapping, size, ufs_getfrag_block);
+ 
+-- 
+2.54.0 (Apple Git-157)
+

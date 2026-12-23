@@ -35,6 +35,12 @@ for i in $O/img/*.img; do
 	done
 	case $b in *full) dd if=/dev/zero of=$M/fill bs=64k count=$(( $(stat -f -c '%a * %S' $M) / 65536 - 30 )) 2>&1 | grep -v rec; sync; r "  filled: $(stat -f -c '%f of %S' $M)" ;; esac
 	python3 $P/work.py $M ${WORK:-200} ${SEED:-1} 2>&1 | tail -3 | while read l; do r "  work: $l"; done
+	case $b in f*)	# growing a file that runs out of space halfway must leave it as it was
+		bs=$(python3 $P/ufsinfo.py sb $i | sed 's/.*bsize=\([0-9]*\).*/\1/'); truncate -s 100 $M/f1
+		dd if=/dev/zero of=$M/fill bs=64k 2>/dev/null; truncate -s -$((bs * 2)) $M/fill; sync
+		x=$(stat -c '%s %b' $M/f1); truncate -s 5000000 $M/f1 2>/dev/null; r "  grow exit $? size, blocks $x -> $(stat -c '%s %b' $M/f1)"
+		unlink $M/fill ;;
+	esac
 	sync; echo 3 > /proc/sys/vm/drop_caches; r "  still $(st), $(stat -f -c '%f free' $M)"; lst > $O/$k-$b.sha
 	umount $M || r "  umount failed"
 	info hash $i; info sb $i

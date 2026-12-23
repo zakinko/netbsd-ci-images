@@ -1,6 +1,6 @@
-From 278323a87a93406cec8242622b6439282a0b31fa Mon Sep 17 00:00:00 2001
+From 29b86a374ed37a0809c39f634c0efa8bd1de3b7a Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
-Date: Wed, 23 Dec 2026 19:11:14 +0900
+Date: Wed, 23 Dec 2026 21:18:58 +0900
 Subject: [PATCH] ufs: free the extended attributes of a removed UFS2 inode
 
 The blocks of the extended attributes have pointers of their own in a
@@ -18,7 +18,7 @@ Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
  1 file changed, 82 insertions(+)
 
 diff --git a/fs/ufs/inode.c b/fs/ufs/inode.c
-index 137f41202..f87268c19 100644
+index 6146fcd54..022af546e 100644
 --- a/fs/ufs/inode.c
 +++ b/fs/ufs/inode.c
 @@ -861,6 +861,86 @@ int ufs_sync_inode (struct inode *inode)
