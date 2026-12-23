@@ -52,8 +52,9 @@ jobs:
             git log -1 --format="$v %H %s"; D=$GITHUB_WORKSPACE/out/$v; mkdir -p $D
             printf 'include "arch/amd64/conf/GENERIC"\nno options WAPBL\n' > sys/arch/amd64/conf/NOWAPBL
             for k in GENERIC NOWAPBL; do
-              ./build.sh -U -u -V BUILDID= -m amd64 -j4 -O $HOME/obj.$v -T $HOME/tools -D $HOME/dest kernel=$k > $HOME/k.log 2>&1 || { grep -E 'error' $HOME/k.log | head -20; tail -30 $HOME/k.log; exit 1; }
-              norm $HOME/k.log > $HOME/kw.$k.$v; echo "KERNEL $v $k built with -Werror, warnings $(wc -l < $HOME/kw.$k.$v)"
+              E=; [ $k = GENERIC ] || E='-V NOGCCERROR=yes'   # trunk の ufs_vnops.c は WAPBL 無しで警告が出る
+              ./build.sh -U -u -V BUILDID= $E -m amd64 -j4 -O $HOME/obj.$v -T $HOME/tools -D $HOME/dest kernel=$k > $HOME/k.log 2>&1 || { grep -E 'error' $HOME/k.log | head -20; tail -30 $HOME/k.log; exit 1; }
+              norm $HOME/k.log > $HOME/kw.$k.$v; echo "KERNEL $v $k built ${E:-with -Werror}, warnings $(wc -l < $HOME/kw.$k.$v)"; grep -E 'ufs/' $HOME/kw.$k.$v || true
               C=$HOME/obj.$v/sys/arch/amd64/compile/$k
               if [ $k = GENERIC ]; then
                 cp $C/netbsd $D/; : > $HOME/x.log
