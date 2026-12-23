@@ -423,6 +423,20 @@ grep -E 'CHECK HASH|CONVERT|CORRECT' nb.out | head -6
 bad nb.img
 fsck_ffs -B le -f -y nb.img > nb.out 2>&1; echo "fsck_ffs -B le -y rc=$?"; grep -E 'CHECK HASH' nb.out | head -4
 bad nb.img
+echo "--- -B with a bad inode, corrected on the way, there and back"
+xz -dc $PLAIN > nb.img; ../poke nb.img ino 4
+for o in be le; do
+	fsck_ffs -B $o -f -y nb.img > nb.out 2>&1; echo "fsck_ffs -B $o -y rc=$?"
+	bad nb.img
+done
+echo "--- -B while our log is in it"
+xz -dc $PLAIN > nl0.img
+mnt nl0.img -o log && { echo l > $M/l; sync; sleep 2; cp nl0.img nl.img; }; un
+for o in be le; do
+	fsck_ffs -B $o -f -y nl.img > nb.out 2>&1; echo "fsck_ffs -B $o -y rc=$?"
+	grep -E 'JOURNAL|UNREF|CLEAR' nb.out | head -6
+	bad nl.img
+done
 
 }
 want R8 && {
