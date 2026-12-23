@@ -435,12 +435,37 @@ cat > fsy.c <<'EOF'
 int main(int c, char **v) { return c < 2 || fsync(open(v[1], O_RDONLY)); }
 EOF
 cc -o fsy fsy.c
+# logcpy from to: only the log, as when nothing else has reached the disk
+cat > logcpy.c <<'EOF'
+#include <sys/param.h>
+#include <ufs/ffs/fs.h>
+#include <err.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+int main(int c, char **v)
+{
+	static union { struct fs fs; char b[SBLOCKSIZE]; } u;
+	int f = open(v[1], O_RDONLY), t = open(v[2], O_RDWR);
+	uint64_t a, n; char *p;
+	if (pread(f, &u, sizeof(u), SBLOCK_UFS2) != sizeof(u)) err(1, "sb");
+	a = u.fs.fs_journallocs[0]; n = u.fs.fs_journallocs[1];
+	a *= u.fs.fs_journallocs[2]; n *= u.fs.fs_journallocs[2];
+	printf("log of %ju bytes at %ju\n", (uintmax_t)n, (uintmax_t)a);
+	p = malloc(n);
+	if (n == 0 || pread(f, p, n, a) != (ssize_t)n ||
+	    pwrite(t, p, n, a) != (ssize_t)n) err(1, "copy");
+	return 0;
+}
+EOF
+cc -o logcpy logcpy.c
 for w in FreeBSD NetBSD; do
 echo "--- -B while our log is in it, a file system $w made"
 if [ $w = FreeBSD ]; then xz -dc $PLAIN > nl0.img
 else rm -f nl0.img; dd if=/dev/zero of=nl0.img bs=1m count=64 2>/dev/null; newfs -F -s 64m -O2 nl0.img > /dev/null; fi
 # the copy is taken before the changes leave the log
-mnt nl0.img -o log && { i=0; while [ $i -lt 40 ]; do mkdir $M/l$i; i=$((i+1)); done; ./fsy $M/l39; echo "fsync rc=$?"; ./fsy $M; cp nl0.img nl.img; }; un
+mnt nl0.img -o log && { sync; sleep 2; sync; cp nl0.img nl.img; i=0; while [ $i -lt 40 ]; do mkdir $M/l$i; i=$((i+1)); done; ./fsy $M/l39; echo "fsync rc=$?"; ./fsy $M; cp nl0.img nl2.img; ./logcpy nl2.img nl.img; }; un
 cp nl.img nl1.img; echo "without replay: $(fsck_ffs -n -f nl1.img 2>&1 | grep 'files,')"
 for o in be le; do
 	fsck_ffs -B $o -f -y nl.img > nb.out 2>&1; echo "fsck_ffs -B $o -y rc=$?"
