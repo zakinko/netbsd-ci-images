@@ -40,7 +40,7 @@ fullmk)	# 満杯にしてから、inode の表も伸ばせなくなるまで作�
 	say filled $i; sync; df -k /mnt | tail -1
 	i=0; bad=0
 	while [ $i -lt 6000 ] && [ $bad -lt 40 ]; do
-		mkdir /mnt/d$i 2>> $O/mk.err || bad=$((bad + 1)); : > /mnt/f$i 2>> $O/mk.err || bad=$((bad + 1))
+		mkdir /mnt/d$i 2>> $O/mk.err || bad=$((bad + 1)); (: > /mnt/f$i) 2>> $O/mk.err || bad=$((bad + 1))
 		ln -s x /mnt/l$i 2>> $O/mk.err; mkfifo /mnt/p$i 2>> $O/mk.err; i=$((i + 1))
 	done
 	say made $i, $bad failed; sort $O/mk.err | sed 's/.*: //' | uniq -c

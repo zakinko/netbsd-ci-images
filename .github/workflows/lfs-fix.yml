@@ -61,7 +61,7 @@ jobs:
         run: |
           sudo apt-get -q update; sudo apt-get -qy install qemu-system-x86 e2fsprogs; sudo chmod 666 /dev/kvm
           mkdir root k res
-          gh run download ${{ inputs.build_run || github.run_id }} -n lfs-fix-kernels -D kern; cp kern/${{ matrix.v }}/netbsd kern/${{ matrix.v }}/syms k/
+          gh run download ${{ inputs.build_run || github.run_id }} -n lfs-fix-kernels -D kern; cp kern/${{ matrix.v }}/netbsd k/; cp kern/${{ matrix.v }}/syms k/ || : > k/syms
           for s in base rescue etc; do curl --retry 8 --retry-all-errors -sSfL $SETS/sets/$s.tar.xz | sudo tar -xJpf - -C root; done
           sudo cp -R lfs-img root/lfs-img; sudo cp lfs-img/rc root/etc/rc
           truncate -s 2500M root.raw; sudo mke2fs -q -t ext2 -O none,filetype,sparse_super -I 128 -b 4096 -d root -F root.raw; sudo chmod 666 root.raw
