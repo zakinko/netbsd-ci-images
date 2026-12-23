@@ -1,0 +1,39 @@
+name: 他の OS で書いた LFS の image を NetBSD で確かめる
+# 手で回すだけ。release に置いた image を fsck、全読み、書き足し、fsck する。
+on:
+  workflow_dispatch:
+    inputs:
+      build_run: { description: 'lfs-fix でカーネルを建てた run', required: true }
+      rel: { description: 'trunk / 11', default: trunk }
+      tag: { description: 'image の在る release', required: true }
+permissions: { contents: read, actions: read }
+env:
+  SETS: ${{ inputs.rel == '11' && 'https://cdn.netbsd.org/pub/NetBSD/NetBSD-11.1/amd64/binary' || 'https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/latest/amd64/binary' }}
+jobs:
+  test:
+        runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy: { fail-fast: false, matrix: { v: [fix] } }
+    env: { GH_TOKEN: '${{ github.token }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - name: root
+        run: |
+          sudo apt-get -q update; sudo apt-get -qy install qemu-system-x86 e2fsprogs; sudo chmod 666 /dev/kvm
+          mkdir root k res
+          gh run download ${{ inputs.build_run || github.run_id }} -n lfs-fix-kernels -D kern; cp kern/${{ matrix.v }}/netbsd k/; cp kern/${{ matrix.v }}/syms k/ || : > k/syms
+          for s in base rescue etc; do curl --retry 8 --retry-all-errors -sSfL $SETS/sets/$s.tar.xz | sudo tar -xJpf - -C root; done
+          sudo cp -R lfs-img root/lfs-img; sudo cp lfs-img/rc root/etc/rc
+          truncate -s 2500M root.raw; sudo mke2fs -q -t ext2 -O none,filetype,sparse_super -I 128 -b 4096 -d root -F root.raw; sudo chmod 666 root.raw
+      - name: 試験
+        run: |
+          r() { sh lfs-img/run.sh "$@" 2>&1 | tee -a res/log; }
+          gh release download ${{ inputs.tag }} -R $GITHUB_REPOSITORY -D res -p '*.img.gz'; gzip -d res/*.img.gz
+          for i in res/*.img; do r $(basename $i .img) 0 rt; done
+          # 番地を名前に
+          grep -aoE '^[a-z0-9]+-?[0-9]* make\| \?\(\) at ffffffff[0-9a-f]{8}' res/log | while read -r n m q at a; do
+            echo "$n $a $(awk -v a=$a '$1 > a { print p; exit } { p = $3 }' k/syms)"; done | tee res/trace
+          gzip -1 res/*.img; ls -l res
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "lfs-rt", path: res, retention-days: 7, compression-level: 0 }

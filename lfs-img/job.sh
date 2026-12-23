@@ -13,6 +13,22 @@ if [ $M = ref ]; then
 	umount /mnt; say ref umount $?
 	exit 0
 fi
+if [ $K = rt ]; then
+	# 他の OS で書いた image: fsck、全読み、書き足し、fsck
+	fsck_lfs -n -f $R > $O/fsck1 2>&1; say fsck1 exit $?; grep -vE '^\*\*|^$' $O/fsck1 | head -8
+	mount -t lfs -r $B /mnt; say mount1 exit $?
+	sh $HERE/list.sh /mnt > $O/list1 2> $O/list1.err; say list1 $(wc -l < $O/list1) lines, $(wc -l < $O/list1.err) errors
+	umount /mnt
+	mount -t lfs $B /mnt; r=$?; say mount2 exit $r; [ $r = 0 ] || exit 1
+	find /mnt -type f | sort | awk 'NR % 3 == 0' | while read -r f; do rm "$f"; done
+	find /mnt -type f | sort | awk 'NR % 3 == 1' | while read -r f; do echo from NetBSD >> "$f"; done
+	mkdir /mnt/nb
+	DEPTH=10 MANY=400 FARSEEK=20 BIGSIZES=2000003 sh $HERE/content.sh /mnt/nb > $O/content.err 2>&1; say content $? $(wc -l < $O/content.err) lines; head -3 $O/content.err
+	df -k /mnt | tail -1
+	umount /mnt; say umount $?
+	fsck_lfs -n -f $R > $O/fsck 2>&1; say fsck exit $?; grep -vE '^\*\*|^$' $O/fsck | head -8
+	exit 0
+fi
 newfs_lfs -F "$@" $R > $O/newfs 2>&1; say newfs exit $?
 tail -4 $O/newfs
 mount -t lfs $B /mnt; r=$?; say mount exit $r

@@ -21,7 +21,7 @@ boot() { # mode image_opts
 }
 ARGS="$*"
 if [ "$K" = refonly ]; then K=plain; boot ref snapshot=on; exit; fi
-truncate -s ${MB}M res/$N.img
+[ -f res/$N.img ] || truncate -s ${MB}M res/$N.img
 echo "$ARGS" > res/$N.args
 boot make snapshot=off
 boot ref snapshot=on
