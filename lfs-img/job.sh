@@ -46,8 +46,8 @@ if [ $K = frag ]; then	# 対照: NetBSD だけで、すき間の多い volume �
 	umount /mnt; say frag umount $?; rt
 fi
 if [ $K = append ]; then	# 終わりに穴の在る file に書き足す。引数が在れば NetBSD で作る所から
-	if [ $# -gt 0 ]; then newfs_lfs -F "$@" $R > $O/newfs 2>&1; mount -t lfs $B /mnt; mkdir /mnt/holes; for i in 100 512 5000 8192 40000 477240 477184 10061288; do
-		dd if=/dev/null of=/mnt/holes/a$i bs=1 seek=$i; dd if=/dev/null of=/mnt/holes/c$i bs=1 seek=20000000; dd if=/dev/null of=/mnt/holes/c$i bs=1 seek=$i; done 2>/dev/null; umount /mnt; fi
+	if [ $# -gt 0 ]; then newfs_lfs -F "$@" $R > $O/newfs 2>&1; mount -t lfs $B /mnt; mkdir /mnt/holes; for i in 100 512 5000 8192 40000 477240 477184 10061288; do echo "make $i"
+		dd if=/dev/null of=/mnt/holes/a$i bs=1 seek=$i 2>/dev/null; dd if=/dev/null of=/mnt/holes/c$i bs=1 seek=20000000 2>/dev/null; echo 20000000; dd if=/dev/null of=/mnt/holes/c$i bs=1 seek=$i 2>/dev/null; done; umount /mnt; fi
 	fsck_lfs -n -f $R > $O/fsck1 2>&1; say fsck1 exit $?
 	mount -t lfs $B /mnt; say mount $?
 	for f in $(cd /mnt/holes; ls | sort -k1.1,1.1 -k1.2n); do echo "append $f $(ls -ls /mnt/holes/$f | awk '{print $1,$6}')"; echo from NetBSD >> /mnt/holes/$f; done
