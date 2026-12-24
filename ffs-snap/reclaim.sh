@@ -17,15 +17,15 @@ i=0; while [ \$i -lt 8 ]; do dd if=/dev/zero of=/mnt/p/k\$i bs=8k count=1 2> /de
 ln /mnt/b/first /mnt/b/m; rm /mnt/b/m; : > /mnt/p/o; rm /mnt/p/o; sync; sync; sleep 1
 dd if=/dev/zero of=/mnt/p/fill bs=8k > /dev/null 2>&1; dd if=/dev/zero of=/mnt/p/fill2 bs=512 > /dev/null 2>&1; sync; sync; sleep 1
 i=0; while [ \$i -lt $1 ]; do rm /mnt/p/k\$i; i=\$((i + 1)); done; sync; sync; sleep 1; echo T free \$(df -k /mnt | tail -1)
-i=0; while [ \$i -lt 20 ]; do ln /mnt/b/first /mnt/b/l\$i; i=\$((i + 1)); done; echo T links before \$(ls /mnt/b | wc -l)
 EOP
 }
-# 直した後の、vnode を追い出す所から最後まで
+# ほかの file の変更を後から足し (その vnode が先に追い出されて log が書かれないように)、vnode を追い出す所から最後まで
 rest() {
 	cat <<EOP
+i=0; while [ \$i -lt 20 ]; do ln /mnt/b/first /mnt/b/l\$i; i=\$((i + 1)); done; echo T links before \$(ls /mnt/b | wc -l)
 m=\$(sysctl -n kern.maxvnodes); echo "T COUNT start"; sysctl -w kern.maxvnodes=60 > /dev/null; ls -lR /etc /dev > /dev/null 2>&1; sleep 2; sysctl -w kern.maxvnodes=\$m > /dev/null
 sysctl -w vfs.wapbl.fail_flush=0 > /dev/null; echo T links after \$(ls /mnt/b | wc -l), in d \$(ls /mnt/d | wc -l)
-sync; sync; rm -f /mnt/s0; sync; um; fs -n -f; mt -o log; echo T links at the end \$(ls /mnt/b | wc -l), in d \$(ls /mnt/d | wc -l); um
+rm -f /mnt/p/fill /mnt/p/fill2; sync; sync; rm -f /mnt/s0; echo T rm snapshot exit \$?; sync; um; fs -n -f; mt -o log; echo T links at the end \$(ls /mnt/b | wc -l), in d \$(ls /mnt/d | wc -l); um
 EOP
 }
 run() {	# 題 空ける block 数 命令
