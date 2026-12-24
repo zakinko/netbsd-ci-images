@@ -1,5 +1,5 @@
 --- a/sys/ufs/ffs/ffs_snapshot.c	2026-12-24 11:55:44
-+++ b/sys/ufs/ffs/ffs_snapshot.c	2026-12-24 11:56:01
++++ b/sys/ufs/ffs/ffs_snapshot.c	2026-12-24 12:51:41
 @@ -1728,6 +1728,7 @@
  	struct inode *ip, *xp;
  	struct snap_info *si;
@@ -8,7 +8,7 @@
  	int i, error, ns __unused, snaploc, loc;
  
  	/*
-@@ -1774,36 +1775,50 @@
+@@ -1774,37 +1775,54 @@
  		}
  
  		/*
@@ -18,7 +18,8 @@
 +		 * be read is damaged and must not become active. If its
 +		 * blocks are missing too, ffs_copyonwrite() takes them for
 +		 * blocks not yet copied, and allocating the copies calls
-+		 * ffs_copyonwrite() again.
++		 * ffs_copyonwrite() again. Later snapshots have the blocks
++		 * of this one as BLK_SNAP, so do not use them either.
  		 */
 +		listoff = ffs_lblktosize(fs, howmany(fs->fs_size, fs->fs_frag));
  		error = vn_rdwr(UIO_READ, vp,
@@ -63,19 +64,22 @@
  				    error);
 -				snapblklist[0] = 1;
 -			}
-+		}
+ 		}
 +		if (error) {
 +			if (snapblklist != NULL)
 +				free(snapblklist, M_UFSMNT);
++			printf("ffs_snapshot_mount: snapshot inode %d and "
++			    "later ones not used\n", fs->fs_snapinum[snaploc]);
 +			/* An unlinked snapshot is removed here. */
 +			mutex_exit(&si->si_lock);
 +			vput(vp);
 +			mutex_enter(&si->si_lock);
-+			continue;
- 		}
++			break;
++		}
  		ip->i_snapblklist = &snapblklist[0];
  
-@@ -1821,7 +1836,7 @@
+ 		/*
+@@ -1821,7 +1839,7 @@
  	/*
  	 * No usable snapshots found.
  	 */

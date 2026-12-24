@@ -6,6 +6,8 @@
 #	zero	the length of its list of blocks is 0
 #	big	... is 2^40
 #	last	the last snapshot is 100 bytes long
+#	trunc	the first was truncated to 100 bytes, its blocks are gone
+#	trlast	the same of the last one
 #   poke.py blocks <img> <delta> <ino>..  add to di_blocks (UFS1, no check hash)
 # Offsets from ufs/ffs/fs.h and ufs/ufs/dinode.h.
 import shutil, struct, sys
@@ -57,6 +59,16 @@ class Image:
         self.f.seek(o)
         return int.from_bytes(self.f.read(n), 'little')
 
+    def truncate(self, at):
+        """Leave 100 bytes in one fragment, as a truncate would."""
+        w, db = (8, 112) if self.u2 else (4, 40)
+        keep = self.pointer(at + db) > 2	# not BLK_NOCOPY, BLK_SNAP
+        for i in range(1 if keep else 0, NDADDR + 3):
+            self.put(at + db + w * i, 'Q' if self.u2 else 'I', 0)
+        self.put(at + (16 if self.u2 else 8), 'Q', 100)
+        self.put(at + (24 if self.u2 else 104), 'Q' if self.u2 else 'I',
+            self.fsize // 512 if keep else 0)
+
     def block(self, i, lbn):
         """The fragment where a block of a file is."""
         w = 8 if self.u2 else 4
@@ -79,12 +91,14 @@ def snap(good, kind, out):
     shutil.copyfile(good, out)
     with open(out, 'r+b') as f:
         m = Image(f)
-        ino = m.snaps()[-1 if kind == 'last' else 0]
+        ino = m.snaps()[-1 if kind in ('last', 'trlast') else 0]
         at = m.inode(ino)
         if kind in ('short', 'sgone', 'last'):
             m.put(at + (16 if m.u2 else 8), 'Q', 100)
         if kind == 'sgone':
             m.put(at + 2, 'H', 0)
+        if kind in ('trunc', 'trlast'):
+            m.truncate(at)
         if kind in ('zero', 'big'):
             a = m.block(ino, (m.size + m.frag - 1) // m.frag) * m.fsize
             f.seek(a)

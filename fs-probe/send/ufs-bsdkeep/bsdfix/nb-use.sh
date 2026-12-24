@@ -12,7 +12,7 @@ files() {	# snapshot: the files in it
 	fssconfig -c fss1 m m/.snap/$1 && mount -r /dev/fss1 s && (cd s; find . -type f ! -path './.snap/*' -exec cksum -a sha256 -n {} + | sort)
 	umount s; fssconfig -u fss1
 }
-same() { files $1 > n.sha 2> n.err; cmp -s $1.sha n.sha && echo "R   $1 shows the $(wc -l < $1.sha) files it had" || echo "R   $1 shows $(wc -l < n.sha) files, $(comm -23 $1.sha n.sha | wc -l) of $(wc -l < $1.sha) lost; $(head -1 n.err)"; }
+same() { files $1 > n.sha 2> n.err; cmp -s $1.sha n.sha && echo "R   $1 shows the $(wc -l < $1.sha) files it had" || echo "R   $1 shows $(wc -l < n.sha) files, $(comm -23 $1.sha n.sha | wc -l) of $(wc -l < $1.sha) lost: $(comm -23 $1.sha n.sha | sed 's/.* //' | head -3 | tr '\n' ' ') $(head -1 n.err)"; }
 for s in s1 s2 s3; do same $s; done
 fssconfig -c fss0 m m/.snap/s4 && fssconfig -u fss0; echo "R   a new snapshot $?"; files s4 > s4.sha; rm -rf m/newd; sync; same s4
 rm -f m/.snap/s1; echo "R   rm s1 $?"; echo y > m/last; sync; same s2; same s4
