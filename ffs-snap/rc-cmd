@@ -6,7 +6,7 @@ mount -t ext2fs -u -o rw /dev/ld0d / 2>&1; mount -t tmpfs tmpfs /var/shm; mkdir 
 echo "T# $(uname -v | cut -c1-60) $(cat /testver)"
 mt() { mount -t ffs "$@" /dev/ld2d /mnt > /var/shm/o 2>&1; r=$?; echo "T mount $* exit $r $(tail -1 /var/shm/o)"; return $r; }
 um() { umount /mnt > /var/shm/o 2>&1; echo "T umount exit $? $(cat /var/shm/o)"; }
-fs() { /$(cat /testver)/fsck_ffs "$@" /dev/rld2d > /var/shm/o 2>&1; r=$?; echo "T fsck $* exit $r: $(grep -vE '^\*\* (Last|Phase)|^$' /var/shm/o | head -5 | tr '\n' ';')"; return $r; }
+fs() { /$(cat /testver)/fsck_ffs "$@" /dev/rld2d > /var/shm/o 2>&1; r=$?; echo "T fsck $* exit $r: $(grep -vE '^\*\* (Last|Phase)|^$' /var/shm/o | head -14 | tr '\n' ';')"; return $r; }
 # 名前 N 個、中身は名前と番号。数え直すと、無い物と違う物が分かる
 put() { mkdir -p /mnt/$1; j=0; while [ $j -lt $2 ]; do echo "$1 $j" > /mnt/$1/$j; j=$((j + 1)); done; }
 chk() { j=0; g=0; b=0; while [ $j -lt $2 ]; do if read x < /mnt/$1/$j; then [ "$x" = "$1 $j" ] || b=$((b + 1)); else g=$((g + 1)); fi 2> /dev/null; j=$((j + 1)); done; echo "T files $1 $2: damaged $b missing $g"; }
