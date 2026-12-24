@@ -57,7 +57,7 @@ jobs:
           . $P/bsdvm.sh; vm_get netbsd 11.0; vm_start
           vm 'echo consdev=com0 >> /boot.cfg; echo ddb.onpanic=1 >> /etc/sysctl.conf; echo ddb.fromconsole=1 >> /etc/sysctl.conf; cat > /netbsd.new && mv /netbsd.new /netbsd; sync' < k/${{ matrix.k }}; vm_stop; vm_start
           echo "R kernel ${{ matrix.k }}: $(vm 'uname -srv')"
-          vm_put $P; VMT=1200 vm "mkdir w; cd w; sed -i -e '/^mk n/d' -e '/^mks ns/d' ../$P/nbsd-mk.sh; case ${{ matrix.fs }} in ns1) echo mks ns1.img -O 1 ;; ns2) echo mks ns2.img -O 2 ;; esac >> ../$P/nbsd-mk.sh; NEWFS= sh ../$P/nbsd-mk.sh; cp *.snapsha ../sha; cp ../$P/bsdfix/nb-use.sh .."
+          vm_put $P; VMT=1200 vm "mkdir w; cd w; sed -i -e '/^mk n/d' -e '/^mks ns/d' ../$P/nbsd-mk.sh; case ${{ matrix.fs }} in ns1) echo mks ns1.img -O 1 ;; ns2) echo mks ns2.img -O 2 ;; esac >> ../$P/nbsd-mk.sh; NEWFS= sh ../$P/nbsd-mk.sh; for n in 1 2 3; do cp *.s\$n.sha ../s\$n.sha; done; cp ../$P/bsdfix/nb-use.sh .."
           vm "cat w/${{ matrix.fs }}.img" > good.img; vm_stop; cp $VD/netbsd-11.0.qcow2 $VD/keep
           for c in ${{ inputs.cases }}; do
             [ $c = good ] || python3 $P/bsdfix/poke.py snap good.img $c $c.img
