@@ -26,6 +26,10 @@ w() { i=0; while [ ! -e /var/shm/stop ]; do i=$((i + 1)); mkdir -p /mnt/w$1; dd 
 for k in 1 2 3 4; do w $k & done; n=0
 while [ $n -lt 14 ]; do for s in 0 1 2; do sleep 2; rm -f /mnt/s$s; fc fss$s /mnt/s$s > /dev/null; done; n=$((n + 1)); done; touch /var/shm/stop; wait; um; fs -n -f'
 	echo "#### $V stress on a $SZ MB file system"; rm -f d.img; truncate -s 512m d.img
+	if [ -n "${DDB:-}" ]; then	# 止まる所を ddb で見る
+		echo "sysctl -qw ddb.fromconsole=1; sysctl -qw ddb.lines=0; $P $S" > cmd; truncate -s 64k cmd; rm -f ser mon
+		python3 ffs-snap/ddb.py in/$V/netbsd d.img "$DDB" 'rm|dd|mkdir|fssconfig|sh|ioflush' > o; python3 ffs-snap/sym.py in/$V/netbsd < o | cut -c1-150; tail -c 3000 l; continue
+	fi
 	boot 400 "$P $S" > o; grep -av 'T free' o; echo "free: $(grep -a 'T free' o | awk '{print $6}' | sort -n | head -5 | tr '\n' ' ') file system full: $(grep -ac 'file system full' l)"
 	grep -aq 'T END' l || { echo 'the last console lines:'; tr -d '\000' < l | tail -75 | cut -c1-160; echo 'symbols:'; tr -d '\000' < l | tail -45 | python3 ffs-snap/sym.py in/$V/netbsd | tail -30; }
 done
