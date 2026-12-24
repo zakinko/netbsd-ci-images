@@ -65,6 +65,7 @@ jobs:
             cp kern/$v/netbsd k/netbsd
             echo "$l" | tr ';' '\n' | while IFS=: read -r k n mb a; do for i in $(seq $n); do
               case $k in bad*) ONCE=1 sh lfs-img/bad.sh $v-$k-$i $mb $k < /dev/null 2>&1 | tee -a res/log; continue ;; esac
+              case $k in +*) ONCE=1 sh lfs-img/run.sh $v-${k#+}-$(echo $a | tr -dc a-z0-9)-$i $mb ${k#+} $a < /dev/null 2>&1 | tee -a res/log; continue ;; esac
               ONCE=1 sh lfs-img/run.sh $v-$k-$(echo $a | tr -dc a-z0-9)-$i $mb pr:$k $a < /dev/null 2>&1 | tee -a res/log; done; done; done
           grep -E 'T (PANIC|same|/sbin)|panic:|fatal' res/log | cut -c1-200 > res/short; cat res/short
           rm -f res/*.img
