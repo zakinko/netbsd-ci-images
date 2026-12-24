@@ -49,6 +49,8 @@ print('\n'.join(l for l in out.splitlines() if l.startswith('T ')))
 print('console lines "file system full":', out.count('file system full'))
 if 'T END' in out:
     print('finished by itself')
+elif q.poll() is not None:
+    print('ended by itself, no T END (panic?)')
 else:
     for turn in 1, 2:
         mon.sendall(b'chardev-send-break s0\n')
