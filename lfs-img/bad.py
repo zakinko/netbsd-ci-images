@@ -18,9 +18,10 @@ def inode(b, a):                # 最初の inode block の最初の inode の�
         for i in range(8):
             f.seek(d + i * 128 + INUM)
             if u32(d + i * 128 + INUM)[0]:
-                f.seek(d + i * 128 + INUM); f.write(struct.pack('<I', 1000000)); break
-INUM = 4
-FIX = {'badino': lambda b, a: put(b, 56, '<I', 1000000), 'badinode': inode,
+                f.seek(d + i * 128 + INUM); f.write(struct.pack('<I', BIG)); break
+INUM = 4; BIG = 0xfffffff0 if sys.argv[2] == 'badinodebig' else 1000000
+FIX = {'badino': lambda b, a: put(b, 56, '<I', 1000000), 'badinode': inode, 'badinodebig': inode,
+    'badino0': lambda b, a: put(b, 56, '<I', 0),
     'badnfinfo': lambda b, a: put(b, 20, '<H', 50), 'badnblocks': lambda b, a: put(b, 48, '<I', 5000),
     'badninos': lambda b, a: put(b, 22, '<H', 60000), 'badlast': lambda b, a: put(b, 60, '<I', 0x7ffffc00)}
 hits = []
