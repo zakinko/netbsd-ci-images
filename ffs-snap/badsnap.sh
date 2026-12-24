@@ -26,6 +26,8 @@ s2 100 - 0
 s1 - 0 0
 s1 trunc - -
 s2 trunc - -
+s1 trunc - 0
+s2 trunc - 0
 s1 1000000 - -
 s2 - 0 -
 s2 - 1 -
