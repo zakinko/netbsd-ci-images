@@ -48,6 +48,7 @@ if [ $M = rec ]; then rec; else
 		else
 			O='-o log'; [ $LOG != nolog ] || { O=; ck "Y $i" /dev/rdk$i -y -f; }
 			mount -t ffs $O /dev/dk$i $K > $F 2>&1; e=$?; echo "M $i mount exit $e $(head -1 $F) $(dmesg | tail -4 | grep -E 'snapshot|inactive' | tr '\n' ';')"
+			[ $e = 0 ] || dmesg | tail -4 | sed "s/^/T $i dmesg | /"
 			if [ $e = 0 ]; then rm -f $K/snap; for f in $K/y*; do rm -rf $f; done; umount $K; ck "D $i" /dev/rdk$i -n -f; fi
 		fi
 		i=$((i + 1))
