@@ -31,6 +31,7 @@ for k in 1 2 3 4; do w $k & done; n=0
 while [ $n -lt 14 ]; do for s in 0 1 2; do sleep 2; rm -f /mnt/s$s; fc fss$s /mnt/s$s > /dev/null; done; n=$((n + 1)); done; touch /var/shm/stop; wait; um'
 [ "${STRESS:-1}" = 0 ] || for r in 1 2 3 4 5 6; do
 	echo "#### $V stress on a 400 MB file system $r"; rm -f d.img; truncate -s 512m d.img
-	boot 400 "$P $S" > o; grep -v 'T free' o; echo "lowest free (KB):"; grep 'T free' o | awk '{print $6}' | sort -n | head -3 | tr '\n' ' '; echo; echo "last lines before the end:"; grep 'T free' o | tail -4
+	boot 400 "$P $S" > o; grep -av 'T free' o; ! grep -aq panic l || { echo 'console before the panic:'; grep -aB25 -A3 -m1 'panic' l | cat -v | cut -c1-200; }; echo "lowest free (KB):"; grep -a 'T free' o | awk '{print $6}' | sort -n | head -3 | tr '\n' ' '; echo; echo "last lines before the end:"; grep -a 'T free' o | tail -4
 	echo "file system full: $(grep -ac 'file system full\|filesystem full' l)"; grep -a 'unlinked ino' l
 done
+exit 0
