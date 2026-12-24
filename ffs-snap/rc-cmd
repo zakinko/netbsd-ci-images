@@ -10,6 +10,6 @@ fs() { /$(cat /testver)/fsck_ffs "$@" /dev/rld2d > /var/shm/o 2>&1; r=$?; echo "
 # 名前 N 個、中身は名前と番号。数え直すと、無い物と違う物が分かる
 put() { mkdir -p /mnt/$1; j=0; while [ $j -lt $2 ]; do echo "$1 $j" > /mnt/$1/$j; j=$((j + 1)); done; }
 chk() { j=0; g=0; b=0; while [ $j -lt $2 ]; do if read x < /mnt/$1/$j; then [ "$x" = "$1 $j" ] || b=$((b + 1)); else g=$((g + 1)); fi 2> /dev/null; j=$((j + 1)); done; echo "T files $1 $2: damaged $b missing $g"; }
-dd if=/dev/rld1d of=/var/shm/c bs=64k count=1 2> /dev/null; . /var/shm/c
+dd if=/dev/rld1d bs=64k count=1 2> /dev/null | tr -d '\000' > /var/shm/c; . /var/shm/c
 dmesg | grep -E 'replay|another|not clean|wapbl|panic|ENOSPC|No space' | tail -8 | sed 's/^/T dmesg | /'
 echo "T END"; halt -p

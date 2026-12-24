@@ -28,10 +28,10 @@ def state():
         same = same and u32(SB + 1288) == u32(SB + 32)
     if KIND == 'trunk':
         same = True
-    return (bool(u32(SB + 1312) & 0x100), same, u32(o + 12), bytes(img[o + 48:o + 64]) != bytes(16), u32(o + 80))
+    return (bool(u32(SB + 1312) & 0x100), same, u32(o + 12), bytes(img[o + 48:o + 64]) != bytes(16), u32(o + 80), i64(o + 24))
 
 
-old = state()[2]
+old = (state()[2], state()[5])	# generation と wc_time
 last = None
 bad = n = 0
 with open(sys.argv[2], 'rb') as f:
@@ -40,11 +40,11 @@ with open(sys.argv[2], 'rb') as f:
     while True:
         s = state()
         # 他の OS が書いた後の fs で、落ちる前の log が replay される形
-        danger = s[0] and s[1] and s[2] == old
+        danger = s[0] and s[1] and (s[2], s[5]) == old
         bad += danger
-        if s != last:
+        if s[:5] != last:
             print(f'write {n}: wapbl {s[0]} copy-same {s[1]} log generation {s[2]} records {s[3]} flags {s[4]:#x}{" <- the old log would be replayed" if danger else ""}')
-            last = s
+            last = s[:5]
         h = f.read(512)
         if len(h) < 512:
             break
