@@ -9,7 +9,7 @@ q() {	# log の名前 秒 par の中身 qemu の引数...
 	    -display none -serial file:$o -monitor none -no-reboot > q.err 2>&1; r=$?; [ $r = 0 ] || { echo "Q $o qemu exit $r"; head -3 q.err; }
 	tr -d '\r' < $o > $o.t; mv $o.t $o
 }
-rm -f d.img d.log cut.img cut2.img; truncate -s 66m d.img; : > d.log
+rm -f d.img d.log cut.img cut2.img; truncate -s 67633152 d.img; : > d.log
 echo "## $V seed $S $L steps $N"
 q rec.log 400 "rec $S $L $N 0 0" -blockdev driver=file,node-name=f0,filename=d.img -blockdev driver=raw,node-name=r0,file=f0 \
     -blockdev driver=file,node-name=l0,filename=d.log -blockdev driver=blklogwrites,node-name=b0,file=r0,log=l0,log-sector-size=512 -device virtio-blk-pci,drive=b0

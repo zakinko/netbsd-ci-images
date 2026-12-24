@@ -4,7 +4,7 @@
 # 切る所は印と印の間を単位に、印の順番と種だけで決めるので、kernel が違っても同じ操作の同じ頃になる。
 import random, struct, sys
 
-FS, SLOT = 131072 * 512, 135168 * 512
+FS, SLOT = 131072 * 512, 132096 * 512
 MAGIC = 0x6a736677736872	# drivers/md/dm-log-writes.c WRITE_LOG_MAGIC
 
 

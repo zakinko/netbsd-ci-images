@@ -8,7 +8,7 @@ PATH=/sbin:/bin:/usr/sbin:/usr/bin; export PATH
 mount -t ext2fs -u -o rw /dev/ld0d / 2>&1
 sysctl -qw ddb.onpanic=0; mount -t tmpfs tmpfs /var/shm; F=/var/shm/o; K=/k; mkdir -p $K
 set -- $(dd if=/dev/rld1d count=1 2> /dev/null | head -1)
-M=$1 r=$2 LOG=$3 NS=$4 NI=$5 I0=$6; FS=131072 SL=135168	# sector: fs の大きさ、image の間隔
+M=$1 r=$2 LOG=$3 NS=$4 NI=$5 I0=$6; FS=131072 SL=132096	# sector: fs の大きさ、image の間隔。差が 1MB (UFS_WAPBL_MIN_JOURNAL_SIZE) に足りないので log は fs の中
 B=/$(cat /testver); echo "T# $* $(uname -v | cut -c1-60)"
 (cd /dev && sh MAKEDEV ld2 fss) > /dev/null 2>&1
 
