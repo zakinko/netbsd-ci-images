@@ -64,7 +64,7 @@
  int	lfmode;			/* lost & found directory creation mode */
  ufs2_daddr_t n_blks;		/* number of blocks in use */
  int	cgheader_corrupt;	/* one or more CG headers are corrupt */
-+int scanning;			/* pass 1 is scanning the inodes */
++int	scanning;			/* pass 1 is scanning the inodes */
  ino_t n_files;			/* number of files in use */
  volatile sig_atomic_t	got_siginfo;	/* received a SIGINFO */
  volatile sig_atomic_t	got_sigalarm;	/* received a SIGALRM */

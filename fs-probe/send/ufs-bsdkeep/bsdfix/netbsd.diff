@@ -1,5 +1,5 @@
---- a/sys/ufs/ffs/ffs_snapshot.c
-+++ b/sys/ufs/ffs/ffs_snapshot.c
+--- a/sys/ufs/ffs/ffs_snapshot.c	2026-12-24 11:55:44
++++ b/sys/ufs/ffs/ffs_snapshot.c	2026-12-24 13:18:50
 @@ -1728,6 +1728,7 @@
  	struct inode *ip, *xp;
  	struct snap_info *si;
@@ -87,18 +87,3 @@
  		mutex_exit(&si->si_lock);
  		return;
  	}
-@@ -1978,9 +1995,11 @@
- 			if (gen != si->si_gen)
- 				goto retry;
- 		}
--		KASSERTMSG((blkno != BLK_SNAP || bp->b_lblkno < 0),
--		    "ffs_copyonwrite: bad copy block: blkno %jd, lblkno %jd",
--		    (intmax_t)blkno, (intmax_t)bp->b_lblkno);
-+		/*
-+		 * BLK_SNAP is not only seen for the metadata of older
-+		 * snapshots. When fsck clears or shortens a damaged
-+		 * snapshot, its blocks are free to be used by any file.
-+		 */
- 		if (blkno != 0)
- 			continue;
- 
