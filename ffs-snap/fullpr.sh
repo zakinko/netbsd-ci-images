@@ -19,7 +19,7 @@ new() { rm -f d.img; truncate -s 512m d.img; }
 P='sysctl -qw ddb.onpanic=0; (cd /dev; sh MAKEDEV fss) > /dev/null 2>&1; fc() { fssconfig -c $1 /mnt $2 > /var/shm/o 2>&1; echo "T snapshot exit $? $(head -1 /var/shm/o)"; fssconfig -u $1; }
 '
 
-I='newfs -O2 -s 64m /dev/rld2d > /dev/null; mount /dev/ld2d /mnt; dd if=/dev/zero of=/mnt/old bs=64k count=600 2> /dev/null; dd if=/dev/zero of=/mnt/big bs=64k count=32 2> /dev/null; sync; fssconfig -c fss0 /mnt /mnt/s0; fssconfig -u fss0'
+I='newfs -I -O2 -s 64m /dev/rld2d > /dev/null; mount /dev/ld2d /mnt; dd if=/dev/zero of=/mnt/old bs=64k count=600 2> /dev/null; dd if=/dev/zero of=/mnt/big bs=64k count=32 2> /dev/null; sync; fssconfig -c fss0 /mnt /mnt/s0; fssconfig -u fss0'
 W='for b in 0 1; do i=$b; while [ $i -lt 4800 ]; do dd if=/dev/zero of=/mnt/old bs=8k count=1 seek=$i conv=notrunc 2> /dev/null; i=$((i + 2)); done; sync; done; df -k /mnt | sed "s/^/T /"; ex() { "$@" > /var/shm/o 2>&1; echo "T $* exit $? $(head -1 /var/shm/o)"; }'
 for r in 1 2; do
 	echo "#### $V rm of the snapshot ($r)"; new; boot 200 "$P $I; $W; ex rm -f /mnt/s0; df -k /mnt | sed 's/^/T /'; um; fs -n -f"
