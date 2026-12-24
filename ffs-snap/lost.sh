@@ -8,7 +8,7 @@ for L in '-o log' ''; do for O in 1 2; do
 sysctl -qw ddb.onpanic=0; (cd /dev; sh MAKEDEV fss) > /dev/null 2>&1
 newfs -I -O$O -s 64m /dev/rld2d > /dev/null; mt $L
 mkdir /mnt/a /mnt/b /mnt/c; i=0; while [ \$i -lt 400 ]; do echo x > /mnt/a/\$i; i=\$((i + 1)); done; sync; sync
-fssconfig -c fss0 /mnt/s0; fssconfig -u fss0
+fssconfig -c fss0 /mnt /mnt/s0; echo T snapshot exit \$?; fssconfig -u fss0
 : > /mnt/b/first; rm /mnt/a/0; sync; sync; sleep 1
 dd if=/dev/zero of=/mnt/fill bs=8k > /dev/null 2>&1; dd if=/dev/zero of=/mnt/fill2 bs=512 > /dev/null 2>&1; sync; sync; sleep 1
 echo T free \$(df -k /mnt | tail -1)
