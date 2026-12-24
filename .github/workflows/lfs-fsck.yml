@@ -5,6 +5,7 @@ on:
       build_run: { description: 'lfs-pr でカーネルを建てた run', required: true }
       kern: { description: '使うカーネル', default: seg }
       commit: { description: 'NetBSD/src の commit', required: true }
+      many: { description: 'file の多い volume だけを作るなら 1', default: '' }
 permissions: { contents: read, actions: read }
 env:
   BASE: 654655e59c0a07a220db08a3e12954e2dd33b064
@@ -38,10 +39,12 @@ jobs:
       - name: 試験
         run: |
           r() { ONCE=1 sh lfs-img/run.sh "$@" 2>&1 | tee -a res/log; }
+          many() { r many 1400 pr:many -w 32 -b 65536 -f 16384 -B 16777216; }
+          [ -z '${{ inputs.many }}' ] || { many; gzip -1 res/*.img; exit; }
           r w64 128 pr:w64; r w64s 128 pr:w64 -b 512 -f 512; r w64b 128 pr:w64 -b 32768 -f 4096; r w32 64 pr:rm -w 32
           rm -f res/*.img
           # 書いていない volume。大きさと segment の違う物
-          r e256 256 pr:empty -w 32; r e256s 256 pr:empty -w 32 -B 131072; mv res/e*.img .; r many 640 pr:many -w 32 -b 65536 -f 16384 -B 16777216; mv e*.img res/; gzip -1 res/*.img
+          r e256 256 pr:empty -w 32; r e256s 256 pr:empty -w 32 -B 131072; mv res/e*.img .; many; mv e*.img res/; gzip -1 res/*.img
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: lfs-fsck, path: res, retention-days: 14 }
