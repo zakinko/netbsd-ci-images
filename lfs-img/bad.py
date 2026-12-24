@@ -9,6 +9,20 @@ assert u32(8192)[0] == 0x070162
 ssize, fsize, ident = u32(8192 + 12)[0], u32(8192 + 24)[0], u32(8192 + 368)[0]
 nseg, s0, cur = u32(8192 + 116)[0], u32(8192 + 348)[0], u32(8192 + 168)[0]
 print('# ssize', ssize, 'fsize', fsize, 'nseg', nseg, 's0addr', s0)
+def put(b, o, fmt, v):
+    struct.pack_into(fmt, b, o, v)
+def inode(b, a):                # 最初の inode block の最初の inode の番号 (di_inumber、dinode.h)
+    n = struct.unpack_from('<H', b, 22)[0]
+    if n:
+        d = struct.unpack_from('<I', b, fsize - 4)[0] * fsize
+        for i in range(8):
+            f.seek(d + i * 128 + INUM)
+            if u32(d + i * 128 + INUM)[0]:
+                f.seek(d + i * 128 + INUM); f.write(struct.pack('<I', 1000000)); break
+INUM = 4
+FIX = {'badino': lambda b, a: put(b, 56, '<I', 1000000), 'badinode': inode,
+    'badnfinfo': lambda b, a: put(b, 20, '<H', 50), 'badnblocks': lambda b, a: put(b, 48, '<I', 5000),
+    'badninos': lambda b, a: put(b, 22, '<H', 60000), 'badlast': lambda b, a: put(b, 60, '<I', 0x7ffffc00)}
 hits = []
 for seg in range(1, nseg):
     a = s0 * fsize + seg * ssize
@@ -19,7 +33,12 @@ hits.sort()
 hits = hits[:-3]                # 新しい物は log の端に近い
 print('# segments', len(hits))
 for serial, seg, a in hits:
-    if sys.argv[2] == 'badsum':
+    if sys.argv[2] in FIX:      # checksum は合わせる
+        f.seek(a); b = bytearray(f.read(fsize)); FIX[sys.argv[2]](b, a); x = 0
+        for i in range(4, fsize, 2):
+            x ^= b[i] | b[i + 1] << 8
+        b[0:4] = struct.pack('<I', x); f.seek(a); f.write(b)
+    elif sys.argv[2] == 'badsum':
         f.seek(a + 48 + 8); f.write(struct.pack('<I', 0x7ffffff0))
     else:
         print('[inject-error]\nevent = "read_aio"\nerrno = "5"\nsector = "%d"\nonce = "off"\n' % (a // 512))
