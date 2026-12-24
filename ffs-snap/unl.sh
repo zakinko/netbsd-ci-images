@@ -20,5 +20,6 @@ EOC
 	    -drive if=none,id=k2,format=raw,file=d.img -device virtio-blk-pci,drive=k2 \
 	    -display none -serial file:l -monitor none -no-reboot < /dev/null
 	tr -d '\r' < l | grep -aE '^T |panic|KASSERT|^\S+\(\)|\+0x' | cut -c1-260 | sed "s/^/$V   /"
+	tr -d '\r' < l | grep -aA24 'panic: ' | python3 ffs-snap/sym.py in/$V/netbsd | head -24
 done; done
 exit 0
