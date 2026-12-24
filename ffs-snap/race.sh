@@ -8,13 +8,13 @@ for L in '-o log' ''; do for O in 1 2; do for t in 1 2 3; do
 sysctl -qw ddb.onpanic=0; (cd /dev; sh MAKEDEV fss) > /dev/null 2>&1
 newfs -I -O$O -s 128m /dev/rld2d > /dev/null; tunefs -l 1m /dev/rld2d > /dev/null 2>&1; mt $L
 ls -l /bin/sleep | awk '{ print "T size of sleep", \$5 }'
-dd if=/dev/urandom of=/mnt/old bs=64k count=640 2> /dev/null; mkdir /mnt/x
+dd if=/dev/urandom of=/mnt/old bs=64k count=800 2> /dev/null; mkdir /mnt/x
 fssconfig -c fss0 /mnt /mnt/s1; echo T snapshot 1 exit \$?; fssconfig -u fss0
-i=0; P=; while [ \$i -lt 30 ]; do cp /bin/sleep /mnt/x/\$i; /mnt/x/\$i 300 & P="\$P \$!"; i=\$((i + 1)); done; sleep 1; rm -f /mnt/x/*; sync
+i=0; P=; while [ \$i -lt 30 ]; do (cat /bin/sleep; dd if=/dev/zero bs=1k count=3 2> /dev/null) > /mnt/x/\$i; chmod 755 /mnt/x/\$i; /mnt/x/\$i 300 & P="\$P \$!"; i=\$((i + 1)); done; sleep 1; rm -f /mnt/x/*; sync
 (sleep 1; sleep $t; kill \$P) &
 fssconfig -c fss0 /mnt /mnt/s2; echo T snapshot 2 exit \$?; fssconfig -u fss0; sleep 3; sync
 dmesg | grep SNAPTEST | awk '{ n++; if (\$NF == 1) l++ } END { print "T unlinked files seen", n + 0, "last reference", l + 0 }'
-dd if=/dev/zero of=/mnt/old bs=64k count=640 conv=notrunc 2> /var/shm/e; echo T overwrite exit \$? \$(head -1 /var/shm/e); df -k /mnt | tail -1 | sed 's/^/T /'
+dd if=/dev/zero of=/mnt/old bs=64k count=800 conv=notrunc 2> /var/shm/e; sync; echo T overwrite exit \$? \$(head -1 /var/shm/e); df -k /mnt | tail -1 | sed 's/^/T /'
 rm -f /mnt/s1 /mnt/s2; echo T rm exit \$?; um; fs -n -f
 EOC
 	truncate -s 64k cmd; rm -f l
