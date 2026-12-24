@@ -23,10 +23,14 @@ after() {
 	cp --sparse=always e.img d.img; boot 60 "$P mt -o log && { rm -f /mnt/s*; rm -rf /mnt/old /mnt/d; um; fs -n -f; }"
 }
 for o in 1 2; do for L in '' '-o log'; do
-	for n in 1 2; do
-		echo "#### $V UFS$o ${L:-nolog} snapshots $n"; new
-		boot 200 "$P newfs -I -O$o -s 64m /dev/rld2d > /dev/null; mt $L; dd if=/dev/zero of=/mnt/old bs=64k count=256 2> /dev/null; dd if=/dev/zero of=/mnt/fill bs=64k count=$((n == 1 ? 540 : 290)) 2> /dev/null; sync; sync; sleep 1
-fc fss0 /mnt/s0; [ $n = 1 ] || fc fss1 /mnt/s1; sync; sync; echo T \$(df -k /mnt | tail -1); sleep 1
-dd if=/dev/zero of=/mnt/old bs=64k count=256 conv=notrunc 2>&1 | tail -1 | sed 's/^/T /'; sync; sync; sleep 2; echo T \$(df -k /mnt | tail -1); rm -f /mnt/s? /mnt/old; um; fs -n -f"
-	done
+	echo "#### $V UFS$o ${L:-nolog} contents of the snapshot after an overwrite"; new
+	boot 200 "$P newfs -I -O$o -s 256m /dev/rld2d > /dev/null; mt $L; dd if=/dev/urandom of=/mnt/old bs=64k count=256 2> /dev/null; sync; sync; md5 -q /mnt/old | sed 's/^/T before /'; mkdir -p /s; touch /mnt/s0
+fssconfig -c fss0 /mnt /mnt/s0; mount -t ffs -r /dev/fss0 /s; md5 -q /s/old | sed 's/^/T snapshot /'; umount /s
+dd if=/dev/zero of=/mnt/old bs=64k count=256 conv=notrunc 2> /dev/null; sync; sync; sleep 2; du -k /mnt/s0 | sed 's/^/T copied /'
+mount -t ffs -r /dev/fss0 /s; md5 -q /s/old | sed 's/^/T snapshot after the overwrite /'; cmp -l /s/old /mnt/old | wc -l | sed 's/^/T bytes that differ from the new data /'; umount /s; fssconfig -u fss0; rm -f /mnt/s0; um; fs -n -f"
+	echo "#### $V UFS$o ${L:-nolog} two snapshots, block by block until the disk is full"; new
+	boot 400 "$P newfs -I -O$o -s 64m /dev/rld2d > /dev/null; mt $L; dd if=/dev/zero of=/mnt/old bs=64k count=256 2> /dev/null; dd if=/dev/zero of=/mnt/fill bs=64k count=330 2> /dev/null; sync; sync; sleep 1
+fc fss0 /mnt/s0; fc fss1 /mnt/s1; sync; sync; echo T \$(df -k /mnt | tail -1)
+for b in 0 1; do i=\$b; while [ \$i -lt 2048 ]; do dd if=/dev/zero of=/mnt/old bs=8k count=1 seek=\$i conv=notrunc 2> /dev/null; i=\$((i + 2)); done; sync; sync; echo T \$(df -k /mnt | tail -1); done
+rm -f /mnt/s? /mnt/old; um; fs -n -f"
 done; done

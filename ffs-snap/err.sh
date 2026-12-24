@@ -17,8 +17,9 @@ new() { rm -f d.img; truncate -s 160m d.img; boot $V "$D" "newfs -I -O$1 /dev/rl
 back() { cp d.img e.img; boot $V "$D" 'mt && { chk a 300; chk n 300; um; fs -n -f; }'; sb after; cp e.img d.img; boot $V "$D" 'fs -p; fs -n -f; mt && { chk a 300; chk n 300; um; }'; }
 echo "#### $V: the write back of the log fails once on the update to read/write"
 E='{"event":"none","iotype":"write","errno":5,"once":true}'	# ld(4) は 5 回やり直す (LDIORETRIES)
+L=$E; i=0; while [ $i -lt 24 ]; do L=$L,$E; i=$((i + 1)); done
 new 2
-boot $V "-blockdev driver=file,node-name=f0,filename=d.img -blockdev driver=raw,node-name=r0,file=f0 -blockdev {\"driver\":\"blkdebug\",\"node-name\":\"k2\",\"image\":\"r0\",\"inject-error\":[$E,$E,$E,$E,$E,$E]}" 'mt -r; mt -u -o rw; echo T $(mount | tail -1); sleep 45; (echo x > /mnt/x) 2>&1 | sed "s/^/T /"; echo T $(ls /mnt | wc -l) names; um'
+boot $V "-blockdev driver=file,node-name=f0,filename=d.img -blockdev driver=raw,node-name=r0,file=f0 -blockdev {\"driver\":\"blkdebug\",\"node-name\":\"k2\",\"image\":\"r0\",\"inject-error\":[$L]}" 'mt -r; mt -u -o rw; dmesg | tail -5 | sed "s/^/T dmesg | /"; echo T $(mount | tail -1); sleep 45; (echo x > /mnt/x) 2>&1 | sed "s/^/T /"; echo T $(ls /mnt | wc -l) names; um'
 sb "after the failed update"; back
 echo "#### $V: no space for the log on the update to read/write"
 rm -f d.img; truncate -s 160m d.img
