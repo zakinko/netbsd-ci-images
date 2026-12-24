@@ -13,12 +13,13 @@ boot() {	# 秒 命令。KILLME が出たらすぐ電源を切る
 	[ $n -lt $(($1 * 10)) ] || echo "$V   TIMEOUT"
 	kill -9 $q 2> /dev/null; wait $q 2> /dev/null; tr -d '\r' < l > l.t; mv l.t l
 	grep -aE '^T |panic|KASSERT|fault' l | grep -v KILLME | cut -c1-400 | sed "s/^/$V   /"
+	grep -aE -A16 'CGLOST|CGOVER|BUFLOST|WRERR' l | head -90 | python3 ffs-snap/sym.py in/$V/netbsd | cut -c1-200 | sed "s/^/$V   D /"
 	grep -aA14 -m1 'panic' l | python3 ffs-snap/sym.py in/$V/netbsd | head -14 | sed "s/^/$V   /"
 }
 new() { rm -f d.img; truncate -s 512m d.img; }
 P='sysctl -qw ddb.onpanic=0; (cd /dev; sh MAKEDEV fss) > /dev/null 2>&1; fc() { fssconfig -c $1 /mnt $2 > /var/shm/o 2>&1; echo "T snapshot exit $? $(head -1 /var/shm/o)"; fssconfig -u $1; }
 '
-for SZ in 400 300 240 400 300 240 200; do
+for SZ in ${SIZES:-400 300 240 400 300 240 200}; do
 S='sysctl -qw kern.heartbeat.max_period=0; newfs -I -O2 -s '"$SZ"'m /dev/rld2d > /dev/null; tunefs -l 2m /dev/rld2d > /dev/null 2>&1; mt -o log
 w() { i=0; while [ ! -e /var/shm/stop ]; do i=$((i + 1)); mkdir -p /mnt/w$1; dd if=/dev/zero of=/mnt/w$1/a$((i % 7)) bs=64k count=$((i * 13 % 90 + 1)) 2> /dev/null; dd if=/dev/zero of=/mnt/w$1/big bs=16k count=20 seek=$((i * 97 % 1500)) conv=notrunc 2> /dev/null; rm -f /mnt/w$1/a$(((i + 3) % 7)); put w$1/p$((i % 3)) 40; [ $((i % 5)) != 0 ] || rm -rf /mnt/w$1/p$((i % 3)); done; echo "T worker $1 loops $i"; }
 (while [ ! -e /var/shm/stop ]; do echo "T free $(df -k /mnt | tail -1 | tr -s " ")"; sleep 1; done) &
