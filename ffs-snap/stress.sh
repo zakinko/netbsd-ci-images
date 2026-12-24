@@ -26,6 +26,6 @@ for k in 1 2 3 4; do w $k & done; n=0
 while [ $n -lt 14 ]; do for s in 0 1 2; do sleep 2; rm -f /mnt/s$s; fc fss$s /mnt/s$s > /dev/null; done; n=$((n + 1)); done; touch /var/shm/stop; wait; um; fs -n -f'
 	echo "#### $V stress on a $SZ MB file system"; rm -f d.img; truncate -s 512m d.img
 	boot 400 "$P $S" > o; grep -av 'T free' o; echo "free: $(grep -a 'T free' o | awk '{print $6}' | sort -n | head -5 | tr '\n' ' ') file system full: $(grep -ac 'file system full' l)"
-	! grep -aq 'panic:' l || { echo 'console before the panic:'; grep -aB60 -A3 -m1 'panic:' l | tr -d '\000' | cut -c1-160; }
+	grep -aq 'T END' l || { echo 'the last console lines:'; tr -d '\000' < l | tail -75 | cut -c1-160; echo 'symbols:'; tr -d '\000' < l | tail -45 | python3 ffs-snap/sym.py in/$V/netbsd | tail -30; }
 done
 exit 0
