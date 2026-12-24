@@ -5,7 +5,7 @@ on:
     inputs:
       rel: { description: 'trunk / 11', default: trunk }
       base: { description: '木の commit', required: true }
-      variants: { description: '名=commit+commit,... (名の末尾 D は DIAGNOSTIC)', required: true }
+      variants: { description: '名=commit+commit,... (名の末尾 D は DIAGNOSTIC、G は DEBUG も、K は KASAN も)', required: true }
       plan: { description: '名|種類:回数:MB:引数;...  を改行の代わりに % で繋ぐ', required: true }
       build_run: { description: '建てた run', default: '' }
 permissions: { contents: read, actions: read }
@@ -22,7 +22,7 @@ jobs:
           sudo apt-get -q update; sudo apt-get -qy install zlib1g-dev
           git clone -q --filter=blob:none --no-checkout https://github.com/NetBSD/src.git $HOME/src; cd $HOME/src
           git checkout -q ${{ inputs.base }}; git log -1 --format='%H %ci %s'
-          git remote add my https://github.com/zakinko/NetBSD-src.git; git fetch -q --filter=blob:none my lfs-fixes-3 lfs-fixes-11
+          git remote add my https://github.com/zakinko/NetBSD-src.git; git fetch -q --filter=blob:none my lfs-fixes-3 lfs-fixes-4 lfs-fixes-11 lfs-test-11
       - uses: actions/cache/restore@v4
         with: { path: ~/tools, key: '${{ env.KEY }}', fail-on-cache-miss: true }
       - name: 建てる
@@ -30,10 +30,12 @@ jobs:
           cd $HOME/src; mkdir -p $HOME/dest
           { printf 'include "arch/amd64/conf/GENERIC"\nfile-system LFS\nmakeoptions COPY_SYMTAB=1\n'; } > sys/arch/amd64/conf/LFSTEST
           { cat sys/arch/amd64/conf/LFSTEST; echo 'options DIAGNOSTIC'; } > sys/arch/amd64/conf/LFSTESTD
+          { cat sys/arch/amd64/conf/LFSTESTD; echo 'options DEBUG'; } > sys/arch/amd64/conf/LFSTESTG
+          { cat sys/arch/amd64/conf/LFSTESTD; printf 'makeoptions KASAN=1\noptions KASAN\nno options SVS\noptions KASAN_PANIC\n'; } > sys/arch/amd64/conf/LFSTESTK
           for v in $(echo '${{ inputs.variants }}' | tr , ' '); do n=${v%%=*}; p=${v#*=}
             git checkout -q -- .; for c in $(echo $p | tr + ' '); do git show $c > c.diff; git apply --verbose c.diff; done
             git status --short | grep -v '??' || :
-            C=LFSTEST; case $n in *D) C=LFSTESTD ;; esac
+            C=LFSTEST; case $n in *D) C=LFSTESTD ;; *G) C=LFSTESTG ;; *K) C=LFSTESTK ;; esac
             D=$GITHUB_WORKSPACE/out/$n; mkdir -p $D; git diff > $D/diff
             ./build.sh -U -u -V BUILDID= -m amd64 -j4 -O $HOME/obj -T $HOME/tools -D $HOME/dest kernel=$C > $HOME/k.log 2>&1 || { grep -E 'error' $HOME/k.log | head -20; tail -30 $HOME/k.log; exit 1; }
             K=$HOME/obj/sys/arch/amd64/compile/$C; ls -l $K/netbsd; cp $K/netbsd $D/
@@ -54,6 +56,7 @@ jobs:
           mkdir root k res
           gh run download ${{ inputs.build_run || github.run_id }} -n lfs-pr-kernels -D kern
           for s in base rescue etc; do curl --retry 8 --retry-all-errors -sSfL $SETS/sets/$s.tar.xz | sudo tar -xJpf - -C root; done
+          sudo mkdir root/k; curl --retry 8 -sSfL https://cdn.netbsd.org/pub/NetBSD/NetBSD-11.1/amd64/binary/sets/base.tar.xz | tar -xJOf - ./libexec/lfs_cleanerd > cl; sudo install -m 555 cl root/k/lfs_cleanerd.11
           sudo cp -R lfs-img root/lfs-img; sudo cp lfs-img/rc root/etc/rc
           truncate -s 2500M root.raw; sudo mke2fs -q -t ext2 -O none,filetype,sparse_super -I 128 -b 4096 -d root -F root.raw; sudo chmod 666 root.raw
       - name: 試験
@@ -61,6 +64,7 @@ jobs:
           echo "$PLAN" | tr % '\n' | while IFS='|' read -r v l; do
             cp kern/$v/netbsd k/netbsd
             echo "$l" | tr ';' '\n' | while IFS=: read -r k n mb a; do for i in $(seq $n); do
+              case $k in bad*) ONCE=1 sh lfs-img/bad.sh $v-$k-$i $mb $k < /dev/null 2>&1 | tee -a res/log; continue ;; esac
               ONCE=1 sh lfs-img/run.sh $v-$k-$(echo $a | tr -dc a-z0-9)-$i $mb pr:$k $a < /dev/null 2>&1 | tee -a res/log; done; done; done
           grep -E 'T (PANIC|same|/sbin)|panic:|fatal' res/log | cut -c1-200 > res/short; cat res/short
           rm -f res/*.img

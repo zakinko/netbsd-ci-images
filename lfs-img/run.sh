@@ -5,9 +5,9 @@ boot() { # mode image_opts
 	truncate -s 0 x.raw; truncate -s 40M x.raw
 	echo "$1 $K $ARGS" | dd of=x.raw conv=notrunc 2>/dev/null
 	: > c.log
-	timeout 900 qemu-system-x86_64 -M q35 -enable-kvm -cpu host -smp 2 -m 1536 -kernel k/netbsd \
+	timeout ${TMO:-900} qemu-system-x86_64 -M q35 -enable-kvm -cpu host -smp 2 -m 1536 -kernel k/netbsd \
 	    -append "console=com root=ld0d rw" -drive if=virtio,format=raw,file=root.raw,snapshot=on \
-	    -drive if=virtio,format=raw,file=res/$N.img,$2 -drive if=virtio,format=raw,file=x.raw \
+	    -drive if=virtio,format=raw,file=${PFX:-}res/$N.img,$2 -drive if=virtio,format=raw,file=x.raw \
 	    -display none -serial file:c.log -monitor none -no-reboot &
 	P=$!
 	while kill -0 $P 2>/dev/null; do
