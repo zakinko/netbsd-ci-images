@@ -1,0 +1,20 @@
+#!/bin/sh
+# /etc/rc として走る。fs_clean と FS_UNCLEAN (0x1) の組を書いた fs を、/testnames の版の
+# fsck_ffs で調べ、その後にこの kernel (直しの無い trunk) が mount できるかを見る。
+PATH=/sbin:/bin:/usr/sbin:/usr/bin; export PATH
+mount -t ext2fs -u -o rw /dev/ld0d / 2>&1; mount -t tmpfs tmpfs /var/shm; F=/var/shm/o; S=/var/shm/s; mkdir -p /mnt
+D=/dev/rld1d; echo "T# $(uname -v | cut -c1-60)"
+get() { od -An -tu1 -j$(($1 % 512)) -N1 $S | tr -d ' '; }
+rd() { dd if=$D of=$S bs=512 skip=$((SB + $1 / 512)) count=1 2> /dev/null; get $1; }
+put() { rd $1 > /dev/null; printf "\\$2" | dd of=$S bs=1 seek=$(($1 % 512)) conv=notrunc 2> /dev/null; dd if=$S of=$D bs=512 seek=$((SB + $1 / 512)) 2> /dev/null; }
+st() { echo "clean $(rd 209) flags $(rd 1312)"; }	# fs.h の offsetof: fs_clean 209、fs_flags 1312
+for O in 1 2; do
+	[ $O = 1 ] && SB=16 || SB=128; newfs -I -O$O $D > /dev/null 2>&1
+	for cf in "1 1" "0 1" "1 0" "0 0"; do for v in $(cat /testnames); do for a in "-n -f" "-p" "-p -f" "-y -f" "-f"; do
+		put 209 ${cf% *}; put 1312 ${cf#* }; b=$(st)
+		echo n | /$v/fsck_ffs $a $D > $F 2>&1; e=$?; s=$(st)
+		mount -t ffs -r /dev/ld1d /mnt > /dev/null 2>&1; m=$?; [ $m = 0 ] && umount /mnt
+		echo "T UFS$O $v: $b, fsck $a exit $e, $s, trunk mount exit $m | $(grep -E 'CLEAN|clean|FLAGS|INCONSIS' $F | tr '\n' ';')"
+	done; done; done
+done
+echo "T END"; halt -p
