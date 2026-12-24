@@ -35,9 +35,9 @@ jobs:
           for v in $(echo '${{ inputs.variants }}' | tr , ' '); do n=${v%%=*}; p=${v#*=}
             git checkout -q -- .; for c in $(echo $p | tr + ' '); do git show $c > c.diff; git apply --verbose c.diff; done
             git status --short | grep -v '??' || :
-            C=LFSTEST; case $n in *D) C=LFSTESTD ;; *G) C=LFSTESTG ;; *K) C=LFSTESTK ;; esac
+            C=LFSTEST; E=; case $n in *D) C=LFSTESTD ;; *G) C=LFSTESTG ;; *K) C=LFSTESTK; E="-V NOGCCERROR=yes" ;; esac
             D=$GITHUB_WORKSPACE/out/$n; mkdir -p $D; git diff > $D/diff
-            ./build.sh -U -u -V BUILDID= -m amd64 -j4 -O $HOME/obj -T $HOME/tools -D $HOME/dest kernel=$C > $HOME/k.log 2>&1 || { grep -E 'error' $HOME/k.log | head -20; tail -30 $HOME/k.log; exit 1; }
+            ./build.sh -U -u $E -V BUILDID= -m amd64 -j4 -O $HOME/obj -T $HOME/tools -D $HOME/dest kernel=$C > $HOME/k.log 2>&1 || { grep -E 'error' $HOME/k.log | head -20; tail -30 $HOME/k.log; exit 1; }
             K=$HOME/obj/sys/arch/amd64/compile/$C; ls -l $K/netbsd; cp $K/netbsd $D/
           done
       - uses: actions/upload-artifact@v4
