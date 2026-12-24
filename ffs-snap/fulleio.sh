@@ -19,8 +19,8 @@ P='sysctl -qw ddb.onpanic=0; (cd /dev; sh MAKEDEV fss) > /dev/null 2>&1; fc() { 
 fill() { dd if=/dev/zero of=/mnt/$1 bs=8k > /dev/null 2>&1; dd if=/dev/zero of=/mnt/${1}2 bs=512 > /dev/null 2>&1; sync; sync; sleep 1; echo T free $(df -k /mnt | tail -1); }
 '
 new() { rm -f d.img; truncate -s $1 d.img; }
-for O in 1 2; do
-	echo "#### $V UFS$O nolog an indirect block cannot be read"; new 256m
+for O in 1 2; do for L in "" "-o log"; do
+	echo "#### $V UFS$O ${L:-nolog} an indirect block cannot be read"; new 256m
 	boot 200 "$P newfs -I -O$O -s 256m /dev/rld2d > /dev/null; mt; dd if=/dev/zero of=/mnt/big bs=64k count=$((O == 1 ? 700 : 400)) 2> /dev/null; ls -i /mnt/big | sed 's/ .*//; s/^/T INO /'; um; fs -n -f"
 	ino=$(grep -a '^T INO' l | sed 's/.* //'); cat > ib.py <<'EOP'
 import sys, struct, shutil
@@ -34,7 +34,7 @@ EOP
 	sec=$(python3 ib.py $ino); echo "sector $sec"
 	i=0; : > bd.conf; while [ $i -lt 16 ]; do printf '[inject-error]\nevent = "none"\niotype = "read"\nerrno = "5"\nsector = "%d"\n' $((sec + i)); i=$((i + 1)); done >> bd.conf
 	D="-blockdev driver=file,node-name=f0,filename=d.img -blockdev driver=raw,node-name=r0,file=f0 -blockdev driver=blkdebug,node-name=k2,image=r0,config=bd.conf"
-	boot 200 "$P mt; rm /mnt/big; echo T rm exit \$?; sync; echo T free \$(df -k /mnt | tail -1); dd if=/dev/zero of=/mnt/other bs=64k count=300 2> /dev/null; sync; um; dmesg | grep -c 'error reading' | sed 's/^/T read errors /'"
+	boot 200 "$P mt $L; rm /mnt/big; echo T rm exit \$?; sync; echo T free \$(df -k /mnt | tail -1); dd if=/dev/zero of=/mnt/other bs=64k count=300 2> /dev/null; sync; um; mount | grep mnt | sed 's/^/T still /'; dmesg | grep -c 'error reading' | sed 's/^/T read errors /'"
 	D=; boot 200 "$P fs -y -f; fs -n -f"
-done
+done; done
 exit 0
