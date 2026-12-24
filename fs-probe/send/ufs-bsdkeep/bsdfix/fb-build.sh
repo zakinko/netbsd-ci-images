@@ -1,5 +1,4 @@
-# FreeBSD: fsck_ffs of src/ without the change (base), with it (fix), with the one of
-# the free map too (fix2), with the one of the cache as well (fix3) and with all
+# FreeBSD: fsck_ffs of src/ without the change (base), with it (fix) and with it
 # and the sanitizers (asan) into w/, and the warnings the change adds.  Arg: the diff.
 D=$HOME/$1; S=$HOME/src; cp /sbin/fsck_ffs $HOME/w/f.inst; cd $S/sbin/fsck_ffs
 warn() {
@@ -13,8 +12,6 @@ build() {	# name make-args
 }
 build base; warn base
 cd $S; patch -p1 -f -i $D < /dev/null; cd sbin/fsck_ffs
-build fix; cd $S; patch -p1 -f -i ${D%.diff}-map.diff < /dev/null; cd sbin/fsck_ffs
-build fix2; cd $S; patch -p1 -f -i ${D%.diff}-cache.diff < /dev/null; cd sbin/fsck_ffs
-build fix3; warn fix; build asan DEBUG_FLAGS="-g -fsanitize=address,undefined"
+build fix; warn fix; build asan DEBUG_FLAGS="-g -fsanitize=address,undefined"
 echo "R warnings $(wc -l < $HOME/warn.base) and $(wc -l < $HOME/warn.fix), new:"; comm -13 $HOME/warn.base $HOME/warn.fix
 cd $HOME/w; ls -l f.*; cmp -s f.base f.fix && echo "R SAME"; true

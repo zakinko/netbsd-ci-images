@@ -1,3 +1,73 @@
+--- a/sbin/fsck_ffs/fsck.h	2026-12-24 13:18:50
++++ b/sbin/fsck_ffs/fsck.h	2026-12-24 13:19:03
+@@ -343,6 +343,7 @@
+ extern char *blockmap;		/* ptr to primary blk allocation map */
+ extern char *cdevname;		/* name of device being checked */
+ extern int cgheader_corrupt;	/* one or more CG headers are corrupt */
++extern int scanning;		/* pass 1 is scanning the inodes */
+ extern char ckclean;		/* only do work if not cleanly unmounted */
+ extern int ckhashadd;		/* check hashes to be added */
+ extern char *copybuf;		/* buffer to copy snapshot blocks */
+--- a/sbin/fsck_ffs/fsutil.c	2026-12-24 12:29:01
++++ b/sbin/fsck_ffs/fsutil.c	2026-12-24 13:18:50
+@@ -316,6 +316,7 @@
+ 		return (&failedbuf);
+ 	}
+ 	bhdp = &bufhashhd[HASH(blkno)];
++again:
+ 	LIST_FOREACH(bp, bhdp, b_hash)
+ 		if (bp->b_bno == fsbtodb(&sblock, blkno)) {
+ 			if (debug && bp->b_size != size) {
+@@ -369,7 +370,18 @@
+ 				break;
+ 		if (bp == NULL)
+ 			bp = allocbuf("Ran out of memory for buffers");
+-		else
++		else if ((bp->b_flags & B_DIRTY) != 0) {
++			/*
++			 * Writing it may make copies for the snapshots, which
++			 * look up and change other blocks and maybe this one,
++			 * so keep it in the cache until it is written, and
++			 * then look again for the block that is wanted.
++			 */
++			bp->b_refcnt++;
++			flush(fswritefd, bp);
++			bp->b_refcnt--;
++			goto again;
++		} else
+ 			LIST_REMOVE(bp, b_hash);
+ 	}
+ 	TAILQ_REMOVE(&bufqueuehd, bp, b_list);
+@@ -1180,6 +1192,19 @@
+ 		if (!check_cgmagic(cg, cgbp))
+ 			return (-((cg + 1) * sblock.fs_fpg - sblock.fs_frag));
+ 		baseblk = dtogd(&sblock, blkno + j);
++		/*
++		 * While pass 1 scans the inodes, the block map lacks the
++		 * blocks of those still to come. Ask the cylinder group too.
++		 */
++		if (scanning) {
++			for (k = 0; k < frags; k++)
++				if (isclr(cg_blksfree(cgp), baseblk + k))
++					break;
++			if (k < frags) {
++				j += k;
++				continue;
++			}
++		}
+ 		for (k = 0; k < frags; k++) {
+ 			setbmap(blkno + j + k);
+ 			clrbit(cg_blksfree(cgp), baseblk + k);
+--- a/sbin/fsck_ffs/globs.c	2026-12-24 13:19:03
++++ b/sbin/fsck_ffs/globs.c	2026-12-24 13:19:03
+@@ -97,6 +97,7 @@
+ int	lfmode;			/* lost & found directory creation mode */
+ ufs2_daddr_t n_blks;		/* number of blocks in use */
+ int	cgheader_corrupt;	/* one or more CG headers are corrupt */
++int scanning;			/* pass 1 is scanning the inodes */
+ ino_t n_files;			/* number of files in use */
+ volatile sig_atomic_t	got_siginfo;	/* received a SIGINFO */
+ volatile sig_atomic_t	got_sigalarm;	/* received a SIGALRM */
 --- a/sbin/fsck_ffs/inode.c	2026-12-24 11:55:44
 +++ b/sbin/fsck_ffs/inode.c	2026-12-24 12:09:08
 @@ -1113,6 +1113,7 @@
@@ -34,8 +104,24 @@
  
  /*
 --- a/sbin/fsck_ffs/pass1.c	2026-12-24 12:09:08
-+++ b/sbin/fsck_ffs/pass1.c	2026-12-24 12:09:08
-@@ -435,6 +435,14 @@
++++ b/sbin/fsck_ffs/pass1.c	2026-12-24 13:19:03
+@@ -87,6 +87,7 @@
+ 	memset(&idesc, 0, sizeof(struct inodesc));
+ 	idesc.id_func = pass1check;
+ 	n_files = n_blks = 0;
++	scanning = 1;
+ 	for (c = 0; c < sblock.fs_ncg; c++) {
+ 		inumber = c * sblock.fs_ipg;
+ 		cgbp = cglookup(c);
+@@ -240,6 +241,7 @@
+ 		free(inostathead[c].il_stat);
+ 		inostathead[c].il_stat = info;
+ 	}
++	scanning = 0;
+ 	freeinodebuf();
+ }
+ 
+@@ -435,6 +437,14 @@
  			DIP_SET(ip.i_dp, di_blocks, idesc->id_entryno);
  			inodirty(&ip);
  			irelse(&ip);
