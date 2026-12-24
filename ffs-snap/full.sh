@@ -28,6 +28,12 @@ for o in 1 2; do for L in '' '-o log'; do
 fc fss0 /mnt/s0; fssconfig -c fss0 /mnt /mnt/s0; mount -t ffs -r /dev/fss0 /s; md5 -q /s/old | sed 's/^/T snapshot /'; umount /s
 dd if=/dev/zero of=/mnt/old bs=64k count=256 conv=notrunc 2> /dev/null; sync; sync; sleep 2; du -k /mnt/s0 | sed 's/^/T copied /'
 mount -t ffs -r /dev/fss0 /s; md5 -q /s/old | sed 's/^/T snapshot after the overwrite /'; cmp -l /s/old /mnt/old | wc -l | sed 's/^/T bytes that differ from the new data /'; umount /s; fssconfig -u fss0; rm -f /mnt/s0; um; fs -n -f"
+	echo "#### $V UFS$o ${L:-nolog} the same, read after a new mount"; new
+	boot 200 "$P newfs -I -O$o -s 256m /dev/rld2d > /dev/null; mt $L; dd if=/dev/urandom of=/mnt/old bs=64k count=256 2> /dev/null; sync; sync; cp /mnt/old /var/shm/old; mkdir -p /s
+fc fss0 /mnt/s0; dd if=/dev/zero of=/mnt/old bs=64k count=256 conv=notrunc 2> /dev/null; sync; sync; du -k /mnt/s0 | sed 's/^/T copied /'
+umount /mnt; mt $L; fssconfig fss0 /mnt /mnt/s0 || echo T fssconfig failed; mount -t ffs -r /dev/fss0 /s; cmp /var/shm/old /s/old > /dev/null; echo T cmp of the old data and the snapshot exit \$?
+for i in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do dd if=/var/shm/old of=/var/shm/a bs=8k count=1 skip=\$i 2> /dev/null; dd if=/s/old of=/var/shm/b bs=8k count=1 skip=\$i 2> /dev/null; cmp -s /var/shm/a /var/shm/b && echo old || echo new; done > /var/shm/r; echo T first 16 blocks in the snapshot: \$(cat /var/shm/r)
+umount /s; fssconfig -u fss0; rm -f /mnt/s0; um; fs -n -f"
 	echo "#### $V UFS$o ${L:-nolog} two snapshots, block by block until the disk is full"; new
 	boot 400 "$P newfs -I -O$o -s 64m /dev/rld2d > /dev/null; mt $L; dd if=/dev/zero of=/mnt/old bs=64k count=256 2> /dev/null; dd if=/dev/zero of=/mnt/fill bs=64k count=330 2> /dev/null; sync; sync; sleep 1
 fc fss0 /mnt/s0; fc fss1 /mnt/s1; sync; sync; echo T \$(df -k /mnt | tail -1)
