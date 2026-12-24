@@ -31,7 +31,7 @@ for r in 1 2 3; do
 	mkdir fc fss0 /mnt/s; sync; sync; sleep 1; mkdir /mnt/d; echo KILLME; sleep 50
 	overwrite fc fss0 /mnt/s; sync; sync; sleep 1; dd if=/dev/zero of=/mnt/old bs=64k count=16 conv=notrunc 2> /dev/null; echo KILLME; sleep 50
 	created fc fss0 /mnt/s; echo KILLME; sleep 50
-	removed fc fss0 /mnt/s; sync; sync; sleep 1; rm /mnt/s; echo KILLME; sleep 50
+	removed fc fss0 /mnt/s; sync; sync; sleep 1; rm -f /mnt/s; echo KILLME; sleep 50
 	rm-sync fc fss0 /mnt/s; sync; sync; sleep 1; rm /mnt/old; sync; sync; sleep 1; echo KILLME; sleep 50
 	rm-umount fc fss0 /mnt/s; sync; sync; sleep 1; rm /mnt/old; um
 	nosnap sync; rm /mnt/old; echo KILLME; sleep 50
