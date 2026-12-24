@@ -1,21 +1,6 @@
 --- a/sbin/fsck_ffs/inode.c	2026-12-24 11:55:44
-+++ b/sbin/fsck_ffs/inode.c	2026-12-24 11:56:01
-@@ -1096,6 +1096,14 @@
- 		if (bkgrdflag == 0) {
- 			DIP_SET(dp, di_blocks, idesc.id_entryno);
- 			inodirty(ip);
-+			/*
-+			 * Copies made for a snapshot are added to the inode
-+			 * in the snapshot list, see freeinodebuf().
-+			 */
-+			for (j = 0; j < snapcnt; j++)
-+				if (snaplist[j].i_number == ip->i_number)
-+					DIP_SET(snaplist[j].i_dp, di_blocks,
-+					    idesc.id_entryno);
- 		} else {
- 			cmd.value = idesc.id_number;
- 			cmd.size = idesc.id_entryno - DIP(dp, di_blocks);
-@@ -1113,6 +1121,7 @@
++++ b/sbin/fsck_ffs/inode.c	2026-12-24 12:09:08
+@@ -1113,6 +1113,7 @@
  freeinodebuf(void)
  {
  	struct bufarea *bp;
@@ -23,13 +8,13 @@
  	int i;
  
  	/*
-@@ -1125,12 +1134,23 @@
+@@ -1125,12 +1126,24 @@
  	firstinum = lastinum = 0;
  	/*
  	 * Reload the snapshot inodes in case any of them changed.
-+	 * Keep their block counts, which include the copies made by the
-+	 * flushes of inobuf. Snapshot inodes can share a buffer, so save
-+	 * all the counts before reading.
++	 * Keep their block counts, which include the copies made when
++	 * inobuf was flushed. Snapshot inodes can share a buffer, so
++	 * save all the counts before reading.
  	 */
 +	for (i = 0; i < snapcnt; i++)
 +		blocks[i] = DIP(snaplist[i].i_dp, di_blocks);
@@ -39,7 +24,8 @@
  		    bp->b_size);
  	}
 +	for (i = 0; i < snapcnt; i++) {
-+		if (DIP(snaplist[i].i_dp, di_blocks) == blocks[i])
++		if (fswritefd < 0 || snaplist[i].i_bp->b_errs != 0 ||
++		    DIP(snaplist[i].i_dp, di_blocks) == blocks[i])
 +			continue;
 +		DIP_SET(snaplist[i].i_dp, di_blocks, blocks[i]);
 +		inodirty(&snaplist[i]);
@@ -47,3 +33,20 @@
  }
  
  /*
+--- a/sbin/fsck_ffs/pass1.c	2026-12-24 12:09:08
++++ b/sbin/fsck_ffs/pass1.c	2026-12-24 12:09:08
+@@ -435,6 +435,14 @@
+ 			DIP_SET(ip.i_dp, di_blocks, idesc->id_entryno);
+ 			inodirty(&ip);
+ 			irelse(&ip);
++			/*
++			 * Later copies for a snapshot are added to the inode
++			 * in the snapshot list, see freeinodebuf().
++			 */
++			for (j = 0; j < snapcnt; j++)
++				if (snaplist[j].i_number == inumber)
++					DIP_SET(snaplist[j].i_dp, di_blocks,
++					    idesc->id_entryno);
+ 		} else {
+ 			cmd.value = idesc->id_number;
+ 			cmd.size = idesc->id_entryno - DIP(dp, di_blocks);
