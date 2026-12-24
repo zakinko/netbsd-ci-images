@@ -12,6 +12,7 @@ on:
       ctl: { description: 'ctl は branch の何個前か', type: string, default: '2' }
       v1: { description: 'v1 は branch の何個前か', type: string, default: '1' }
       atf: { description: 'ATF も回す', type: boolean, default: true }
+      race: { description: 't_renamerace の puffs だけを ctl と v2 でこの回数の 3 倍ずつ (0 なら回さない)', type: string, default: '0' }
       run: { description: '落とす試験も回す', type: boolean, default: true }
 permissions: { contents: read, actions: read }
 concurrency: { group: 'ffs-clean-trunk-${{ inputs.branch }}', cancel-in-progress: true }
@@ -312,3 +313,35 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: 'clean-trunk-atf', path: "after", retention-days: 90 }
+
+  race:
+    needs: build
+    if: ${{ !cancelled() && inputs.race != '0' && (needs.build.result == 'success' || inputs.build_run != '') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: clean-trunk-build, path: ffs-ckhash, run-id: '${{ inputs.build_run || github.run_id }}', github-token: '${{ github.token }}' }
+      - run: |
+          cp wapbl-fbsd/atf.sh ffs-ckhash/atf-w.sh; cp ffs-snap/race.sh ffs-ckhash/
+          sudo apt-get update -qq; sudo apt-get install -y -qq qemu-system-x86 netcat-openbsd; sudo chmod 666 /dev/kvm
+          B=https://github.com/${{ github.repository }}/releases/download/images
+          curl --retry 8 --retry-all-errors --retry-delay 30 -fsSL -O $B/amd64-11.0.qcow2; curl --retry 8 --retry-all-errors --retry-delay 30 -fsSL -O $B/amd64-11.0.qemu
+          EXTRAARGS="-cpu host" KEEP=1 DIR=. sh runvm.sh amd64-11.0 2222
+      - name: ctl と v2 を交互に
+        run: |
+          SNAP=$(cat ffs-ckhash/snap); SSH=$(cat ./amd64-11.0.ssh)
+          alive() { n=0; until $SSH true 2>/dev/null; do n=$((n+1)); [ $n -gt 90 ] && return 1; sleep 5; done; }
+          reboot_in() { $SSH "$1; (sleep 5; sync; sync; /sbin/reboot -q) >/dev/null 2>&1 &" || true; sleep 40; alive; }
+          (cd ffs-ckhash && tar cf - .) | $SSH 'mkdir -p /root/p/ck && cd /root/p/ck && tar xf -'
+          reboot_in "sh /root/p/ck/upgrade.sh $SNAP kernel"; $SSH uname -v
+          reboot_in "sh /root/p/ck/upgrade.sh $SNAP userland"; $SSH uname -v
+          for r in 1 2 3; do for v in ctl v2; do
+            reboot_in "sh /root/p/ck/install.sh $v"; $SSH uname -v; $SSH sh /root/p/ck/race.sh $v ${{ inputs.race }} | tee -a race-atf.txt
+          done; done
+      - if: always()
+        run: DIR=. sh stopvm.sh amd64-11.0 || true; tail -40 amd64-11.0.console.log; mkdir -p after; mv *-atf.txt amd64-11.0.console.log after/ || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'clean-trunk-race', path: "after", retention-days: 90 }
