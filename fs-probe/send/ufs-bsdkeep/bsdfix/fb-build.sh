@@ -1,0 +1,17 @@
+# FreeBSD: fsck_ffs of src/ without the change (base), with it (fix) and with it
+# and the sanitizers (asan) into w/, and the warnings the change adds.  Arg: the diff.
+D=$HOME/$1; S=$HOME/src; cp /sbin/fsck_ffs $HOME/w/f.inst; cd $S/sbin/fsck_ffs
+warn() {
+	cc -Wall -Wextra -Wshadow -Wconversion -Wsign-compare -Wformat=2 -I. -I../mount -I$S/sys/ufs/ffs -c -o $HOME/x.o inode.c 2>&1 |
+	    grep warning: | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort > $HOME/warn.$1
+}
+build() {	# name make-args
+	v=$1; shift; make -s SRCTOP=$S MK_MAN=no clean > /dev/null 2>&1
+	make SRCTOP=$S MK_MAN=no "$@" > $HOME/mk.log 2>&1 || tail -30 $HOME/mk.log
+	f=$(find . /usr/obj -name fsck_ffs -type f -perm -u+x 2>/dev/null | head -1); cp $f $HOME/w/f.$v; nm $f | grep -c __asan
+}
+build base; warn base
+cd $S; patch -p1 -f -i $D < /dev/null; cd sbin/fsck_ffs
+build fix; warn fix; build asan WITH_ASAN=yes WITH_UBSAN=yes
+echo "R warnings $(wc -l < $HOME/warn.base) and $(wc -l < $HOME/warn.fix), new:"; comm -13 $HOME/warn.base $HOME/warn.fix
+cd $HOME/w; ls -l f.*; cmp f.base f.fix

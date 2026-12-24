@@ -1,0 +1,55 @@
+name: FreeBSD の fsck_ffs の snapshot の数え漏れ
+
+# 手で回すだけ。FreeBSD の main と stable/15 の最新の image を起こし、その日の source の
+# fsck_ffs を直し無し (base) と有り (fix) で中で建て、入っていた物 (inst) とも比べる。
+on:
+  workflow_dispatch:
+    inputs:
+      crash_run: { description: 'crash7-s2s のある ufs-bsdkeep の run', default: '51334369867' }
+permissions: { contents: read, actions: read }
+env: { P: fs-probe/send/ufs-bsdkeep }
+
+jobs:
+  fsck:
+    strategy:
+      fail-fast: false
+      matrix: { include: [ { b: main, rel: 16.0-CURRENT }, { b: stable/15, rel: 15.2-STABLE } ] }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: bk-ckf, path: ckf, run-id: '${{ inputs.crash_run }}', github-token: '${{ github.token }}' }
+      - name: 建てる
+        run: |
+          set -e
+          sudo apt-get -q update > /dev/null; sudo apt-get -qy install qemu-system-x86 qemu-utils zstd > /dev/null; sudo chmod 666 /dev/kvm; gcc -O2 -o snapcheck $P/snapcheck.c
+          . $P/bsdvm.sh; OS=freebsd REL=${{ matrix.rel }}
+          curl -sfL https://download.freebsd.org/snapshots/CI-IMAGES/$REL/amd64/Latest/FreeBSD-$REL-amd64-BASIC-CI-ufs.raw.xz | xz -dc > r.raw
+          qemu-img convert -f raw -O qcow2 r.raw $VD/$OS-$REL.qcow2; rm r.raw; qemu-img resize -q $VD/$OS-$REL.qcow2 +8G; ssh-keygen -q -t ed25519 -N '' -f $VD/key
+          git clone -q --depth 1 --filter=blob:none --sparse -b ${{ matrix.b }} https://github.com/freebsd/freebsd-src.git src
+          (cd src; git sparse-checkout set sbin/fsck_ffs sbin/mount lib/libufs share/mk sys/ufs sys/sys sys/conf sys/kern tools/build; git log -1 --format='R source ${{ matrix.b }} %H %cI')
+          vm_start; echo "R $(vm 'uname -v; df -h / | tail -1' | tr '\n' ' ')"
+          vm_put src $P; vm 'mkdir -p w/img w/out'
+          VMT=2400 vm "sh $P/bsdfix/fb-build.sh $P/bsdfix/freebsd.diff"
+          VMT=1200 vm "cd w; sed -i '' -e '/^mk f/d' ../$P/fbsd-mk.sh; sh ../$P/fbsd-mk.sh"
+          mkdir img in; vm 'cd w; tar cf - s*.img' | tar xf - -C in
+          vm_stop
+      - name: 比べる
+        run: |
+          set +e
+          . $P/bsdvm.sh; OS=freebsd REL=${{ matrix.rel }}; vm_start
+          U="python3 $P/ufsinfo.py"
+          for i in s2 s2s s1 s1s; do
+            S=$($U sb in/$i.img | sed 's/.*snap=\[\(.*\)\]/\1/;s/,/ /g'); f=$($U ino in/$i.img /f3 | grep -oE 'ino=[0-9]+' | cut -d= -f2); d=$($U ino in/$i.img /d | grep -oE 'ino=[0-9]+' | cut -d= -f2)
+            echo "R $i snapshots $S, f3 $f, d $d"; cp in/$i.img img/$i-good.img; set -- $S
+            for c in "one $1" "mid $2" "all $S" "file $f" "dir $d" "both $f $1 $3"; do
+              n=${c%% *}; cp in/$i.img img/$i-$n.img
+              case $i in s2*) $U blocks img/$i-$n.img -8 ${c#* } ;; *) python3 $P/bsdfix/poke.py blocks img/$i-$n.img -8 ${c#* } ;; esac
+            done
+          done
+          for z in $(find ckf -name 'crash*s2s*.gz' -o -name 'crash*s1s*.gz'); do gunzip -c $z > img/$(basename $z .img.gz).img; done; ls img | wc -l
+          for i in img/*.img; do b=$(basename $i .img); vm 'rm -f w/img/* w/out/*'; vm "cat > w/$i" < $i
+            VMT=900 vm "cd w; F='inst base fix asan' sh ../$P/bsdfix/fb-run.sh $b"
+            for f in base fix; do vm "cat w/out/$f.img" > o.img; echo "R   $b $f counted: $(./snapcheck count o.img | tr '\n' ';' | cut -c1-300)"; done
+          done; true

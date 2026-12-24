@@ -1,0 +1,71 @@
+name: snapshot の一覧が読めない UFS と NetBSD の trunk
+
+# 手で回すだけ。NetBSD の trunk の kernel を、直し無し (base) と有り (fix) で建て、
+# NetBSD 11.0 の image に入れて、壊れた snapshot のある fs に書く。
+on:
+  workflow_dispatch:
+    inputs:
+      cases: { description: '試す image', default: 'good short last zero big sgone' }
+      build_run: { description: '建てた run (空なら建てる)', default: '' }
+permissions: { contents: read, actions: read }
+env: { P: fs-probe/send/ufs-bsdkeep, TK: b272467e2d987ddace97a4ac0fdd2d3c9ff529d7 }
+
+jobs:
+  build:
+    if: inputs.build_run == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        id: tools
+        with: { path: ~/tools, key: 'netbsd-tools-gcc-amd64-ck-${{ env.TK }}' }
+      - run: |
+          set -e
+          sudo apt-get -q update > /dev/null; sudo apt-get -qy install zlib1g-dev > /dev/null; sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          git clone -q --depth 1 https://github.com/NetBSD/src.git $HOME/src; cd $HOME/src; git log -1 --format='R trunk %H %cI'
+          grep '\$NetBSD' sys/ufs/ffs/ffs_snapshot.c | sed 's/^/R /'
+          [ -x $HOME/tools/bin/nbmake-amd64 ] || ./build.sh -U -u -m amd64 -j4 -O $HOME/obj -T $HOME/tools tools > $HOME/t.log 2>&1 || { tail -40 $HOME/t.log; exit 1; }
+          mkdir $GITHUB_WORKSPACE/k
+          X="-O2 -Wall -Wextra -Wshadow -Wcast-qual -Wconversion -Wsign-compare -Wmissing-prototypes -Wstrict-prototypes -Wpointer-arith -Wformat=2 -Wundef"
+          for v in base fix; do
+            [ $v = base ] || patch -p1 -f -i $GITHUB_WORKSPACE/$P/bsdfix/netbsd.diff < /dev/null
+            ./build.sh -U -u -m amd64 -j4 -O $HOME/obj -T $HOME/tools kernel=GENERIC > $HOME/k.log 2>&1 || { grep -E 'error' $HOME/k.log | head; tail -30 $HOME/k.log; exit 1; }
+            C=$HOME/obj/sys/arch/amd64/compile/GENERIC; cp $C/netbsd $GITHUB_WORKSPACE/k/$v
+            echo "R $v: $(strings $C/netbsd | grep -c 'bad list size') of the new message, $(strings $C/netbsd | grep -m1 '^NetBSD 1')"
+            mv $C/ffs_snapshot.o was.o; (cd $C && $HOME/tools/bin/nbmake-amd64 NOGCCERROR=yes COPTS="$X" ffs_snapshot.o) > $HOME/x.log 2>&1 || tail -5 $HOME/x.log
+            grep warning: $HOME/x.log | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort > $HOME/w.$v; rm -f $C/ffs_snapshot.o; mv was.o $C/ffs_snapshot.o
+          done
+          echo "R warnings $(wc -l < $HOME/w.base) and $(wc -l < $HOME/w.fix), new:"; comm -13 $HOME/w.base $HOME/w.fix | sed 's/^/R   /'
+          gzip -1 $GITHUB_WORKSPACE/k/*
+      - uses: actions/upload-artifact@v4
+        with: { name: nb-k, path: k, retention-days: 14 }
+
+  run:
+    needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.build_run != '') }}
+    strategy: { fail-fast: false, matrix: { k: [base, fix], fs: [ns1, ns2] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: nb-k, path: k, run-id: '${{ inputs.build_run || github.run_id }}', github-token: '${{ github.token }}' }
+      - run: |
+          set +e
+          sudo apt-get -q update > /dev/null; sudo apt-get -qy install qemu-system-x86 zstd > /dev/null; sudo chmod 666 /dev/kvm; gunzip k/*
+          . $P/bsdvm.sh; vm_get netbsd 11.0; vm_start
+          vm 'echo consdev=com0 >> /boot.cfg; echo ddb.onpanic=1 >> /etc/sysctl.conf; echo ddb.fromconsole=1 >> /etc/sysctl.conf; cat > /netbsd.new && mv /netbsd.new /netbsd; sync' < k/${{ matrix.k }}; vm_stop; vm_start
+          echo "R kernel ${{ matrix.k }}: $(vm 'uname -srv')"
+          vm_put $P; VMT=1200 vm "mkdir w; cd w; sed -i -e '/^mk n/d' -e '/^mks ns/d' ../$P/nbsd-mk.sh; case ${{ matrix.fs }} in ns1) echo mks ns1.img -O 1 ;; ns2) echo mks ns2.img -O 2 ;; esac >> ../$P/nbsd-mk.sh; NEWFS= sh ../$P/nbsd-mk.sh; cp *.snapsha ../sha; cp ../$P/bsdfix/nb-use.sh .."
+          vm "cat w/${{ matrix.fs }}.img" > good.img; vm_stop; cp $VD/netbsd-11.0.qcow2 $VD/keep
+          for c in ${{ inputs.cases }}; do
+            [ $c = good ] || python3 $P/bsdfix/poke.py snap good.img $c $c.img
+            cp $VD/keep $VD/netbsd-11.0.qcow2; rm -f $VD/serial.log; vm_start
+            echo "R == ${{ matrix.k }} ${{ matrix.fs }} $c"
+            cat $c.img | vm 'cat > t.img'
+            VMT=200 vm 'sh nb-use.sh' > log 2>&1; r=$?; cat log; grep -q '^R   end' log || echo "R   DID NOT FINISH (ssh $r)"
+            VMT=40 vm true || echo "R   the machine does not answer"
+            grep -q '^R   end' log || { grep -aq 'db{' $VD/serial.log || printf 'chardev-send-break s0\n' | timeout 5 nc -q 2 127.0.0.1 4444 > /dev/null; python3 $P/ddb.py; echo ---- serial; tail -c 5000 $VD/serial.log; }
+            kill -9 $VMPID; wait $VMPID
+          done

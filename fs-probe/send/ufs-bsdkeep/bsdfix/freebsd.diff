@@ -1,0 +1,49 @@
+--- a/sbin/fsck_ffs/inode.c	2026-12-24 11:55:44
++++ b/sbin/fsck_ffs/inode.c	2026-12-24 11:56:01
+@@ -1096,6 +1096,14 @@
+ 		if (bkgrdflag == 0) {
+ 			DIP_SET(dp, di_blocks, idesc.id_entryno);
+ 			inodirty(ip);
++			/*
++			 * Copies made for a snapshot are added to the inode
++			 * in the snapshot list, see freeinodebuf().
++			 */
++			for (j = 0; j < snapcnt; j++)
++				if (snaplist[j].i_number == ip->i_number)
++					DIP_SET(snaplist[j].i_dp, di_blocks,
++					    idesc.id_entryno);
+ 		} else {
+ 			cmd.value = idesc.id_number;
+ 			cmd.size = idesc.id_entryno - DIP(dp, di_blocks);
+@@ -1113,6 +1121,7 @@
+ freeinodebuf(void)
+ {
+ 	struct bufarea *bp;
++	uint64_t blocks[FSMAXSNAP];
+ 	int i;
+ 
+ 	/*
+@@ -1125,12 +1134,23 @@
+ 	firstinum = lastinum = 0;
+ 	/*
+ 	 * Reload the snapshot inodes in case any of them changed.
++	 * Keep their block counts, which include the copies made by the
++	 * flushes of inobuf. Snapshot inodes can share a buffer, so save
++	 * all the counts before reading.
+ 	 */
++	for (i = 0; i < snapcnt; i++)
++		blocks[i] = DIP(snaplist[i].i_dp, di_blocks);
+ 	for (i = 0; i < snapcnt; i++) {
+ 		bp = snaplist[i].i_bp;
+ 		bp->b_errs = blread(fsreadfd, bp->b_un.b_buf, bp->b_bno,
+ 		    bp->b_size);
+ 	}
++	for (i = 0; i < snapcnt; i++) {
++		if (DIP(snaplist[i].i_dp, di_blocks) == blocks[i])
++			continue;
++		DIP_SET(snaplist[i].i_dp, di_blocks, blocks[i]);
++		inodirty(&snaplist[i]);
++	}
+ }
+ 
+ /*
