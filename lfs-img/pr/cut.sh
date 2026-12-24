@@ -1,7 +1,7 @@
 # cut.sh NEWFSARGS...  block の途中で縮めた file: fsck の block 数、もう一度 mount して読む、消す
 say() { echo "T $*" > /dev/console; }
 chk() { fsck_lfs -n -f /dev/r${D}d > /var/shm/f 2>&1; say "$1 fsck $?"; grep -vE '^\*\*|^$' /var/shm/f | head -${2:-10} > /dev/console; }
-want() { dd if=/dev/zero bs=$2 count=1 2>/dev/null | tr '\0' "$3" | cmp -s - /mnt/$1 || say "WRONG $1"; }
+want() { dd if=/dev/zero bs=$2 count=1 2>/dev/null | tr '\0' "$3" | cmp -s - /mnt/$1 || { say "WRONG $1"; ls -ls /mnt/$1 > /dev/console; hexdump -C /mnt/$1 | head -6 > /dev/console; }; }
 newfs_lfs -F "$@" /dev/r${D}d; mount_lfs -n /dev/${D}d /mnt
 S='100 1024 1500 4096 5000 8191 8192 40000 90000 100001'
 for s in $S; do

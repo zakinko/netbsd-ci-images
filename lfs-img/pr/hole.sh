@@ -13,7 +13,7 @@ step() { # NAME CMD
 ext() { echo "dd if=/dev/null of=/mnt/$1 bs=1 seek=$2 2>/dev/null"; }
 bad=0
 want() { # FILE SIZE: 全部 0 で終わりだけ X
-	{ dd if=/dev/zero bs=1 count=0 2>/dev/null; dd if=/dev/zero bs=$2 count=1 2>/dev/null; echo X; } | cmp -s - /mnt/$1 || { say "WRONG $1"; bad=1; }; }
+	{ dd if=/dev/zero bs=1 count=0 2>/dev/null; dd if=/dev/zero bs=$2 count=1 2>/dev/null; echo X; } | cmp -s - /mnt/$1 || { say "WRONG $1"; ls -ls /mnt/$1 > /dev/console; hexdump -C /mnt/$1 | head -6 > /dev/console; bad=1; }; }
 for s in 100 512 1500 5000 8192 40000 477240; do
 	step "extend a$s" "$(ext a$s $s)"; step "append to a$s" "echo X >> /mnt/a$s"; want a$s $s
 	step "extend c$s" "$(ext c$s 20000000)"; step "cut c$s" "$(ext c$s $s)"; step "append to c$s" "echo X >> /mnt/c$s"; want c$s $s
