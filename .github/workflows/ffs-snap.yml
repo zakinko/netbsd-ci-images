@@ -13,6 +13,7 @@ on:
       steps: { description: '一つの種の段数', type: string, default: '14' }
       cuts: { description: '一つの種で切る数', type: string, default: '60' }
       nw: { description: 'options WAPBL の無い kernel も建てる', type: boolean, default: false }
+      xopt: { description: 'この option を足した kernel も <名前>-x として建てる', type: string, default: '' }
       foreign: { description: '他の OS が書いた後の mount -f と DragonFly (版の JSON)', type: string, default: '[]' }
       min: { description: '一番小さい再現と重い負荷。["名前 建てた run", ...] の JSON', type: string, default: '[]' }
       flag: { description: 'FS_UNCLEAN と fs_clean の組も調べる (最初の版の kernel で)', type: boolean, default: false }
@@ -52,6 +53,11 @@ jobs:
               printf 'include "arch/amd64/conf/GENERIC"\nno options WAPBL\n' > sys/arch/amd64/conf/NOWAPBL
               ./build.sh -U -u -V BUILDID= -V NOGCCERROR=yes -m amd64 -j4 -O $HOME/obj -T $HOME/tools -D $DEST kernel=NOWAPBL > $HOME/k.log 2>&1 || { grep error $HOME/k.log | head; exit 1; }
               mkdir -p $D-nw; cp $HOME/obj/sys/arch/amd64/compile/NOWAPBL/netbsd $D-nw/
+            fi
+            if [ -n "${{ inputs.xopt }}" ]; then
+              printf 'include "arch/amd64/conf/GENERIC"\noptions ${{ inputs.xopt }}\n' > sys/arch/amd64/conf/XOPT
+              ./build.sh -U -u -V BUILDID= -m amd64 -j4 -O $HOME/obj -T $HOME/tools -D $DEST kernel=XOPT > $HOME/k.log 2>&1 || { grep error $HOME/k.log | head; exit 1; }
+              mkdir -p $D-x; cp $HOME/obj/sys/arch/amd64/compile/XOPT/netbsd $D-x/
             fi
             cp -f sys/ufs/ufs/*.h $DEST/usr/include/ufs/ufs/; cp -f sys/ufs/ffs/*.h $DEST/usr/include/ufs/ffs/
             for h in wapbl.h wapbl_replay.h; do [ ! -f $DEST/usr/include/sys/$h ] || cp -f sys/sys/$h $DEST/usr/include/sys/; done
