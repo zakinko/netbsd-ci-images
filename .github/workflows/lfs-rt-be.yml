@@ -1,0 +1,30 @@
+name: 他の OS で書いた big endian の LFS を NetBSD/sparc で確かめる
+# 手で回すだけ。release に置いた image (名は be-*.img.gz) を fsck、全読み、書き足し、fsck する。
+on:
+  workflow_dispatch:
+    inputs:
+      tag: { description: 'image の在る release', required: true }
+permissions: { contents: read }
+jobs:
+  sparc:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env: { GH_TOKEN: '${{ github.token }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - name: guest
+        run: |
+          sudo apt-get -q update; sudo apt-get -qy install qemu-system-sparc
+          gh release download images -p 'sparc-11.1.*'
+          MEM=256 KEEP=1 sh runvm.sh sparc-11.1
+          tar -cf - lfs-img | $(cat sparc-11.1.ssh) 'tar -xf - -C /root'
+      - name: 試験
+        run: |
+          S=$(cat sparc-11.1.ssh); mkdir res
+          gh release download ${{ inputs.tag }} -R $GITHUB_REPOSITORY -p 'be-*.img.gz'
+          for i in be-*.img.gz; do n=${i%.img.gz}; $S "gzip -dc > /root/$n.img" < $i
+            $S "DEPTH=10 MANY=200 FARSEEK=10 BIGSIZES=1000003 sh /root/lfs-img/be.sh $n 0 rt" 2>&1 | sed "s/^/$n| /" | tee -a res/log
+            $S "gzip -1 -c /root/$n.img" > res/$n.img.gz; $S "tar -cf - -C /root $n.make $n.ref" | tar -xf - -C res; $S "rm -rf /root/$n.*"; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: lfs-rt-be, path: res, retention-days: 7, compression-level: 0 }
