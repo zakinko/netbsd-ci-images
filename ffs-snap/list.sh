@@ -32,4 +32,7 @@ for r in 1 2; do
 	grep -a 'already on list' l; echo "#### $V ${L:-nolog} make a snapshot, sync, power off, overwrite ($r)"; new
 	boot 100 "$P $F $I echo T old: \$(cksum < /mnt/old); fc fss0 /mnt/s0; sync; sync; sleep 40; sync; sleep 2; echo T synced; echo KILLME; sleep 50"
 	boot 100 "$P $F $K mt $L; $D echo T \$(ls /mnt); look /mnt/s0; dd if=/dev/zero of=/mnt/old bs=8k count=1 seek=50 conv=notrunc 2> /dev/null; sync; um; mt $L; look /mnt/s0; um; fs -n -f"
+	echo "#### $V ${L:-nolog} two snapshots, remove the newer one, power off, overwrite ($r)"; new
+	boot 100 "$P $F $I echo T old: \$(cksum < /mnt/old); fc fss0 /mnt/s0; fc fss1 /mnt/s1; sync; sync; sleep 1; rm -f /mnt/s1; echo KILLME; sleep 50"
+	boot 100 "$P $F $K mt $L; $D echo T \$(ls /mnt); dd if=/dev/zero of=/mnt/old bs=8k count=1 seek=50 conv=notrunc 2> /dev/null; sync; um; mt $L; look /mnt/s0; um; fs -n -f"
 done; done
