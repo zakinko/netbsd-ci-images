@@ -1,4 +1,4 @@
-/* markvbad FILE LBN: have LFCNMARKV read a block from a bad address */
+/* markvbad DIR FILE LBN: have LFCNMARKV read a block from a bad address */
 #include <sys/param.h>
 #include <sys/stat.h>
 #include <sys/mount.h>
@@ -16,12 +16,14 @@ main(int argc, char **argv)
 	struct lfs_fcntl_markv m = { &bi, 1 };
 	int fd;
 
-	if (argc != 3)
-		errx(1, "usage: markvbad file lbn");
-	if ((fd = open(argv[1], O_RDONLY)) == -1 || fstat(fd, &st) == -1)
+	if (argc != 4)
+		errx(1, "usage: markvbad mountpoint file lbn");
+	if ((fd = open(argv[1], O_RDONLY)) == -1)
 		err(1, "%s", argv[1]);
+	if (stat(argv[2], &st) == -1)
+		err(1, "%s", argv[2]);
 	bi.bi_inode = st.st_ino;
-	bi.bi_lbn = atoi(argv[2]);
+	bi.bi_lbn = atoi(argv[3]);
 	if (fcntl(fd, LFCNBMAPV, &m) == -1)
 		err(1, "LFCNBMAPV");
 	warnx("block %jd is at %jd", (intmax_t)bi.bi_lbn,
