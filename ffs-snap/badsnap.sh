@@ -14,6 +14,11 @@ boot() {	# 秒。cmd を走らせて l に残す
 }
 cat > cases <<'EOT'
 s1 - - -
+s1 0 - -
+s2 0 - -
+s1 0 - 0
+s2 0 - 0
+s1 1 - -
 s1 100 - -
 s2 100 - -
 s1 100 - 0
@@ -40,18 +45,18 @@ s1 1125899906842624 - -
 s2 1125899906842624 - -
 s2 1125899906842624 - 0
 EOT
-for O in 1 2; do
+for O in 1 2; do for G in '' '-o log'; do	# G は image を作った時。log が在ると、次の mount は最初から log を使う
 	rm -f good.img; truncate -s 96m good.img
 	cat > cmd <<EOC
 sysctl -qw ddb.onpanic=0; (cd /dev; sh MAKEDEV fss) > /dev/null 2>&1
-newfs -I -O$O -s 96m /dev/rld2d > /dev/null; mt
+newfs -I -O$O -s 96m /dev/rld2d > /dev/null; mt $G
 put a 300; put b 300; sync
 fssconfig -c fss0 /mnt /mnt/s1; fssconfig -u fss0; put a1 300; rm -r /mnt/a/1*; sync
 fssconfig -c fss0 /mnt /mnt/s2; fssconfig -u fss0; sync; um; fs -n -f
 EOC
-	echo "#### $V UFS$O make"; boot 120 good.img
-	for L in '' '-o log'; do while read W Z N K; do
-		echo "#### $V UFS$O ${L:-nolog} $W size $Z list $N links $K"
+	echo "#### $V UFS$O made with ${G:-nolog}"; boot 120 good.img
+	for L in '' '-o log'; do [ -z "$G" ] || [ -n "$L" ] || continue; while read W Z N K; do
+		echo "#### $V UFS$O ${G:+made with log, }${L:-nolog} $W size $Z list $N links $K"
 		python3 ffs-snap/badsnap.py good.img d.img $W $Z $N $K
 		cat > cmd <<EOC
 sysctl -qw ddb.onpanic=0; (cd /dev; sh MAKEDEV fss) > /dev/null 2>&1
@@ -68,5 +73,5 @@ put f 300; sync; um; fs -n -f
 EOC
 		boot 60 d.img
 	done < cases; done
-done
+done; done
 exit 0
