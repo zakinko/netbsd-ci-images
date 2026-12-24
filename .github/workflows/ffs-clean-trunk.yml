@@ -10,6 +10,7 @@ on:
       toolskey: { description: '道具の cache の鍵の commit', type: string, default: 'b272467e2d987ddace97a4ac0fdd2d3c9ff529d7' }
       build_run: { description: '建てた run (空なら建てる)', type: string, default: '' }
       ctl: { description: 'ctl は branch の何個前か', type: string, default: '2' }
+      v1: { description: 'v1 は branch の何個前か', type: string, default: '1' }
       atf: { description: 'ATF も回す', type: boolean, default: true }
       run: { description: '落とす試験も回す', type: boolean, default: true }
 permissions: { contents: read, actions: read }
@@ -49,7 +50,7 @@ jobs:
           norm() { grep -E 'warning:' $1 | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort | uniq -c | LC_ALL=C sort; }
           X="-O2 -Wall -Wextra -Wshadow -Wcast-qual -Wconversion -Wsign-compare -Wmissing-prototypes -Wstrict-prototypes -Wpointer-arith -Wformat=2 -Wundef"
           for v in ctl v1 v2; do
-            case $v in ctl) git checkout -q ${{ inputs.branch }}~${{ inputs.ctl }} ;; v1) git checkout -q ${{ inputs.branch }}~1 ;; v2) git checkout -q ${{ inputs.branch }} ;; esac
+            case $v in ctl) git checkout -q ${{ inputs.branch }}~${{ inputs.ctl }} ;; v1) git checkout -q ${{ inputs.branch }}~${{ inputs.v1 }} ;; v2) git checkout -q ${{ inputs.branch }} ;; esac
             git log -1 --format="$v %H %s"; D=$GITHUB_WORKSPACE/out/$v; mkdir -p $D
             printf 'include "arch/amd64/conf/GENERIC"\nno options WAPBL\n' > sys/arch/amd64/conf/NOWAPBL
             for k in GENERIC NOWAPBL; do
@@ -85,6 +86,10 @@ jobs:
             if [ $v != ctl ]; then for w in kw.GENERIC kw.NOWAPBL xw uw; do echo "NEW $v $w: $(LC_ALL=C comm -13 $HOME/$w.ctl $HOME/$w.$v | wc -l)"; LC_ALL=C comm -13 $HOME/$w.ctl $HOME/$w.$v; done; fi
             sha256sum $D/*
           done
+          if [ -f tests/fs/ffs/t_wapbl_foreign.c ]; then
+            (cd tests/fs/common && $M MKMAN=no dependall; cd ../ffs && $M MKMAN=no t_wapbl_foreign) > $HOME/l 2>&1 || { tail -30 $HOME/l; rc=1; }
+            f=$(find tests/fs/ffs $HOME/obj.v2 -name t_wapbl_foreign -type f -perm -u+x | head -1); echo "TEST $f"; [ -z "$f" ] || for v in ctl v1 v2; do cp $f $GITHUB_WORKSPACE/out/$v/; done
+          fi
           exit $rc
       - uses: actions/upload-artifact@v4
         with: { name: clean-trunk-build, path: out, if-no-files-found: error, retention-days: 14 }
@@ -283,7 +288,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: clean-trunk-build, path: ffs-ckhash, run-id: '${{ inputs.build_run || github.run_id }}', github-token: '${{ github.token }}' }
       - run: |
-          cp wapbl-fbsd/atf.sh ffs-ckhash/atf-w.sh
+          cp wapbl-fbsd/atf.sh ffs-ckhash/atf-w.sh; cp ffs-snap/newtest.sh ffs-ckhash/
           sudo apt-get update -qq; sudo apt-get install -y -qq qemu-system-x86 netcat-openbsd; sudo chmod 666 /dev/kvm
           B=https://github.com/${{ github.repository }}/releases/download/images
           curl --retry 8 --retry-all-errors --retry-delay 30 -fsSL -O $B/amd64-11.0.qcow2; curl --retry 8 --retry-all-errors --retry-delay 30 -fsSL -O $B/amd64-11.0.qemu
@@ -298,6 +303,7 @@ jobs:
           reboot_in "sh /root/p/ck/upgrade.sh $SNAP userland"; $SSH uname -v
           for v in ctl v1 v2; do
             reboot_in "sh /root/p/ck/install.sh $v"; $SSH uname -v; $SSH sh /root/p/ck/atf-w.sh $v | tee $v-atf.txt
+            [ ! -f ffs-ckhash/$v/t_wapbl_foreign ] || $SSH "sh /root/p/ck/newtest.sh $v" | tee $v-new.txt
             mkdir -p after; $SSH "cd /root/p/atf-$v && tar czf - ." > after/$v.tgz
           done
           diff ctl-atf.txt v1-atf.txt || true; diff ctl-atf.txt v2-atf.txt || true
