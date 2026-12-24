@@ -22,12 +22,14 @@ P='sysctl -qw ddb.onpanic=0; (cd /dev; sh MAKEDEV fss) > /dev/null 2>&1; fc() { 
 F='look() { fssconfig fss0 /mnt $1 2>&1 | sed "s/^/T /"; mkdir -p /snap; mount -t ffs -r /dev/fss0 /snap 2>&1 | sed "s/^/T /"; echo "T old in the snapshot: $(cksum < /snap/old)"; umount /snap; fssconfig -u fss0; }
 '
 D="dmesg | grep ffs_snapshot | sed 's/^/T dmesg /';"
-I="newfs -I -O2 -s 64m /dev/rld2d > /dev/null; mt -o log; dd if=/dev/urandom of=/mnt/old bs=64k count=100 2> /dev/null; echo x > /mnt/f; sync; sync;"
-for r in 1 2 3; do
-	echo "#### $V remove a snapshot, fsync another file, power off ($r)"; new
-	boot 100 "$P $F $I fc fss0 /mnt/s0; sync; sync; sleep 1; rm -f /mnt/s0; sqlite3 /mnt/t.db 'create table a(b)' 2>&1 | sed 's/^/T /'; echo T fsync done; echo KILLME; sleep 50"
-	boot 100 "$P $F mt -o log; $D ls /mnt | tr '\\n' ' ' | sed 's/^/T /'; echo; fc fss0 /mnt/s1; um; mt -o log; look /mnt/s1; um; fs -n -f"
-	echo "#### $V make a snapshot, fsync another file, power off, overwrite ($r)"; new
-	boot 100 "$P $F $I echo T old: \$(cksum < /mnt/old); fc fss0 /mnt/s0; sqlite3 /mnt/t.db 'create table a(b)' 2>&1 | sed 's/^/T /'; echo T fsync done; echo KILLME; sleep 50"
-	boot 100 "$P $F mt -o log; $D ls /mnt | tr '\\n' ' ' | sed 's/^/T /'; echo; look /mnt/s0; dd if=/dev/zero of=/mnt/old bs=8k count=1 seek=50 conv=notrunc 2> /dev/null; sync; um; mt -o log; look /mnt/s0; um; fs -n -f"
-done
+for L in '' '-o log'; do
+I="newfs -I -O2 -s 64m /dev/rld2d > /dev/null; mt $L; dd if=/dev/urandom of=/mnt/old bs=64k count=100 2> /dev/null; sync; sync;"
+[ -z "$L" ] && K='fs -y -f;' || K=
+for r in 1 2; do
+	echo "#### $V ${L:-nolog} remove a snapshot, power off, make a new one ($r)"; new
+	boot 100 "$P $F $I fc fss0 /mnt/s0; sync; sync; sleep 1; rm -f /mnt/s0; echo KILLME; sleep 50"
+	boot 100 "$P $F $K mt $L; $D echo T \$(ls /mnt); fc fss0 /mnt/s1; ls -i /mnt/s1 | sed 's/^/T /'; um; mt $L; $D look /mnt/s1; um; fs -n -f"
+	grep -a 'already on list' l; echo "#### $V ${L:-nolog} make a snapshot, sync, power off, overwrite ($r)"; new
+	boot 100 "$P $F $I echo T old: \$(cksum < /mnt/old); fc fss0 /mnt/s0; sync; sync; sleep 40; sync; sleep 2; echo T synced; echo KILLME; sleep 50"
+	boot 100 "$P $F $K mt $L; $D echo T \$(ls /mnt); look /mnt/s0; dd if=/dev/zero of=/mnt/old bs=8k count=1 seek=50 conv=notrunc 2> /dev/null; sync; um; mt $L; look /mnt/s0; um; fs -n -f"
+done; done
