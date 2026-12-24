@@ -15,12 +15,12 @@ sb() { echo "$V   sb $1: $(./sbr d.img)"; }
 D="-drive if=none,id=k2,format=raw,file=d.img"
 new() { rm -f d.img; truncate -s 160m d.img; boot $V "$D" "newfs -I -O$1 /dev/rld2d > /dev/null; mt -o log; put a 300; sync; put b 300; sync; put c 200; echo KILLME; sleep 100"; sb crashed; }
 back() { cp d.img e.img; boot $V "$D" 'mt && { chk a 300; chk n 300; um; fs -n -f; }'; sb after; cp e.img d.img; boot $V "$D" 'fs -p; fs -n -f; mt && { chk a 300; chk n 300; um; }'; }
-echo "#### $V: the write back of the log fails once on the update to read/write"
-E='{"event":"none","iotype":"write","errno":5,"once":true}'	# ld(4) は 5 回やり直す (LDIORETRIES)
-L=$E; i=0; while [ $i -lt 24 ]; do L=$L,$E; i=$((i + 1)); done
-new 2
-boot $V "-blockdev driver=file,node-name=f0,filename=d.img -blockdev driver=raw,node-name=r0,file=f0 -blockdev {\"driver\":\"blkdebug\",\"node-name\":\"k2\",\"image\":\"r0\",\"inject-error\":[$L]}" 'mt -r; mt -u -o rw; dmesg | tail -5 | sed "s/^/T dmesg | /"; echo T $(mount | tail -1); sleep 45; (echo x > /mnt/x) 2>&1 | sed "s/^/T /"; echo T $(ls /mnt | wc -l) names; um'
-sb "after the failed update"; back
+for n in 200 1000 4000; do
+	echo "#### $V: the first $n writes fail"; new 2; i=0
+	while [ $i -lt $n ]; do printf '[inject-error]\nevent = "none"\niotype = "write"\nerrno = "5"\nonce = "on"\n'; i=$((i + 1)); done > bd.conf
+	boot $V "-blockdev driver=file,node-name=f0,filename=d.img -blockdev driver=raw,node-name=r0,file=f0 -blockdev driver=blkdebug,node-name=k2,image=r0,config=bd.conf" 'mt -r; mt -u -o rw; echo T $(mount | tail -1); dmesg | grep -c "error writing" | sed "s/^/T errors /"; sleep 45; (echo x > /mnt/x) 2>&1 | sed "s/^/T /"; echo T $(ls /mnt | wc -l) names; um; dmesg | grep -c "error writing" | sed "s/^/T errors /"'
+	sb "after the failed update"; back
+done
 echo "#### $V: no space for the log on the update to read/write"
 rm -f d.img; truncate -s 160m d.img
 boot $V "$D" 'newfs -I -O2 /dev/rld2d > /dev/null; mt; dd if=/dev/zero of=/mnt/f bs=64k 2> /dev/null; echo T $(df -k /mnt | tail -1); um'; sb full; cksum d.img

@@ -24,8 +24,8 @@ after() {
 }
 for o in 1 2; do for L in '' '-o log'; do
 	echo "#### $V UFS$o ${L:-nolog} contents of the snapshot after an overwrite"; new
-	boot 200 "$P newfs -I -O$o -s 256m /dev/rld2d > /dev/null; mt $L; dd if=/dev/urandom of=/mnt/old bs=64k count=256 2> /dev/null; sync; sync; md5 -q /mnt/old | sed 's/^/T before /'; mkdir -p /s; touch /mnt/s0
-fssconfig -c fss0 /mnt /mnt/s0; mount -t ffs -r /dev/fss0 /s; md5 -q /s/old | sed 's/^/T snapshot /'; umount /s
+	boot 200 "$P newfs -I -O$o -s 256m /dev/rld2d > /dev/null; mt $L; dd if=/dev/urandom of=/mnt/old bs=64k count=256 2> /dev/null; sync; sync; md5 -q /mnt/old | sed 's/^/T before /'; mkdir -p /s
+fc fss0 /mnt/s0; fssconfig -c fss0 /mnt /mnt/s0; mount -t ffs -r /dev/fss0 /s; md5 -q /s/old | sed 's/^/T snapshot /'; umount /s
 dd if=/dev/zero of=/mnt/old bs=64k count=256 conv=notrunc 2> /dev/null; sync; sync; sleep 2; du -k /mnt/s0 | sed 's/^/T copied /'
 mount -t ffs -r /dev/fss0 /s; md5 -q /s/old | sed 's/^/T snapshot after the overwrite /'; cmp -l /s/old /mnt/old | wc -l | sed 's/^/T bytes that differ from the new data /'; umount /s; fssconfig -u fss0; rm -f /mnt/s0; um; fs -n -f"
 	echo "#### $V UFS$o ${L:-nolog} two snapshots, block by block until the disk is full"; new
