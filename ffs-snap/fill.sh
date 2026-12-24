@@ -26,4 +26,7 @@ for L in '' '-o log'; do
 		echo "#### $V ${L:-nolog}: one snapshot, overwrite with $bs until the disk is full, then remove"; new
 		boot 200 "$P newfs -I -O2 -s 64m /dev/rld2d > /dev/null; mt $L; dd if=/dev/zero of=/mnt/old bs=64k count=600 2> /dev/null; echo x > /mnt/new; sync; sync; fc fss0 /mnt/s0; i=0; while [ \$i -lt $([ $bs = 8k ] && echo 4800 || echo 600) ]; do dd if=/dev/zero of=/mnt/old bs=$bs count=1 seek=\$i conv=notrunc 2> /dev/null; i=\$((i + 1)); done; sync; sync; echo T \$(df -k /mnt | tail -1); $R"
 	done
+	echo "#### $V ${L:-nolog}: one snapshot, overwrite every second 8k block, then the others, then remove"; new
+	boot 300 "$P newfs -I -O2 -s 64m /dev/rld2d > /dev/null; mt $L; dd if=/dev/zero of=/mnt/old bs=64k count=600 2> /dev/null; echo x > /mnt/new; sync; sync; fc fss0 /mnt/s0; for b in 0 1; do i=\$b; while [ \$i -lt 4800 ]; do dd if=/dev/zero of=/mnt/old bs=8k count=1 seek=\$i conv=notrunc 2> /dev/null; i=\$((i + 2)); done; sync; done; echo T \$(df -k /mnt | tail -1); $R"
+	cp --sparse=always d.img e.img; boot 200 "$P mt $L; rm /mnt/s0 2>&1 | sed 's/^/T again: /'; um"
 done
