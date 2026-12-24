@@ -22,7 +22,7 @@ rt() {
 	mount -t lfs ${MNTOPT:-} $B /mnt; r=$?; say mount2 exit $r; [ $r = 0 ] || exit 1
 	ps -axo command | grep lfs_cleanerd | grep -v grep
 	find /mnt -type f | sort | awk 'NR % 3 == 0' | while read -r f; do rm "$f"; done
-	find /mnt -type f | sort | awk 'NR % 3 == 1' | while read -r f; do echo from NetBSD >> "$f"; done
+	find /mnt -type f | sort | awk 'NR % 3 == 1' | while read -r f; do [ -z "${VERB:-}" ] || ls -ld "$f" | cut -c1-120; echo from NetBSD >> "$f"; done
 	mkdir /mnt/nb
 	DEPTH=10 MANY=400 FARSEEK=20 BIGSIZES=2000003 sh $HERE/content.sh /mnt/nb > $O/content.err 2>&1; say content $? $(wc -l < $O/content.err) lines; head -3 $O/content.err
 	df -k /mnt | tail -1
@@ -62,6 +62,7 @@ if [ $K = nofsck ]; then	# 電源の落ちた後の volume を fsck しないで
 fi
 [ $K = rtn ] && { MNTOPT="-o -n"; rt; }
 [ $K = rt ] && rt
+[ $K = rtv ] && { VERB=1; rt; }
 newfs_lfs -F "$@" $R > $O/newfs 2>&1; say newfs exit $?
 tail -4 $O/newfs
 mount -t lfs $B /mnt; r=$?; say mount exit $r
