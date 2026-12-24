@@ -9,6 +9,7 @@ on:
       n: { description: '回数', default: '1' }
       cp: { description: '対照の newfs の引数 (空なら無し)', default: '' }
       tag: { description: 'image の在る release', required: true }
+      kind: { description: '普通は rt。nofsck なら fsck しないで書く', default: rt }
 permissions: { contents: read, actions: read }
 env:
   SETS: ${{ inputs.rel == '11' && 'https://cdn.netbsd.org/pub/NetBSD/NetBSD-11.1/amd64/binary' || 'https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/latest/amd64/binary' }}
@@ -33,6 +34,7 @@ jobs:
           r() { sh lfs-img/run.sh "$@" 2>&1 | tee -a res/log; }
           gh release download ${{ inputs.tag }} -R $GITHUB_REPOSITORY -D res -p '*.img.gz'; gzip -d res/*.img.gz
           for i in res/*.img; do echo $i | grep -qE '${{ inputs.match }}' || { rm $i; continue; }; b=$(basename $i .img); mv $i o.img
+            [ '${{ inputs.kind }}' = rt ] || { cp o.img res/$b.n.img; ONCE=1 r $b.n 0 ${{ inputs.kind }}; cp o.img res/$b.c.img; ONCE=1 r $b.c 0 ${{ inputs.kind }} crash; mv res/$b.c.img res/$b.d.img; ONCE=1 r $b.d 0 ${{ inputs.kind }} after; continue; }
             for t in $(seq ${{ inputs.n }}); do cp o.img res/$b.$t.img; r $b.$t 0 rt
               cp o.img res/$b.n$t.img; r $b.n$t 0 rtn
               [ -z '${{ inputs.cp }}' ] || { cp o.img res/$b.f$t.img; r $b.f$t 0 frag ${{ inputs.cp }}; }; done; done

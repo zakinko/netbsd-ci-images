@@ -41,7 +41,7 @@ jobs:
           r w64 128 pr:w64; r w64s 128 pr:w64 -b 512 -f 512; r w64b 128 pr:w64 -b 32768 -f 4096; r w32 64 pr:rm -w 32
           rm -f res/*.img
           # 書いていない volume。大きさと segment の違う物
-          r e256 256 pr:empty -w 32; r e256s 256 pr:empty -w 32 -B 131072; gzip -1 res/e*.img
+          r e256 256 pr:empty -w 32; r e256s 256 pr:empty -w 32 -B 131072; mv res/e*.img .; r many 640 pr:many -w 32 -b 65536 -f 16384 -B 16777216; mv e*.img res/; gzip -1 res/*.img
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: lfs-fsck, path: res, retention-days: 14 }

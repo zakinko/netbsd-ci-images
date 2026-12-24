@@ -45,6 +45,16 @@ if [ $K = frag ]; then	# 対照: NetBSD だけで、すき間の多い volume �
 	i=0; while [ $i -lt 150 ]; do [ $((i % 3)) = 0 ] || rm /mnt/f$i; i=$((i + 1)); done
 	umount /mnt; say frag umount $?; rt
 fi
+if [ $K = nofsck ]; then	# 電源の落ちた後の volume を fsck しないで使う
+	if [ "${1:-}" = after ]; then fsck_lfs -y -f $R > $O/fsck0 2>&1; say fsck -y exit $?; grep -vE '^\*\*|^$' $O/fsck0 | head -8; rt; fi
+	mount -t lfs $B /mnt; r=$?; say nofsck mount $r; [ $r = 0 ] || exit 1
+	sh $HERE/list.sh /mnt > $O/list0 2> $O/list0.err; say list0 $(wc -l < $O/list0) lines, $(wc -l < $O/list0.err) errors
+	mkdir /mnt/nb; i=0; while [ $i -lt 40 ]; do dd if=/dev/zero of=/mnt/nb/$i bs=8k count=$i 2>/dev/null; i=$((i + 1)); [ $((i % 8)) != 0 ] || sync; done; sync; sleep 2
+	if [ "${1:-}" = crash ]; then echo "T CRASHNOW"; sleep 600; fi
+	sh $HERE/list.sh /mnt > $O/list1 2>&1; umount /mnt; say umount $?
+	fsck_lfs -n -f $R > $O/fsck 2>&1; say fsck exit $?; grep -vE '^\*\*|^$' $O/fsck | head -8
+	mount -t lfs -r $B /mnt; say mount again $?; sh $HERE/list.sh /mnt > $O/list2 2>&1; cmp $O/list1 $O/list2 && say same after; exit 0
+fi
 [ $K = rtn ] && { MNTOPT="-o -n"; rt; }
 [ $K = rt ] && rt
 newfs_lfs -F "$@" $R > $O/newfs 2>&1; say newfs exit $?
