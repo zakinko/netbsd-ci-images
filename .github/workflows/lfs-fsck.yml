@@ -30,7 +30,7 @@ jobs:
           for v in ctl fix; do [ $v = ctl ] || { git show ${{ inputs.commit }} | git apply; git diff --stat; }
             mkdir -p $HOME/o.$v; cd sbin/fsck_lfs
             N=$(ls $HOME/tools/bin/nbmake-amd64); MAKEOBJDIR=$HOME/o.$v $N MKMAN=no MKINFO=no MKDEBUG=no DESTDIR=$HOME/dest NETBSDSRCDIR=$HOME/src MKUNPRIVED=yes TOOLDIR=$HOME/tools fsck_lfs > $HOME/log 2>&1 || { tail -40 $HOME/log; exit 1; }
-            sudo cp $HOME/o.$v/fsck_lfs $W/root/k/fsck.$v; cd ../..; done
+            tail -5 $HOME/log; P=$(find $HOME/o.$v . -name fsck_lfs -type f | head -1); ls -l $P; sudo mv $P $W/root/k/fsck.$v; find . -name '*.o' -delete; cd ../..; done
           cd $W; ls -l root/k
           gh run download ${{ inputs.build_run }} -n lfs-pr-kernels -D kern; cp kern/${{ inputs.kern }}/netbsd k/
           sudo cp -R lfs-img root/lfs-img; sudo cp lfs-img/rc root/etc/rc
