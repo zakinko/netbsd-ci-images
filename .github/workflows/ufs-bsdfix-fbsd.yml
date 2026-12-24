@@ -51,8 +51,8 @@ jobs:
           for z in $(find ckf -name 'crash*s2s*.gz' -o -name 'crash*s1s*.gz'); do gunzip -c $z > img/$(basename $z .img.gz).img; done; ls img | wc -l
           for i in s2 s2s s1 s1s; do vm "cat > w/t.img" < in/$i.img; vm 'cd w; mkdir -p m; md=$(mdconfig -a -t vnode -f t.img); mount -r /dev/$md m; (cd m; find . -type f ! -path "./.snap/*" -exec sha256 -r {} + | sort); umount m; mdconfig -d -u $md' > $i.sha; wc -l $i.sha; done
           for i in img/*.img; do b=$(basename $i .img); vm 'rm -f w/img/* w/out/* w/*.sha'; case $b in crash*) ;; *) vm "cat > w/$b.sha" < ${b%-*}.sha ;; esac; vm "cat > w/$i" < $i
-            VMT=900 vm "cd w; F='inst base fix asan' sh ../$P/bsdfix/fb-run.sh $b"; vm 'cd w/out; tar cf - *.gz' | (mkdir -p dbg/$b; tar xf - -C dbg/$b)
-            for f in base fix; do vm "cat w/out/$f.img" > o.img; echo "R   $b $f counted: $(./snapcheck count o.img | tr '\n' ';' | cut -c1-300)"; done
+            VMT=900 vm "cd w; F='inst base fix fix2 asan' sh ../$P/bsdfix/fb-run.sh $b"; vm 'cd w/out; tar cf - *.gz' | (mkdir -p dbg/$b; tar xf - -C dbg/$b)
+            for f in base fix fix2; do vm "cat w/out/$f.img" > o.img; echo "R   $b $f counted: $(./snapcheck count o.img | tr '\n' ';' | cut -c1-300)"; done
           done; true
       - uses: actions/upload-artifact@v4
         if: always()

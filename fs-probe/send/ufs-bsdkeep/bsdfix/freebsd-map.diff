@@ -1,0 +1,21 @@
+--- a/sbin/fsck_ffs/fsutil.c	2026-12-24 12:29:01
++++ b/sbin/fsck_ffs/fsutil.c	2026-12-24 12:29:27
+@@ -1180,6 +1180,18 @@
+ 		if (!check_cgmagic(cg, cgbp))
+ 			return (-((cg + 1) * sblock.fs_fpg - sblock.fs_frag));
+ 		baseblk = dtogd(&sblock, blkno + j);
++		/*
++		 * During pass 1 the block map does not yet have the blocks
++		 * of the inodes still to be scanned, so ask the cylinder
++		 * group too.
++		 */
++		for (k = 0; k < frags; k++)
++			if (isclr(cg_blksfree(cgp), baseblk + k))
++				break;
++		if (k < frags) {
++			j += k;
++			continue;
++		}
+ 		for (k = 0; k < frags; k++) {
+ 			setbmap(blkno + j + k);
+ 			clrbit(cg_blksfree(cgp), baseblk + k);
