@@ -1,0 +1,33 @@
+name: 短い snapshot のある UFS を fsdb で作って mount する
+
+# 手で回すだけ。send-pr に書く手順が、NetBSD 11.0 と trunk でそのとおりになるかを見る。
+on:
+  workflow_dispatch:
+    inputs:
+      build_run: { description: 'ufs-bsdfix-nbsd で kernel を建てた run', required: true }
+permissions: { contents: read, actions: read }
+env: { P: fs-probe/send/ufs-bsdkeep }
+
+jobs:
+  run:
+    strategy: { fail-fast: false, matrix: { k: [release, base, fix] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: nb-k, path: k, run-id: '${{ inputs.build_run }}', github-token: '${{ github.token }}' }
+      - run: |
+          set +e
+          sudo apt-get -q update > /dev/null; sudo apt-get -qy install qemu-system-x86 zstd > /dev/null; sudo chmod 666 /dev/kvm; gunzip k/*
+          . $P/bsdvm.sh; vm_get netbsd 11.0; vm_start
+          vm 'echo consdev=com0 >> /boot.cfg; echo ddb.onpanic=1 >> /etc/sysctl.conf; echo ddb.fromconsole=1 >> /etc/sysctl.conf; sync'
+          [ ${{ matrix.k }} = release ] || vm 'cat > /netbsd.new && mv /netbsd.new /netbsd; sync' < k/${{ matrix.k }}
+          vm_put $P; vm "cp $P/bsdfix/repeat.sh .; sync"; vm_stop; vm_start; echo "R kernel ${{ matrix.k }}: $(vm 'uname -srv')"; vm_stop; cp $VD/netbsd-11.0.qcow2 $VD/keep
+          for c in '1 s1' '1 s2' '2 s1' '2 s2'; do
+            cp $VD/keep $VD/netbsd-11.0.qcow2; rm -f $VD/serial.log; vm_start
+            echo "R == ${{ matrix.k }}: repeat.sh $c"
+            VMT=150 vm "sh repeat.sh $c; dmesg | grep ffs_snapshot | tail -4" > log 2>&1; r=$?; sed 's/^/R   /' log; grep -q 'R   end' log || echo "R   DID NOT FINISH (ssh $r)"
+            grep -q 'R   end' log || { grep -aq 'db{' $VD/serial.log || printf 'chardev-send-break s0\n' | timeout 5 nc -q 2 127.0.0.1 4444 > /dev/null; python3 $P/ddb.py; grep -aE 'panic: |assertion|ffs_snapshot_mount' $VD/serial.log | tail -12 | sed 's/^/R   serial: /'; echo ---- serial; tail -c 5000 $VD/serial.log; }
+            kill -9 $VMPID; wait $VMPID
+          done; true
