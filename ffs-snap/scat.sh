@@ -19,18 +19,20 @@ new() { rm -f d.img; truncate -s 1024m d.img; }
 P='sysctl -qw ddb.onpanic=0; (cd /dev; sh MAKEDEV fss) > /dev/null 2>&1; fc() { fssconfig -c $1 /mnt $2 > /var/shm/o 2>&1; echo "T snapshot exit $? $(head -1 /var/shm/o)"; fssconfig -u $1; }
 '
 A=$(printf '%0240d' 0)
-# 一つ 2 MB の区画に「大きい file (510 block)」と「1 block の file」を並べ、空きを使い切ってから 1 block の方を全部消す
-I="newfs -I -O2 -b 4096 -f 4096 -m 0 -i 32768 -s 1024m /dev/rld2d > /dev/null; mt; mkdir /mnt/f /mnt/g; i=0
-while dd if=/dev/zero of=/mnt/f/\$i bs=4k count=500 2> /dev/null && echo x > /mnt/g/\$i; do i=\$((i + 1)); done; sync; echo T filled with \$i files; dd if=/dev/zero of=/mnt/f/rest bs=4k 2> /dev/null
-sync; rm -r /mnt/g; sync; echo T free \$(df -k /mnt | tail -1)"
-S="i=0; while [ \$i -lt 100 ]; do rm /mnt/f/\$((i + 5)); i=\$((i + 1)); done; sync; um; mt -o log; dumpfs -s /dev/rld2d 2> /dev/null | grep -i journal | sed 's/^/T /'"
+# 「大きい file (500 block と間接 block)」と「1 block の file」を同じ directory に交互に作り、空きを使い切ってから 1 block の方を全部消す
+I="newfs -I -O2 -b 4096 -f 4096 -m 0 -i 32768 -s 1024m /dev/rld2d > /dev/null; mt -o async; mkdir /mnt/f; i=0
+while dd if=/dev/zero of=/mnt/f/\$i bs=4k count=500 2> /dev/null && echo x > /mnt/f/s\$i; do i=\$((i + 1)); done; sync; echo T filled with \$i files; dd if=/dev/zero of=/mnt/f/rest bs=4k 2> /dev/null
+sync; rm /mnt/f/s*; sync; echo T free \$(df -k /mnt | tail -1)"
+S="i=0; while [ \$i -lt 100 ]; do rm /mnt/f/\$((i + 5)); i=\$((i + 1)); done; sync; um; mt -o log; sleep 1; dumpfs -s /dev/rld2d 2> /dev/null | grep -iE 'journal|loc[0-3]' | sed 's/^/T /'"
 E="sync; sync; sysctl -w vfs.wapbl.verbose_commit=0 > /dev/null; echo T alive; rm -f /mnt/s?; um; fs -n -f"
-for k in 1 2 4 8; do
+for k in ${2:-1 2 4 8 u}; do
 	F="i=0; while [ \$i -lt $k ]; do fc fss\$((i % 4)) /mnt/s\$i; i=\$((i + 1)); done; sync; sync; sleep 1; echo T free \$(df -k /mnt | tail -1); sysctl -w vfs.wapbl.verbose_commit=1 > /dev/null"
+	[ $k != u ] || F="fssconfig -c -x fss0 /mnt /mnt/su; echo T unlinked snapshot exit \$?; sync; sync; sleep 1; sysctl -w vfs.wapbl.verbose_commit=1 > /dev/null"
+	U=; [ $k != u ] || U="fssconfig -u fss0;"
 	echo "#### $V a scattered file, $k snapshots"; new
-	boot 900 "$P $I; dd if=/dev/zero of=/mnt/B bs=4k count=420 2> /dev/null; sync; ls -ls /mnt/B | sed 's/^/T /'; $S; $F; rm /mnt/B; echo T rm exit \$?; $E"
+	boot 900 "$P $I; dd if=/dev/zero of=/mnt/B bs=4k count=420 2> /dev/null; sync; ls -ls /mnt/B | sed 's/^/T /'; $S; $F; rm /mnt/B; echo T rm exit \$?; $U $E"
 	echo "largest transactions:" $(grep -a 'this transaction' l | sed 's/.*= //; s/ .*//' | sort -rn | head -3)
 	echo "#### $V a scattered directory, $k snapshots"; new
-	boot 900 "$P $I; mkdir /mnt/D; cd /mnt/D; i=0; while [ \$i -lt 6300 ]; do : > \$i$A; i=\$((i + 1)); done; ls -a | tail -n +3 | xargs rm; cd /; sync; ls -lsd /mnt/D | sed 's/^/T /'; $S; $F; rmdir /mnt/D; echo T rmdir exit \$?; $E"
+	boot 900 "$P $I; mkdir /mnt/D; cd /mnt/D; i=0; while [ \$i -lt 6300 ]; do : > \$i$A; i=\$((i + 1)); done; echo T made; ls -a | tail -n +3 | xargs rm; cd /; sync; ls -lsd /mnt/D | sed 's/^/T /'; $S; $F; rmdir /mnt/D; echo T rmdir exit \$?; $U $E"
 	echo "largest transactions:" $(grep -a 'this transaction' l | sed 's/.*= //; s/ .*//' | sort -rn | head -3)
 done
