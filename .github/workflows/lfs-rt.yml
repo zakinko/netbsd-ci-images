@@ -34,6 +34,7 @@ jobs:
           r() { sh lfs-img/run.sh "$@" 2>&1 | tee -a res/log; }
           gh release download ${{ inputs.tag }} -R $GITHUB_REPOSITORY -D res -p '*.img.gz'; gzip -d res/*.img.gz
           for i in res/*.img; do echo $i | grep -qE '${{ inputs.match }}' || { rm $i; continue; }; b=$(basename $i .img); mv $i o.img
+            [ '${{ inputs.kind }}' != append ] || { export ONCE=1 TMO=100 TAIL=60; cp o.img res/$b.img; r $b 0 append; continue; }
             [ '${{ inputs.kind }}' != chain ] || { export ONCE=1 TMO=100 TAIL=60; a='-w 64 -b 512 -f 512 -B 131072'
               cp o.img res/$b.r.img; r $b.r 0 rtv; cp o.img res/$b.n.img; r $b.n 0 nofsck; r $b.n 0 rtv; cp o.img res/$b.c.img; r $b.c 0 nofsck crash; r $b.c 0 rtv
               r nb1 64 mkcrash $a; r nb1 64 rtv; r nb2 64 mkcrash $a; r nb2 64 nofsck crash; r nb2 64 rtv; continue; }
@@ -41,6 +42,7 @@ jobs:
             for t in $(seq ${{ inputs.n }}); do cp o.img res/$b.$t.img; r $b.$t 0 rt
               cp o.img res/$b.n$t.img; r $b.n$t 0 rtn
               [ -z '${{ inputs.cp }}' ] || { cp o.img res/$b.f$t.img; r $b.f$t 0 frag ${{ inputs.cp }}; }; done; done
+          if [ '${{ inputs.kind }}' = append ]; then export ONCE=1 TMO=100 TAIL=60; r nw32 64 append -w 32; r nw64 64 append -w 64; r ns32 64 append -w 32 -b 512 -f 512 -B 131072; r ns64 64 append -w 64 -b 512 -f 512 -B 131072; r nk32 64 append -w 32 -b 1024 -f 512; r nb32 128 append -w 32 -b 32768 -f 4096; fi
           [ '${{ inputs.kind }}' != nofsck ] || for t in 1 2; do ONCE=1 r nb$t 64 mkcrash; ONCE=1 r nb$t 64 nofsck; done
           # 番地を名前に
           grep -aoE '^[-a-z0-9.]+ make\| \?\(\) at ffffffff[0-9a-f]{8}' res/log | while read -r n m q at a; do
