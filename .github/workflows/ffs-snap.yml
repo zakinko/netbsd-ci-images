@@ -1,0 +1,76 @@
+name: snapshot のある ffs を途中で切る (ffs-snap)
+# snapshot を作って消す間の書き込みを全部記録し、いろいろな所で切った image を作って、
+# replay の後に壊れていないかを kernel ごとに比べる。同じ種は同じ操作と同じ切り所。
+# refs は「名前=commit か branch」を空白で並べる。
+on:
+  workflow_dispatch:
+    inputs:
+      refs: { description: '名前=ref ...', type: string, required: true }
+      base: { description: 'clone する branch (refs を含む物、空白で並べる)', type: string, required: true }
+      cfgs: { description: '["名前 log", ...] の JSON', type: string, required: true }
+      batches: { description: '種の組の JSON', type: string, default: '[1]' }
+      seeds: { description: '一組の種の数', type: string, default: '10' }
+      steps: { description: '一つの種の段数', type: string, default: '14' }
+      cuts: { description: '一つの種で切る数', type: string, default: '60' }
+      build_run: { description: '建てた run (空なら建てる)', type: string, default: '' }
+      toolskey: { description: '道具の cache の鍵の commit', type: string, default: 'b272467e2d987ddace97a4ac0fdd2d3c9ff529d7' }
+permissions: { contents: read, actions: read }
+jobs:
+  build:
+    if: inputs.build_run == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - run: |
+          sudo apt-get -q update > /dev/null; sudo apt-get -qy install zlib1g-dev > /dev/null; sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          mkdir $HOME/src; cd $HOME/src; git init -q; git remote add origin https://github.com/zakinko/NetBSD-src.git
+          git fetch -q --filter=blob:none --depth=30 origin ${{ inputs.base }}
+          git fetch -q --filter=blob:none --depth=1 origin ${{ inputs.toolskey }}
+      - uses: actions/cache/restore@v4
+        id: tools
+        with: { path: ~/tools, key: 'netbsd-tools-gcc-amd64-ck-${{ inputs.toolskey }}' }
+      - if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          cd $HOME/src; git checkout -q ${{ inputs.toolskey }}
+          ./build.sh -U -u -m amd64 -j4 -O $HOME/obj -T $HOME/tools -D $HOME/dest tools > $HOME/tools.log 2>&1 || { tail -60 $HOME/tools.log; exit 1; }
+      - name: kernel と fsck_ffs
+        run: |
+          cd $HOME/src; DEST=$HOME/dest; mkdir -p $DEST $GITHUB_WORKSPACE/out; C='curl --retry 8 --retry-all-errors --retry-delay 30 -fsSL'; U=https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD
+          for SNAP in $($C $U/ | grep -oE '20[0-9]{12}Z' | sort -ur); do curl -fsI $U/$SNAP/amd64/binary/sets/tests.tar.xz > /dev/null 2>&1 && break; done
+          echo $SNAP | tee $GITHUB_WORKSPACE/out/snap
+          for s in base comp; do $C $U/$SNAP/amd64/binary/sets/$s.tar.xz | tar -xJf - -C $DEST; done; chmod -R u+w $DEST/usr/include
+          for p in ${{ inputs.refs }}; do
+            v=${p%%=*}; r=${p#*=}; git checkout -q $r 2> /dev/null || git checkout -q --detach origin/$r 2> /dev/null || { git fetch -q --filter=blob:none --depth=30 origin $r; git checkout -q FETCH_HEAD; }
+            git log -1 --format="REF $v %H %s"; D=$GITHUB_WORKSPACE/out/$v; mkdir -p $D
+            ./build.sh -U -u -V BUILDID= -m amd64 -j4 -O $HOME/obj -T $HOME/tools -D $DEST kernel=GENERIC > $HOME/k.log 2>&1 || { grep error $HOME/k.log | head; tail -30 $HOME/k.log; exit 1; }
+            echo "KERNEL $v warnings:"; grep warning: $HOME/k.log | sort -u; cp $HOME/obj/sys/arch/amd64/compile/GENERIC/netbsd $D/
+            cp -f sys/ufs/ufs/*.h $DEST/usr/include/ufs/ufs/; cp -f sys/ufs/ffs/*.h $DEST/usr/include/ufs/ffs/
+            for h in wapbl.h wapbl_replay.h; do [ ! -f $DEST/usr/include/sys/$h ] || cp -f sys/sys/$h $DEST/usr/include/sys/; done
+            touch $HOME/stamp; sleep 1; git clean -fdxq sbin
+            (cd sbin/fsck_ffs && $HOME/tools/bin/nbmake-amd64 -j4 MKMAN=no dependall) > $HOME/l 2>&1 || { tail -30 $HOME/l; exit 1; }
+            cp $(find sbin/fsck_ffs $HOME/obj -path '*sbin/fsck_ffs/*' -name fsck_ffs -type f -perm -u+x -newer $HOME/stamp | head -1) $D/; sha256sum $D/*
+          done
+      - uses: actions/upload-artifact@v4
+        with: { name: snap-build, path: out, if-no-files-found: error, retention-days: 14 }
+
+  cut:
+    needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.build_run != '') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy: { fail-fast: false, matrix: { c: '${{ fromJSON(inputs.cfgs) }}', b: '${{ fromJSON(inputs.batches) }}' } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: snap-build, path: in, run-id: '${{ inputs.build_run || github.run_id }}', github-token: '${{ github.token }}' }
+      - run: |
+          sudo apt-get -q update > /dev/null; sudo apt-get -qy install qemu-system-x86 e2fsprogs > /dev/null; sudo chmod 666 /dev/kvm
+          set -- ${{ matrix.c }}; V=$1 L=$2; sh ffs-interop/root.sh $V; sudo cp ffs-snap/rc root/etc/rc; echo $V | sudo tee root/testver
+          truncate -s 1500m root.raw; sudo mke2fs -q -t ext2 -O none,filetype,sparse_super -I 128 -b 4096 -d root -F root.raw; sudo chmod 666 root.raw; sudo rm -rf root
+          n=0; while [ $n -lt ${{ inputs.seeds }} ]; do
+            sh ffs-snap/one.sh $V $((${{ matrix.b }} * 1000 + n)) $L ${{ inputs.steps }} ${{ inputs.cuts }}; n=$((n + 1))
+          done 2>&1 | tee cut.log
+          f="cut-$V-$L-${{ matrix.b }}"; echo "f=$f" >> $GITHUB_ENV
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: '${{ env.f }}', path: cut.log, retention-days: 90 }

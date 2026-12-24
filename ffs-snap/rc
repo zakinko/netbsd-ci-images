@@ -1,0 +1,56 @@
+#!/bin/sh
+# /etc/rc として走る (ffs-snap)。/dev/rld1d の先頭に「mode 種 log の有無 段数 image の数 始めの番号」。
+#   rec    /dev/rld2d に ffs を作り、種で決まる順に file と snapshot を作って消す。
+#          各操作の前に印を書くので、記録した書き込みのどこで何をしていたか分かる。
+#   fsck   /dev/rld2d に並んだ image を fsck_ffs で一つずつ調べる (replay は fsck_ffs がする)
+#   mount  image を一つずつ kernel に replay させて mount し、snapshot を消してから調べる
+PATH=/sbin:/bin:/usr/sbin:/usr/bin; export PATH
+mount -t ext2fs -u -o rw /dev/ld0d / 2>&1
+sysctl -qw ddb.onpanic=0; mount -t tmpfs tmpfs /var/shm; F=/var/shm/o; K=/k; mkdir -p $K
+set -- $(dd if=/dev/rld1d count=1 2> /dev/null | head -1)
+M=$1 r=$2 LOG=$3 NS=$4 NI=$5 I0=$6; FS=131072 SL=135168	# sector: fs の大きさ、image の間隔
+B=/$(cat /testver); echo "T# $* $(uname -v | cut -c1-60)"
+(cd /dev && sh MAKEDEV ld2 fss) > /dev/null 2>&1
+
+rnd() { r=$(((r * 1103515245 + 12345) % 2147483648)); R=$((r / 65536 % $1)); }	# ISO C の rand() の例の式
+op() { echo "MARK $*" | dd of=/dev/rld2d seek=$((FS + 64)) bs=512 count=1 conv=sync 2> /dev/null; }
+run() { op "$*"; "$@" > $F 2>&1 || echo "T step $j: $* exit $? $(head -1 $F)"; }
+ck() {	# label device 引数...: 誤りの行だけを一行に
+	l=$1 d=$2; shift 2; $B/fsck_ffs "$@" $d > $F 2>&1; e=$?
+	echo "$l exit $e $(grep -E 'DUP|BAD|UNREF|UNALLOC|INCORRECT|WRONG|MISSING|LINK COUNT|SNAPSHOT|INCONSIS|MODIFIED|CANNOT|panic|EXCESS|PARTIALLY|HOLE' $F | grep -vE '^\*\*' | tr '\n' ';' | tr '	' ' ' | cut -c1-900)"
+}
+rec() {
+	newfs -I -O2 -s $FS /dev/rld2d > $F 2>&1 || cat $F
+	mount -t ffs $([ $LOG = nolog ] || echo -o log) /dev/ld2d $K || return; op mounted; snap=0
+	dd if=/dev/zero of=$K/old bs=64k count=32 2> /dev/null; j=0
+	while [ $j -lt $NS ]; do
+		op files; mkdir $K/x$j; for f in 1 2 3 4 5 6 7 8; do rnd 9; dd if=/dev/zero of=$K/x$j/$f bs=4k count=$((f * 2 - R % 2)) 2> /dev/null; done
+		run mv $K/x$j $K/y$j; [ $j -lt 4 ] || run rm -rf $K/y$((j - 4))
+		rnd 16; op overwrite; dd if=/dev/urandom of=$K/old bs=64k count=2 seek=$((R * 2)) conv=notrunc 2> /dev/null
+		rnd 3; [ $LOG = nosnap ] && R=9
+		if [ $R = 9 ]; then :
+		elif [ $snap = 0 ]; then run fssconfig -c fss0 $K $K/snap; run fssconfig -u fss0; snap=1
+		elif [ $R != 0 ]; then run rm -f $K/snap; snap=0; fi
+		rnd 4; [ $R != 0 ] || run sync; rnd 3; sleep 0.$((R * 4 + 1)); j=$((j + 1))
+	done
+	op umount; umount $K; op end; ck "E" /dev/rld2d -n -f
+}
+if [ $M = rec ]; then rec; else
+	i=$I0
+	while [ $i -lt $NI ]; do
+		(cd /dev; [ -c rdk$i ] || sh MAKEDEV dk$i); i=$((i + 1))
+	done > /dev/null 2>&1
+	i=0; while [ $i -lt $NI ]; do dkctl ld2 addwedge s$i $((i * SL)) $FS ffs > /dev/null 2>&1 || echo "T addwedge $i failed"; i=$((i + 1)); done
+	i=$I0
+	while [ $i -lt $NI ]; do
+		echo "B $i"
+		if [ $M = fsck ]; then ck "C $i" /dev/rdk$i -y -f
+		else
+			O='-o log'; [ $LOG != nolog ] || { O=; ck "Y $i" /dev/rdk$i -y -f; }
+			mount -t ffs $O /dev/dk$i $K > $F 2>&1; e=$?; echo "M $i mount exit $e $(head -1 $F) $(dmesg | tail -4 | grep -E 'snapshot|inactive' | tr '\n' ';')"
+			if [ $e = 0 ]; then rm -f $K/snap; for f in $K/y*; do rm -rf $f; done; umount $K; ck "D $i" /dev/rdk$i -n -f; fi
+		fi
+		i=$((i + 1))
+	done
+fi
+echo "T END"; sync; halt -p
