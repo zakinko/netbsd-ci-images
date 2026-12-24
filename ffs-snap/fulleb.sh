@@ -24,5 +24,9 @@ for O in 1 2; do for L in '-o log' ''; do
 	boot 200 "$P newfs -I -O$O -s 128m /dev/rld2d > /dev/null; mt $L; mkdir /mnt/a; i=0; while [ \$i -lt 400 ]; do echo x > /mnt/a/\$i; i=\$((i + 1)); done; dd if=/dev/zero of=/mnt/a/big bs=64k count=40 2> /dev/null; sync
 fc fss0 /mnt/s0; exec 4< /mnt/a/399; exec 5< /mnt/a/big; rm /mnt/a/399 /mnt/a/big; echo T rm exit \$?; sync; fc fss1 /mnt/s1; sync; sync; sleep 1; fill fill
 exec 4<&-; exec 5<&-; echo T closed; sync; um; mount | grep mnt | sed 's/^/T still /'; [ -z \"\$(mount | grep mnt)\" ] || { umount -f /mnt; echo T forced exit \$?; }; fs -n -f; mt $L; rm -f /mnt/s0 /mnt/s1; echo T rm exit \$?; um; fs -y -f; fs -n -f"
+	echo "#### $V UFS$O ${L:-nolog} only the inode block needs a copy, no space"; new 256m
+	boot 200 "$P newfs -I -O$O -s 128m /dev/rld2d > /dev/null; mt $L; mkdir /mnt/a /mnt/b; i=0; while [ \$i -lt 400 ]; do echo x > /mnt/b/\$i; i=\$((i + 1)); done; mv /mnt/b/399 /mnt/a/f; sync
+fc fss0 /mnt/s0; echo y > /mnt/a/g; rm /mnt/a/g; sync; sync; sleep 1; fill fill; ls -li /mnt/a/f /mnt/b/1 | sed 's/^/T /'
+rm /mnt/a/f; echo T rm exit \$?; ls /mnt/a | sed 's/^/T left /'; sync; um; mount | grep mnt | sed 's/^/T still /'; [ -z \"\$(mount | grep mnt)\" ] || { rm -f /mnt/s0; echo T rm snapshot exit \$?; um; }; [ -z \"\$(mount | grep mnt)\" ] || { umount -f /mnt; echo T forced exit \$?; }; fs -n -f; mt $L; rm -f /mnt/s0; echo T rm exit \$?; um; fs -y -f; fs -n -f"
 done; done
 exit 0
