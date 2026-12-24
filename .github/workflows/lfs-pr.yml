@@ -22,7 +22,7 @@ jobs:
           sudo apt-get -q update; sudo apt-get -qy install zlib1g-dev
           git clone -q --filter=blob:none --no-checkout https://github.com/NetBSD/src.git $HOME/src; cd $HOME/src
           git checkout -q ${{ inputs.base }}; git log -1 --format='%H %ci %s'
-          git remote add my https://github.com/zakinko/NetBSD-src.git; git fetch -q --filter=blob:none my lfs-fixes-3 lfs-fixes-4 lfs-fixes-5 lfs-fixes-6 lfs-try-1 lfs-try-2 lfs-fixes-7 lfs-fixes-11 lfs-test-11 lfs-pull-11
+          git remote add my https://github.com/zakinko/NetBSD-src.git; git fetch -q --filter=blob:none my lfs-fixes-3 lfs-fixes-4 lfs-fixes-5 lfs-fixes-6 lfs-try-1 lfs-try-2 lfs-fixes-7 lfs-fixes-11 lfs-test-11 lfs-pull-11 lfs-test-8 lfs-test-8a lfs-test-8b
       - uses: actions/cache/restore@v4
         with: { path: ~/tools, key: '${{ env.KEY }}', fail-on-cache-miss: true }
       - name: 建てる
