@@ -66,6 +66,6 @@ jobs:
             cat $c.img | vm 'cat > t.img'
             VMT=200 vm 'sh nb-use.sh' > log 2>&1; r=$?; cat log; grep -q '^R   end' log || echo "R   DID NOT FINISH (ssh $r)"
             VMT=40 vm true || echo "R   the machine does not answer"
-            grep -q '^R   end' log || { grep -aq 'db{' $VD/serial.log || printf 'chardev-send-break s0\n' | timeout 5 nc -q 2 127.0.0.1 4444 > /dev/null; python3 $P/ddb.py; echo ---- serial; tail -c 5000 $VD/serial.log; }
+            grep -q '^R   end' log || { grep -aq 'db{' $VD/serial.log || printf 'chardev-send-break s0\n' | timeout 5 nc -q 2 127.0.0.1 4444 > /dev/null; python3 $P/ddb.py; grep -aE 'panic: |assertion|^cpu[0-9]*: Begin|ffs_snapshot_mount' $VD/serial.log | tail -12 | sed 's/^/R   serial: /'; echo ---- serial; tail -c 5000 $VD/serial.log; }
             kill -9 $VMPID; wait $VMPID
           done
