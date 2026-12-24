@@ -1,7 +1,7 @@
 # hole.sh [ffs] NEWFSARGS...  block の一部だけが在る page への書き込み。止まったら何をしていた所かを出す
 # 一般の利用者にも出来る操作だけ。止まると SIGKILL も効かないので、親が見張る
 FS=lfs; [ "$1" != ffs ] || { FS=ffs; shift; }
-if [ $FS = ffs ]; then newfs "$@" /dev/r${D}d | tail -1; mount /dev/${D}d /mnt
+if [ $FS = ffs ]; then newfs -I "$@" /dev/r${D}d | tail -1; mount /dev/${D}d /mnt
 else newfs_lfs -F "$@" /dev/r${D}d; mount_lfs -n /dev/${D}d /mnt; fi
 say() { echo "T $*" > /dev/console; }
 step() { # NAME CMD

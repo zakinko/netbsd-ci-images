@@ -22,7 +22,7 @@ jobs:
           sudo apt-get -q update; sudo apt-get -qy install zlib1g-dev
           git clone -q --filter=blob:none --no-checkout https://github.com/NetBSD/src.git $HOME/src; cd $HOME/src
           git checkout -q ${{ inputs.base }}; git log -1 --format='%H %ci %s'
-          git remote add my https://github.com/zakinko/NetBSD-src.git; git fetch -q --filter=blob:none my lfs-fixes-3 lfs-fixes-4 lfs-fixes-5 lfs-fixes-6 lfs-try-1 lfs-try-2 lfs-fixes-7 lfs-fixes-11 lfs-test-11 lfs-pull-11 lfs-test-8 lfs-test-8a lfs-test-8b lfs-test-9 lfs-fixes-8 lfs-test-10
+          git remote add my https://github.com/zakinko/NetBSD-src.git; git fetch -q --filter=blob:none my lfs-fixes-3 lfs-fixes-4 lfs-fixes-5 lfs-fixes-6 lfs-try-1 lfs-try-2 lfs-fixes-7 lfs-fixes-11 lfs-test-11 lfs-pull-11 lfs-test-8 lfs-test-8a lfs-test-8b lfs-test-9 lfs-fixes-8 lfs-test-10 lfs-test-12 lfs-test-13
       - uses: actions/cache/restore@v4
         with: { path: ~/tools, key: '${{ env.KEY }}', fail-on-cache-miss: true }
       - name: 建てる
@@ -44,8 +44,8 @@ jobs:
         run: |
           mkdir $HOME/sys; for s in base comp; do curl --retry 8 -sSfL https://cdn.netbsd.org/pub/NetBSD/NetBSD-11.1/amd64/binary/sets/$s.tar.xz | tar -xJf - -C $HOME/sys ./usr/include ./usr/lib ./lib 2>/dev/null || :; done
           cp $HOME/src/sys/ufs/lfs/lfs.h $HOME/sys/usr/include/ufs/lfs/ || :
-          curl -sSfL https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/lfs-img/pr/markvbad.c > m.c
-          $HOME/tools/bin/x86_64--netbsd-gcc --sysroot=$HOME/sys -static -o out/markvbad m.c
+          for p in markvbad syncw; do curl -sSfL https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/lfs-img/pr/$p.c > $p.c
+            $HOME/tools/bin/x86_64--netbsd-gcc --sysroot=$HOME/sys -Wall -static -o out/$p $p.c; done
       - uses: actions/upload-artifact@v4
         with: { name: lfs-pr-kernels, path: out, retention-days: 14 }
   test:
@@ -63,7 +63,7 @@ jobs:
           gh run download ${{ inputs.build_run || github.run_id }} -n lfs-pr-kernels -D kern
           for s in base rescue etc; do curl --retry 8 --retry-all-errors -sSfL $SETS/sets/$s.tar.xz | sudo tar -xJpf - -C root; done
           sudo mkdir root/k; curl --retry 8 -sSfL https://cdn.netbsd.org/pub/NetBSD/NetBSD-11.1/amd64/binary/sets/base.tar.xz | tar -xJOf - ./libexec/lfs_cleanerd > cl; sudo install -m 555 cl root/k/lfs_cleanerd.11
-          [ ! -f kern/markvbad ] || sudo install -m 555 kern/markvbad root/k/; sudo cp -R lfs-img root/lfs-img; sudo cp lfs-img/rc root/etc/rc
+          for p in markvbad syncw; do [ ! -f kern/$p ] || sudo install -m 555 kern/$p root/k/; done; sudo cp -R lfs-img root/lfs-img; sudo cp lfs-img/rc root/etc/rc
           truncate -s 2500M root.raw; sudo mke2fs -q -t ext2 -O none,filetype,sparse_super -I 128 -b 4096 -d root -F root.raw; sudo chmod 666 root.raw
       - name: 試験
         run: |

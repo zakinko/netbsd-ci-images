@@ -1,5 +1,7 @@
 # nfs.sh  loopback の NFS。読んでから書いた page が server に届くか (2020-10 の uvm_bio.c 1.122 の試験)
-S=${D}d; newfs "$@" /dev/r$S | tail -1; mount /dev/$S /mnt; mkdir /mnt/e; chmod 777 /mnt/e
+# root は read-only。書く所だけ写して被せる
+for d in etc var/run var/db; do mkdir -p /var/shm/r/$d; cp -Rp /$d/. /var/shm/r/$d/; mount -t null /var/shm/r/$d /$d; done
+S=${D}d; newfs -I "$@" /dev/r$S | tail -1; mount /dev/$S /mnt; mkdir /mnt/e; chmod 777 /mnt/e
 say() { echo "T $*" > /dev/console; }
 ifconfig lo0 127.0.0.1; hostname t; echo '127.0.0.1 localhost t' > /etc/hosts
 echo '/mnt -maproot=root 127.0.0.1' > /etc/exports
