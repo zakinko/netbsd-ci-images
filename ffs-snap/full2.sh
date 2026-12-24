@@ -23,7 +23,7 @@ P='sysctl -qw ddb.onpanic=0; (cd /dev; sh MAKEDEV fss) > /dev/null 2>&1; fc() { 
 F='fill() { for b in 0 1; do i=$b; while [ $i -lt $1 ]; do dd if=/dev/zero of=/mnt/old bs=8k count=1 seek=$i conv=notrunc 2> /dev/null; i=$((i + 2)); done; sync; done; free full; }
 free() { echo "T $1: free $(df -k /mnt | tail -1 | awk "{print \$2 - \$3}") KB"; }
 ex() { "$@" > /var/shm/o 2>&1; echo "T $* exit $? $(head -1 /var/shm/o)"; }
-sum() { fssconfig -c fss$1 /mnt /mnt/s$1 2>&1 | sed "s/^/T /"; mount -t ffs -r /dev/fss$1 /snap 2>&1 | sed "s/^/T /"; echo "T in s$1: $(cd /snap && cat old big a/* 2> /dev/null | cksum) $(ls /snap | wc -l) names"; umount /snap; fssconfig -u fss$1; }
+sum() { fssconfig fss$1 /mnt /mnt/s$1 2>&1 | sed "s/^/T /"; mount -t ffs -r /dev/fss$1 /snap 2>&1 | sed "s/^/T /"; echo "T in s$1: $(cd /snap && cat old big a/* 2> /dev/null | cksum) $(ls /snap | wc -l) names"; umount /snap; fssconfig -u fss$1; }
 mkdir -p /snap
 '
 mk() { echo "newfs -I -O$o -s ${1:-64}m /dev/rld2d > /dev/null; mt $L; dd if=/dev/zero of=/mnt/old bs=64k count=600 2> /dev/null; dd if=/dev/urandom of=/mnt/big bs=64k count=32 2> /dev/null; put a 200; sync; sync;"; }
