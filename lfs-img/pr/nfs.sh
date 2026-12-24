@@ -4,7 +4,7 @@ for d in etc var/run var/db; do mkdir -p /var/shm/r/$d; cp -Rp /$d/. /var/shm/r/
 S=${D}d; newfs -I "$@" /dev/r$S | tail -1; mount /dev/$S /mnt; mkdir /mnt/e; chmod 777 /mnt/e
 say() { echo "T $*" > /dev/console; }
 ifconfig lo0 127.0.0.1; hostname t; echo '127.0.0.1 localhost t' > /etc/hosts
-echo '/mnt -maproot=root 127.0.0.1' > /etc/exports
+echo '/mnt -alldirs -maproot=root 127.0.0.1' > /etc/exports
 mkdir -p /var/run /var/db; touch /var/db/mountdtab; : > /var/run/rpcbind.lock; rpcbind; sleep 1; mountd; nfsd -tun 4; sleep 2
 mkdir /var/shm/n; 
 for w in 2048 8192 32768; do for r in 1 2 3; do
