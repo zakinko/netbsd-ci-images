@@ -1,0 +1,10 @@
+OP=$1; shift; [ $OP != ln ] || OP='ln -s x'
+newfs_lfs -F -B 131072 "$@" /dev/r${D}d
+mount -t lfs /dev/${D}d /mnt
+for i in $(jot 60); do
+	dd if=/dev/zero of=/mnt/fill$i bs=64k count=16 || break
+done
+sync
+for i in $(jot 6000); do
+	$OP /mnt/d$i || break
+done

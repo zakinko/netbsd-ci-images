@@ -16,7 +16,7 @@ boot() { # mode image_opts
 		sleep 1
 	done
 	wait $P 2>/dev/null
-	tr -d '\r' < c.log | sed -n '/^T#/,$p' | grep -v '^\[.*WARNING' | tail -60 | sed "s/^/$N $1| /"
+	tr -d '\r' < c.log | sed -n '/^T#/,$p' | grep -v '^\[.*WARNING' | tail -${TAIL:-90} | sed "s/^/$N $1| /"
 	mkdir -p res/$N.$1; dd if=x.raw bs=1M skip=1 2>/dev/null | tar -xf - -C res/$N.$1 2>/dev/null
 }
 ARGS="$*"
@@ -24,4 +24,4 @@ if [ "$K" = refonly ]; then K=plain; boot ref snapshot=on; exit; fi
 [ -f res/$N.img ] || truncate -s ${MB}M res/$N.img
 echo "$ARGS" > res/$N.args
 boot make snapshot=off
-boot ref snapshot=on
+[ -n "${ONCE:-}" ] || boot ref snapshot=on

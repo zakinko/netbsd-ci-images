@@ -7,7 +7,7 @@ mount -u -o rw /; mount -t tmpfs tmpfs /var/shm
 echo "T# $(uname -srv | cut -c1-90)"
 set -- $(dd if=/dev/rld2d bs=512 count=1 2>/dev/null | tr -d '\0')
 M=$1; K=$2; shift 2
-sh /lfs-img/job.sh $M /dev/ld1d /dev/rld1d $K /var/shm/out "$@" 2>&1
+case $K in pr:*) sh /lfs-img/pr/job.sh ${K#pr:} "$@" 2>&1 ;; *) sh /lfs-img/job.sh $M /dev/ld1d /dev/rld1d $K /var/shm/out "$@" 2>&1 ;; esac
 modstat 2>/dev/null | grep -w lfs
 dmesg | grep -iE 'lfs' | grep -v WARNING | tail -5
 # pipe から読むと conv=sync が短い read の一つずつを 0 で埋めて tar が壊れる。
