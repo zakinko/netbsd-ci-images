@@ -1,7 +1,8 @@
 From a22c63fe3aa8befb7ccc0812a183778c36d0c741 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
 Date: Wed, 23 Dec 2026 21:18:58 +0900
-Subject: [PATCH] ufs: recognize a short symlink that has extended attributes
+Subject: [PATCH 04/14] ufs: recognize a short symlink that has extended
+ attributes
 
 ufs takes a symlink for one with its target in the inode when i_blocks is
 0.  The blocks of extended attributes are counted there too, so for a
@@ -78,6 +79,3 @@ index bab83c2ab..6146fcd54 100644
  			ufs_truncate_blocks(inode);
  		ufs_update_inode(inode, inode_needs_sync(inode));
  	}
--- 
-2.54.0 (Apple Git-157)
-

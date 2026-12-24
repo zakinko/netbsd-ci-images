@@ -1,7 +1,7 @@
-From 720ea542c0f1fdaa44d5978ee24668c678e9a287 Mon Sep 17 00:00:00 2001
+From 61c293e0a19871dd3471e7875867b187e0095a8f Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
 Date: Wed, 23 Dec 2026 21:18:58 +0900
-Subject: [PATCH] ufs: mount a filesystem with snapshots read-write
+Subject: [PATCH 13/14] ufs: mount a filesystem with snapshots read-write
 
 They are kept now.  If they cannot be, because one of them is damaged or
 in a format of long ago, the filesystem is still mounted read-only.
@@ -81,6 +81,3 @@ index 63a2970d2..8d1c41d19 100644
  		ufs_44bsd_set_active(sb);
  		sb->s_flags &= ~SB_RDONLY;
  #endif
--- 
-2.54.0 (Apple Git-157)
-

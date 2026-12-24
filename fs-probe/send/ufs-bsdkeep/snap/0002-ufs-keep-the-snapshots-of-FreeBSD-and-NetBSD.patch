@@ -1,7 +1,7 @@
-From 4f5cc06a89206135acf753e0b7757a46dc98a1a3 Mon Sep 17 00:00:00 2001
+From 258a2618e2ce1da1ed7b4f66dd74baca62483966 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
 Date: Wed, 23 Dec 2026 21:18:58 +0900
-Subject: [PATCH] ufs: keep the snapshots of FreeBSD and NetBSD
+Subject: [PATCH 12/14] ufs: keep the snapshots of FreeBSD and NetBSD
 
 A snapshot is a file with a pointer for every block of the filesystem,
 and 0 means that the block has not changed since and is still in its
@@ -37,13 +37,13 @@ Signed-off-by: Showta Ishizaki <zakinko@snowrabbit.org>
  fs/ufs/dir.c      |  23 ++-
  fs/ufs/ialloc.c   |  56 +++++-
  fs/ufs/inode.c    | 161 ++++++++++++++-
- fs/ufs/namei.c    |  21 +-
+ fs/ufs/namei.c    |  26 ++-
  fs/ufs/snapshot.c | 494 ++++++++++++++++++++++++++++++++++++++++++++++
  fs/ufs/super.c    |   1 +
  fs/ufs/ufs.h      |  16 ++
  fs/ufs/ufs_fs.h   |   6 +
  fs/ufs/util.h     |   5 +-
- 11 files changed, 825 insertions(+), 17 deletions(-)
+ 11 files changed, 830 insertions(+), 17 deletions(-)
  create mode 100644 fs/ufs/snapshot.c
 
 diff --git a/fs/ufs/Makefile b/fs/ufs/Makefile
@@ -591,7 +591,7 @@ index 7f56391d6..38075620e 100644
  		return error;
  
 diff --git a/fs/ufs/namei.c b/fs/ufs/namei.c
-index d45347a25..068ac00b4 100644
+index d45347a25..e2c52adc3 100644
 --- a/fs/ufs/namei.c
 +++ b/fs/ufs/namei.c
 @@ -152,6 +152,10 @@ static int ufs_link (struct dentry * old_dentry, struct inode * dir,
@@ -605,7 +605,18 @@ index d45347a25..068ac00b4 100644
  	inode_set_ctime_current(inode);
  	inode_inc_link_count(inode);
  	ihold(inode);
-@@ -215,7 +219,9 @@ static int ufs_unlink(struct inode *dir, struct dentry *dentry)
+@@ -171,6 +175,10 @@ static struct dentry *ufs_mkdir(const struct mnt_idmap * idmap, struct inode * d
+ 	struct inode * inode;
+ 	int err;
+ 
++	err = ufs_prepare_inode(dir, false);
++	if (err)
++		return ERR_PTR(err);
++
+ 	inode_inc_link_count(dir);
+ 
+ 	inode = ufs_new_inode(dir, mode);
+@@ -215,7 +223,9 @@ static int ufs_unlink(struct inode *dir, struct dentry *dentry)
  	if (!de)
  		return -ENOENT;
  
@@ -616,7 +627,7 @@ index d45347a25..068ac00b4 100644
  	if (!err) {
  		inode_set_ctime_to_ts(inode, inode_get_ctime(dir));
  		inode_dec_link_count(inode);
-@@ -266,6 +272,15 @@ static int ufs_rename(const struct mnt_idmap *idmap, struct inode *old_dir,
+@@ -266,6 +276,15 @@ static int ufs_rename(const struct mnt_idmap *idmap, struct inode *old_dir,
  			goto out_old;
  	}
  
@@ -632,7 +643,7 @@ index d45347a25..068ac00b4 100644
  	if (new_inode) {
  		struct folio *new_folio;
  		struct ufs_dir_entry *new_de;
-@@ -274,6 +289,10 @@ static int ufs_rename(const struct mnt_idmap *idmap, struct inode *old_dir,
+@@ -274,6 +293,10 @@ static int ufs_rename(const struct mnt_idmap *idmap, struct inode *old_dir,
  		if (dir_de && !ufs_empty_dir(new_inode))
  			goto out_dir;
  
@@ -643,6 +654,12 @@ index d45347a25..068ac00b4 100644
  		err = -ENOENT;
  		new_de = ufs_find_entry(new_dir, &new_dentry->d_name, &new_folio);
  		if (!new_de)
+@@ -326,4 +349,5 @@ const struct inode_operations ufs_dir_inode_operations = {
+ 	.rmdir		= ufs_rmdir,
+ 	.mknod		= ufs_mknod,
+ 	.rename		= ufs_rename,
++	.setattr	= ufs_setattr,
+ };
 diff --git a/fs/ufs/snapshot.c b/fs/ufs/snapshot.c
 new file mode 100644
 index 000000000..90afd8872
@@ -1257,6 +1274,3 @@ index 29edaae1c..6d0b26e17 100644
  
  /*
   * These functions manipulate ufs buffers
--- 
-2.54.0 (Apple Git-157)
-

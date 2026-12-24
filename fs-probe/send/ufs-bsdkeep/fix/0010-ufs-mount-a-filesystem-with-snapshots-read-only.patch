@@ -1,7 +1,7 @@
 From 85550ded3e9d58e7b71b8bf5f81e7766763861e4 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
 Date: Wed, 23 Dec 2026 21:18:58 +0900
-Subject: [PATCH] ufs: mount a filesystem with snapshots read-only
+Subject: [PATCH 10/14] ufs: mount a filesystem with snapshots read-only
 
 In a snapshot of FreeBSD or NetBSD a block that has not changed since is
 not stored, but read from its place in the filesystem.  So it has to be
@@ -86,6 +86,3 @@ index f8b0572d9..7a94293e3 100644
  			__fs32	fs_mtime[2];	/* last mount or fsck time */
  			__fs32	fs_sparecon2[22];/* reserved for future constants */
  			__fs32	fs_ckhash;	/* FreeBSD: check hash of this */
--- 
-2.54.0 (Apple Git-157)
-

@@ -1,7 +1,7 @@
 From 39bc53d36cfe5c8cc8508e6b6cdc11af7e454433 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
 Date: Wed, 23 Dec 2026 21:18:58 +0900
-Subject: [PATCH] ufs: count the changes of an inode in di_modrev
+Subject: [PATCH 09/14] ufs: count the changes of an inode in di_modrev
 
 FreeBSD and NetBSD count the changes of an inode in di_modrev, and their
 NFS servers give it to the clients as the change attribute.  When it stays
@@ -84,6 +84,3 @@ index 09aa6352d..f8b0572d9 100644
  		} ui_44;
  		struct {
  			__fs32	ui_uid;		/* 0x70 */
--- 
-2.54.0 (Apple Git-157)
-

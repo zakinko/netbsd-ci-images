@@ -38,6 +38,10 @@ if what != 'check':
                 else: os.truncate(F + '/' + n, 600)
                 cut.append(n)
             except OSError as e: note(e)
+        if what == 'gone':		# the inode of this directory has no copy yet
+            for f, n in ((os.chmod, (D, 0o700)), (os.mkdir, (D + '/new',))):
+                try: f(*n); print('S', f.__name__, 'done')
+                except OSError as e: print('S', f.__name__, errno.errorcode[e.errno])
         os.sync(); print('S', what, len(cut), 'of', len(small), 'files, free', st(), err)
         if what == 'gone': cut = []
     else:

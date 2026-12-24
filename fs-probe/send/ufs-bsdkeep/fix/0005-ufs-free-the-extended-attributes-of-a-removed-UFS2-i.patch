@@ -1,7 +1,8 @@
 From 26cec51bac8a8165c9f6bce0165687ba8318c473 Mon Sep 17 00:00:00 2001
 From: Showta Ishizaki <zakinko@snowrabbit.org>
 Date: Wed, 23 Dec 2026 21:18:58 +0900
-Subject: [PATCH] ufs: free the extended attributes of a removed UFS2 inode
+Subject: [PATCH 05/14] ufs: free the extended attributes of a removed UFS2
+ inode
 
 The blocks of the extended attributes have pointers of their own in a
 UFS2 inode.  ufs does not look at them when it removes the inode, so the
@@ -117,6 +118,3 @@ index 6146fcd54..022af546e 100644
  		ufs_update_inode(inode, inode_needs_sync(inode));
  	}
  
--- 
-2.54.0 (Apple Git-157)
-
