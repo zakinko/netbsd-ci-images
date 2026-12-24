@@ -28,6 +28,6 @@ for n in 1 2 3 4 5 6 8 10 14 20; do
 done
 for n in 0 1; do
 	echo "#### $V dirty pages at the reclaim of a vnode, putpages fails $n"; new 512m
-	boot 200 "$P newfs -I -O2 -s 512m /dev/rld2d > /dev/null; mt -o log; dd if=/dev/zero of=/mnt/old bs=64k count=800 2> /dev/null; sync; fc fss0 /mnt/s0; sync; sleep 1; m=\$(sysctl -n kern.maxvnodes); dd if=/dev/urandom of=/mnt/old bs=64k count=800 conv=notrunc 2> /dev/null; sysctl -w vfs.wapbl.fail_putpages=$n > /dev/null; sysctl -w kern.maxvnodes=60 2>&1 | sed 's/^/T /'; sleep 3; sysctl -w kern.maxvnodes=\$m > /dev/null; sysctl vfs.wapbl.fail_putpages | sed 's/^/T /'; echo T alive; sync; um; fs -n -f"
+	boot 200 "$P newfs -I -O2 -s 512m /dev/rld2d > /dev/null; mt -o log; dd if=/dev/zero of=/mnt/old bs=64k count=800 2> /dev/null; sync; fc fss0 /mnt/s0; sync; sleep 1; m=\$(sysctl -n kern.maxvnodes); dd if=/dev/urandom of=/mnt/old bs=64k count=800 conv=notrunc 2> /dev/null; sysctl -w vfs.wapbl.fail_putpages=$n > /dev/null; sysctl -w kern.maxvnodes=60 2>&1 | sed 's/^/T /'; find / -xdev -type f -size +1000000 > /dev/null; find / -xdev -type f -size +1000000 > /dev/null; sleep 3; sysctl -w kern.maxvnodes=\$m > /dev/null; sysctl vfs.wapbl.fail_putpages | sed 's/^/T /'; echo T alive; sync; um; fs -n -f"
 done
 exit 0
