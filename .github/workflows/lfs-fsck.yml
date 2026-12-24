@@ -1,0 +1,45 @@
+name: netbsd-11 の fsck_lfs に trunk の一つの commit を当てて確かめる
+on:
+  workflow_dispatch:
+    inputs:
+      build_run: { description: 'lfs-pr でカーネルを建てた run', required: true }
+      kern: { description: '使うカーネル', default: seg }
+      commit: { description: 'NetBSD/src の commit', required: true }
+permissions: { contents: read, actions: read }
+env:
+  BASE: 654655e59c0a07a220db08a3e12954e2dd33b064
+  SETS: https://cdn.netbsd.org/pub/NetBSD/NetBSD-11.1/amd64/binary
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env: { GH_TOKEN: '${{ github.token }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with: { path: ~/tools, key: netbsd-tools-11-amd64-654655e59c0a, fail-on-cache-miss: true }
+      - name: root と fsck_lfs
+        run: |
+          sudo apt-get -q update; sudo apt-get -qy install qemu-system-x86 e2fsprogs; sudo chmod 666 /dev/kvm
+          mkdir -p root k res $HOME/dest
+          for s in base rescue etc; do curl --retry 8 --retry-all-errors -sSfL $SETS/sets/$s.tar.xz | sudo tar -xJpf - -C root; done
+          for s in base comp; do curl --retry 8 --retry-all-errors -sSfL $SETS/sets/$s.tar.xz | tar -xJf - -C $HOME/dest --exclude=./dev; done
+          git clone -q --filter=blob:none --no-checkout https://github.com/NetBSD/src.git $HOME/src; W=$PWD; cd $HOME/src
+          git sparse-checkout set --no-cone /build.sh /share/mk /sbin/fsck /sbin/fsck_lfs /sys/ufs /sys/sys /common /lib/Makefile.inc; git checkout -q $BASE
+          sudo mkdir $W/root/k
+          for v in ctl fix; do [ $v = ctl ] || { git show ${{ inputs.commit }} | git apply; git diff --stat; }
+            mkdir -p $HOME/o.$v; cd sbin/fsck_lfs
+            N=$(ls $HOME/tools/bin/nbmake-amd64); MAKEOBJDIR=$HOME/o.$v $N MKMAN=no MKINFO=no MKDEBUG=no DESTDIR=$HOME/dest NETBSDSRCDIR=$HOME/src MKUNPRIVED=yes TOOLDIR=$HOME/tools fsck_lfs > $HOME/log 2>&1 || { tail -40 $HOME/log; exit 1; }
+            sudo cp $HOME/o.$v/fsck_lfs $W/root/k/fsck.$v; cd ../..; done
+          cd $W; ls -l root/k
+          gh run download ${{ inputs.build_run }} -n lfs-pr-kernels -D kern; cp kern/${{ inputs.kern }}/netbsd k/
+          sudo cp -R lfs-img root/lfs-img; sudo cp lfs-img/rc root/etc/rc
+          truncate -s 2500M root.raw; sudo mke2fs -q -t ext2 -O none,filetype,sparse_super -I 128 -b 4096 -d root -F root.raw; sudo chmod 666 root.raw
+      - name: 試験
+        run: |
+          r() { ONCE=1 sh lfs-img/run.sh "$@" 2>&1 | tee -a res/log; }
+          r w64 128 pr:w64; r w64s 128 pr:w64 -b 512 -f 512; r w64b 128 pr:w64 -b 32768 -f 4096; r w32 64 pr:rm -w 32
+          rm -f res/*.img
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: lfs-fsck, path: res, retention-days: 14 }
