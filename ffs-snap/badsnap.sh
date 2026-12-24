@@ -12,34 +12,7 @@ boot() {	# 秒。cmd を走らせて l に残す
 	tr -d '\r' < l | grep -aE '^T |panic|KASSERT|assertion|ffs_snapshot_mount|bad size|ino.* has' | cut -c1-260 | sed "s/^/$V   /"
 	[ $r = 0 ] && grep -aq '^T END' l || { echo "$V   NOT FINISHED (qemu $r)"; tail -4 l | cut -c1-200; }
 }
-for O in 1 2; do
-	rm -f good.img; truncate -s 96m good.img
-	cat > cmd <<EOC
-sysctl -qw ddb.onpanic=0; (cd /dev; sh MAKEDEV fss) > /dev/null 2>&1
-newfs -I -O$O -s 96m /dev/rld2d > /dev/null; mt
-put a 300; put b 300; sync
-fssconfig -c fss0 /mnt /mnt/s1; fssconfig -u fss0; put a1 300; rm -r /mnt/a/1*; sync
-fssconfig -c fss0 /mnt /mnt/s2; fssconfig -u fss0; sync; um; fs -n -f
-EOC
-	echo "#### $V UFS$O make"; boot 120 good.img
-	for L in '' '-o log'; do while read W Z N K; do
-		echo "#### $V UFS$O ${L:-nolog} $W size $Z list $N links $K"
-		python3 ffs-snap/badsnap.py good.img d.img $W $Z $N $K
-		cat > cmd <<EOC
-sysctl -qw ddb.onpanic=0; (cd /dev; sh MAKEDEV fss) > /dev/null 2>&1
-mt $L; dmesg | grep ffs_snapshot | sed 's/^/T /'
-rm -r /mnt/b; sync; put c 300; sync; echo T written
-fssconfig -c fss1 /mnt /mnt/$W > /dev/null 2>&1; echo "T use the damaged one: exit \$?"; fssconfig -u fss1 2> /dev/null
-fssconfig -c fss0 /mnt /mnt/s3; echo T new snapshot exit \$?
-rm -r /mnt/c; put e 300; sync; mkdir -p /var/shm/m; mount -r -t ffs /dev/fss0 /var/shm/m; echo T mount of the snapshot exit \$?
-j=0; g=0; while [ \$j -lt 300 ]; do read x < /var/shm/m/c/\$j && [ "\$x" = "c \$j" ] || g=\$((g + 1)); j=\$((j + 1)); done 2> /dev/null; echo "T files in the new snapshot: wrong \$g"
-umount /var/shm/m; fssconfig -u fss0
-um; mt $L
-for s in s1 s2 s3; do [ ! -e /mnt/\$s ] || { rm -f /mnt/\$s; echo T rm \$s exit \$?; sync; }; done
-put f 300; sync; um; fs -n -f
-EOC
-		boot 60 d.img
-	done; done <<'EOT'
+cat > cases <<'EOT'
 s1 - - -
 s1 100 - -
 s2 100 - -
@@ -67,5 +40,33 @@ s1 1125899906842624 - -
 s2 1125899906842624 - -
 s2 1125899906842624 - 0
 EOT
+for O in 1 2; do
+	rm -f good.img; truncate -s 96m good.img
+	cat > cmd <<EOC
+sysctl -qw ddb.onpanic=0; (cd /dev; sh MAKEDEV fss) > /dev/null 2>&1
+newfs -I -O$O -s 96m /dev/rld2d > /dev/null; mt
+put a 300; put b 300; sync
+fssconfig -c fss0 /mnt /mnt/s1; fssconfig -u fss0; put a1 300; rm -r /mnt/a/1*; sync
+fssconfig -c fss0 /mnt /mnt/s2; fssconfig -u fss0; sync; um; fs -n -f
+EOC
+	echo "#### $V UFS$O make"; boot 120 good.img
+	for L in '' '-o log'; do while read W Z N K; do
+		echo "#### $V UFS$O ${L:-nolog} $W size $Z list $N links $K"
+		python3 ffs-snap/badsnap.py good.img d.img $W $Z $N $K
+		cat > cmd <<EOC
+sysctl -qw ddb.onpanic=0; (cd /dev; sh MAKEDEV fss) > /dev/null 2>&1
+mt $L; dmesg | grep ffs_snapshot | sed 's/^/T /'
+rm -r /mnt/b; sync; put c 300; sync; echo T written
+fssconfig -c fss1 /mnt /mnt/$W > /dev/null 2>&1; echo "T use the damaged one: exit \$?"; fssconfig -u fss1 2> /dev/null
+fssconfig -c fss0 /mnt /mnt/s3; echo T new snapshot exit \$?
+rm -r /mnt/c; put e 300; sync; mkdir -p /var/shm/m; mount -r -t ffs /dev/fss0 /var/shm/m; echo T mount of the snapshot exit \$?
+j=0; g=0; while [ \$j -lt 300 ]; do read x < /var/shm/m/c/\$j && [ "\$x" = "c \$j" ] || g=\$((g + 1)); j=\$((j + 1)); done 2> /dev/null; echo "T files in the new snapshot: wrong \$g"
+umount /var/shm/m; fssconfig -u fss0
+um; mt $L
+for s in s1 s2 s3; do [ ! -e /mnt/\$s ] || { rm -f /mnt/\$s; echo T rm \$s exit \$?; sync; }; done
+put f 300; sync; um; fs -n -f
+EOC
+		boot 60 d.img
+	done < cases; done
 done
 exit 0
