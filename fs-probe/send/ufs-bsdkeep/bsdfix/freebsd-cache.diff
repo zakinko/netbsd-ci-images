@@ -1,0 +1,30 @@
+--- a/sbin/fsck_ffs/fsutil.c	2026-12-24 12:42:40
++++ b/sbin/fsck_ffs/fsutil.c	2026-12-24 12:42:40
+@@ -316,6 +316,7 @@
+ 		return (&failedbuf);
+ 	}
+ 	bhdp = &bufhashhd[HASH(blkno)];
++again:
+ 	LIST_FOREACH(bp, bhdp, b_hash)
+ 		if (bp->b_bno == fsbtodb(&sblock, blkno)) {
+ 			if (debug && bp->b_size != size) {
+@@ -369,7 +370,18 @@
+ 				break;
+ 		if (bp == NULL)
+ 			bp = allocbuf("Ran out of memory for buffers");
+-		else
++		else if ((bp->b_flags & B_DIRTY) != 0) {
++			/*
++			 * Writing it may make copies for the snapshots, which
++			 * look up and change other blocks and maybe this one,
++			 * so keep it in the cache until it is written, and
++			 * then look again for the block that is wanted.
++			 */
++			bp->b_refcnt++;
++			flush(fswritefd, bp);
++			bp->b_refcnt--;
++			goto again;
++		} else
+ 			LIST_REMOVE(bp, b_hash);
+ 	}
+ 	TAILQ_REMOVE(&bufqueuehd, bp, b_list);
