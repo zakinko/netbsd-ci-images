@@ -39,7 +39,7 @@ jobs:
       - name: 試験
         run: |
           r() { ONCE=1 sh lfs-img/run.sh "$@" 2>&1 | tee -a res/log; }
-          many() { r many 1400 pr:many -w 32 -b 65536 -f 8192 -B 16777216; }
+          many() { r many 9000 pr:empty -w 32 -b 8192 -f 8192 -B 16777216; }
           [ -z '${{ inputs.many }}' ] || { many; gzip -1 res/*.img; exit; }
           r w64 128 pr:w64; r w64s 128 pr:w64 -b 512 -f 512; r w64b 128 pr:w64 -b 32768 -f 4096; r w32 64 pr:rm -w 32
           rm -f res/*.img
