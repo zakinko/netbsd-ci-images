@@ -45,6 +45,11 @@ if [ $K = frag ]; then	# 対照: NetBSD だけで、すき間の多い volume �
 	i=0; while [ $i -lt 150 ]; do [ $((i % 3)) = 0 ] || rm /mnt/f$i; i=$((i + 1)); done
 	umount /mnt; say frag umount $?; rt
 fi
+if [ $K = mkcrash ]; then	# NetBSD だけで書いて電源を落とす。nofsck の対照
+	newfs_lfs -F "$@" $R > $O/newfs 2>&1; mount -t lfs $B /mnt; mkdir /mnt/torn; i=0
+	while [ $i -lt 20 ]; do dd if=/dev/zero of=/mnt/torn/$i bs=3000 count=$i 2>/dev/null; i=$((i + 1)); done; sync; sleep 1; sync; sleep 1
+	echo "T CRASHNOW"; sleep 600
+fi
 if [ $K = nofsck ]; then	# 電源の落ちた後の volume を fsck しないで使う
 	if [ "${1:-}" = after ]; then fsck_lfs -y -f $R > $O/fsck0 2>&1; say fsck -y exit $?; grep -vE '^\*\*|^$' $O/fsck0 | head -8; rt; fi
 	mount -t lfs $B /mnt; r=$?; say nofsck mount $r; [ $r = 0 ] || exit 1
