@@ -38,8 +38,8 @@ main(int argc, char **argv)
 			err(1, "write");
 	}
 	printf("magic %x clean %d old_flags %#x flags %#x qbmask %#jx fsbtodb %d jver %d jloc %ju,%ju,%ju,%ju "
-	    "jclean %d jtime %jd time %d/%d ndir %d/%jd nbfree %d/%jd\n", g32(1372), b[209], b[211], g32(1312), (uintmax_t)g64(1336),
+	    "jold %d jclean %d jtime %jd time %d/%d ndir %d/%jd nbfree %d/%jd\n", g32(1372), b[209], b[211], g32(1312), (uintmax_t)g64(1336),
 	    g32(100), b[864], (uintmax_t)g64(872), (uintmax_t)g64(880), (uintmax_t)g64(888), (uintmax_t)g64(896),
-	    (int)g32(1292), (intmax_t)g64(1296), (int)g32(32), (int)g64(1072), g32(192), (intmax_t)g64(1008), g32(196), (intmax_t)g64(1016));
+	    (int)g32(1288), (int)g32(1292), (intmax_t)g64(1296), (int)g32(32), (int)g64(1072), g32(192), (intmax_t)g64(1008), g32(196), (intmax_t)g64(1016));
 	return 0;
 }

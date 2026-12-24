@@ -9,6 +9,7 @@ for sb in (65536, 8192):
 def put(o, b): f.seek(o); f.write(b)
 f.seek(sb + 872); addr, count, blk = struct.unpack('<QQQ', f.read(24)); log = addr * blk
 print(w, 'sb', sb, 'log at', log, 'block', blk)
+if w == 'ot': put(sb + 32, b'\x01\x02')       # fs_old_time
 if w == 'jt': put(sb + 1296, b'\xff' * 8)      # fs_journal_time
 if w == 'jc': put(sb + 1292, b'\xff' * 4)      # fs_journal_clean
 if w == 'j0': put(sb + 1292, b'\0' * 12)
