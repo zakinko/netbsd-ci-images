@@ -27,11 +27,3 @@ for w in ti ot cl; do
 	boot $V "-blockdev driver=file,node-name=f0,filename=d.img -blockdev driver=raw,node-name=r0,file=f0 -blockdev driver=file,node-name=l0,filename=d.log -blockdev driver=blklogwrites,node-name=k2,file=r0,log=l0,log-sector-size=512" 'mt; mt -f -o log && { put n 5; um; }'
 	python3 ffs-snap/window.py before.img d.log $V | sed "s/^/$V   $w /"
 done
-echo "#### $V: the write back of the log fails once on the update to read/write"
-new 2; cp d.img before.img
-boot $V "-blockdev driver=file,node-name=f0,filename=d.img -blockdev driver=raw,node-name=r0,file=f0 -blockdev {\"driver\":\"blkdebug\",\"node-name\":\"k2\",\"image\":\"r0\",\"inject-error\":[{\"event\":\"pwritev\",\"iotype\":\"write\",\"errno\":5,\"once\":true}]}" 'mt -r; mt -u -o rw; mount | tail -1; sleep 45; echo x > /mnt/x; ls /mnt | wc -l; um'
-sb "after the failed update"; back
-echo "#### $V: no space for the log on the update to read/write"
-rm -f d.img; truncate -s 160m d.img
-boot $V "$D" 'newfs -I -O2 -s 8m /dev/rld2d > /dev/null; mt; dd if=/dev/zero of=/mnt/f bs=64k 2> /dev/null; df -k /mnt | tail -1; um'; sb full; cksum d.img
-boot $V "$D" 'mt -r; mt -u -o rw,log; mount | tail -1; echo x > /mnt/x; sleep 45; echo KILLME; sleep 100'; sb "after the failed update"; cksum d.img

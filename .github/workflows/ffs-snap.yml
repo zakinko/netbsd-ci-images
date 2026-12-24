@@ -107,12 +107,12 @@ jobs:
     strategy: { fail-fast: false, matrix: { m: '${{ fromJSON(inputs.min) }}' } }
     steps:
       - uses: actions/checkout@v4
-      - run: set -- ${{ matrix.m }}; echo "V=$1" >> $GITHUB_ENV; echo "RUN=$2" >> $GITHUB_ENV
+      - run: set -- ${{ matrix.m }}; echo "V=$1" >> $GITHUB_ENV; echo "RUN=$2" >> $GITHUB_ENV; echo "S=${3:-min}" >> $GITHUB_ENV
       - uses: actions/download-artifact@v4
         with: { name: snap-build, path: in, run-id: '${{ env.RUN }}', github-token: '${{ github.token }}' }
       - run: |
           sudo apt-get -q update > /dev/null; sudo apt-get -qy install qemu-system-x86 e2fsprogs > /dev/null; sudo chmod 666 /dev/kvm
-          sh ffs-snap/min.sh $V 2>&1
+          sh ffs-snap/$S.sh $V 2>&1
 
   foreign:
     needs: build
