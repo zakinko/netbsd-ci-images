@@ -50,6 +50,13 @@ if [ $K = frag ]; then	# 対照: NetBSD だけで、すき間の多い volume �
 	i=0; while [ $i -lt 150 ]; do [ $((i % 3)) = 0 ] || rm /mnt/f$i; i=$((i + 1)); done
 	umount /mnt; say frag umount $?; rt
 fi
+if [ $K = starves ]; then	# 同じ volume の file に少しずつ書き足す
+	newfs_lfs -F "$@" $R > $O/newfs 2>&1; mount -t lfs -o -n $B /mnt; say starve mount $?
+	i=0; while [ $i -lt 4000 ]; do dd if=/dev/zero of=/mnt/s$i bs=8k count=1 2>/dev/null || break; i=$((i + 1)); done; sync; say made $i
+	i=0; while [ $i -lt 4000 ]; do [ $((i % 4)) = 0 ] || rm -f /mnt/s$i; i=$((i + 1)); done; sync; df -k /mnt | tail -1
+	n=0; while [ $n -lt 6 ]; do i=0; while [ $i -lt 4000 ]; do echo from NetBSD >> /mnt/s$i; i=$((i + 4)); done; say wrote $n; n=$((n + 1)); done
+	umount /mnt; say umount $?; fsck_lfs -n -f $R > $O/fsck 2>&1; say fsck exit $?; exit 0
+fi
 [ $K = starvec ] && K=starve || NOCL='-o -n'
 if [ $K = starve ]; then	# どの segment にも少しずつ残る volume に、cleaner 無しで大きい物を書く
 	newfs_lfs -F "$@" $R > $O/newfs 2>&1; mount -t lfs ${NOCL:-} $B /mnt; say starve mount $?
