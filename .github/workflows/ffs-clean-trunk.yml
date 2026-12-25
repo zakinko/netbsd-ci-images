@@ -12,7 +12,8 @@ on:
       ctl: { description: 'ctl は branch の何個前か', type: string, default: '2' }
       v1: { description: 'v1 は branch の何個前か', type: string, default: '1' }
       atf: { description: 'ATF も回す', type: boolean, default: true }
-      race: { description: 't_renamerace の puffs だけを ctl と v2 でこの回数の 3 倍ずつ (0 なら回さない)', type: string, default: '0' }
+      race: { description: 'cases を ctl と v2 でこの回数の 6 倍ずつ (0 なら回さない。半分は CPU を取り合う仕事と一緒)', type: string, default: '0' }
+      cases: { description: 'race で回す fs/vfs の program:case', type: string, default: 't_renamerace:puffs_renamerace_cycle' }
       run: { description: '落とす試験も回す', type: boolean, default: true }
 permissions: { contents: read, actions: read }
 concurrency: { group: 'ffs-clean-trunk-${{ inputs.branch }}', cancel-in-progress: true }
@@ -338,7 +339,7 @@ jobs:
           reboot_in "sh /root/p/ck/upgrade.sh $SNAP kernel"; $SSH uname -v
           reboot_in "sh /root/p/ck/upgrade.sh $SNAP userland"; $SSH uname -v
           for r in 1 2 3; do for v in ctl v2; do
-            reboot_in "sh /root/p/ck/install.sh $v"; $SSH uname -v; $SSH sh /root/p/ck/race.sh $v ${{ inputs.race }} | tee -a race-atf.txt
+            reboot_in "sh /root/p/ck/install.sh $v"; $SSH uname -v; for b in 0 3; do $SSH sh /root/p/ck/race.sh $v ${{ inputs.race }} $b ${{ inputs.cases }} | tee -a race-atf.txt; done
           done; done
       - if: always()
         run: DIR=. sh stopvm.sh amd64-11.0 || true; tail -40 amd64-11.0.console.log; mkdir -p after; mv *-atf.txt amd64-11.0.console.log after/ || true
