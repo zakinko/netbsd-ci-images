@@ -13,12 +13,7 @@ if [ $M = ref ]; then
 	umount /mnt; say ref umount $?
 	exit 0
 fi
-watch() {
-	# 終わらないときは、待っている所を出す
-	( sleep ${WT:-60}; echo "T stuck"; ps -axlww | grep -vE ' \[system\]|DK '; sysctl vfs.lfs.stats; lfs_cleanerd -q /mnt 2>/dev/null; dumplfs -i /dev/rld1d 2>/dev/null | head -150 | grep -E 'avail|bfree|nclean|resvseg|minfreeseg|^ *[0-9]+[[:space:]]'
-	  for q in $(ps -axo pid,stat | awk '$2 ~ /^D/ && $1 > 0 {print $1}'); do echo "T bt $q"; echo "bt/t 0t$q" | timeout 20 crash; done
-	  echo ps | timeout 20 crash | grep -iE 'lfs|sync|PID' ; lfs=$(echo ps | timeout 20 crash | awk '/lfs|ioflush/ {print $0}' | grep -oE 'ffff[0-9a-f]{12}'); for a in $lfs; do echo "T bt $a"; echo "bt/a $a" | timeout 20 crash; done; echo CRASHNOW ) > /dev/console 2>&1 & W=$!
-}
+. $HERE/watch.sh
 rt() {
 	# 他の OS で書いた image: fsck、全読み、書き足し、fsck
 	fsck_lfs -n -f $R > $O/fsck1 2>&1; say fsck1 exit $?; grep -vE '^\*\*|^$' $O/fsck1 | head -8

@@ -3,7 +3,8 @@
 H=$(cd "$(dirname "$0")" && pwd); K=$1; shift; O=/var/shm/out; mkdir -p $O /mnt; D=ld1; export D
 say() { echo "T $*"; }
 sysctl -n kern.version | head -1
-sh $H/$K.sh "$@" > $O/out 2>&1; say $K $? $(wc -l < $O/out) lines; grep -vE 'records|bytes transf' $O/out | sort | uniq -c | sort -rn | cut -c1-150 | head -12
+. $H/../watch.sh; WT=${STUCK:-200}; watch
+sh $H/$K.sh "$@" > $O/out 2>&1; kill $W; say $K $? $(wc -l < $O/out) lines; grep -vE 'records|bytes transf' $O/out | sort | uniq -c | sort -rn | cut -c1-150 | head -12
 df -k /mnt | tail -1; sysctl vfs.lfs.stats 2>/dev/null | grep -E 'segs_reclaimed|cleanblocks'; ps -axo command | grep '[l]fs_clean'
 # 後始末で止まったら、誰がどこで寝ているかを出す
 ( sleep 60; echo "T stuck after $K"; ps -axlww | grep -vE ' \[system\]|DK '
