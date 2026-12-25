@@ -22,7 +22,7 @@ rt() {
 	mount -t lfs ${MNTOPT:-} $B /mnt; r=$?; say mount2 exit $r; [ $r = 0 ] || exit 1
 	ps -axo command | grep lfs_cleanerd | grep -v grep
 	# 終わらないときは、待っている所を出す
-	( sleep 60; echo "T stuck"; ps -axlww | grep -vE ' \[system\]|DK '; df -k /mnt; sysctl vfs.lfs.stats
+	( sleep 60; echo "T stuck"; ps -axlww | grep -vE ' \[system\]|DK '; sysctl vfs.lfs.stats
 	  for q in $(ps -axo pid,stat | awk '$2 ~ /^D/ && $1 > 0 {print $1}'); do echo "T bt $q"; echo "bt/t 0t$q" | timeout 20 crash; done
 	  echo ps | timeout 20 crash | grep -iE 'lfs|sync|PID' ; lfs=$(echo ps | timeout 20 crash | awk '/lfs|ioflush/ {print $0}' | grep -oE 'ffff[0-9a-f]{12}'); for a in $lfs; do echo "T bt $a"; echo "bt/a $a" | timeout 20 crash; done; echo CRASHNOW ) > /dev/console 2>&1 & W=$!
 	find /mnt -type f | sort | awk 'NR % 3 == 0' | while read -r f; do rm "$f"; done
@@ -50,8 +50,9 @@ if [ $K = frag ]; then	# 対照: NetBSD だけで、すき間の多い volume �
 	i=0; while [ $i -lt 150 ]; do [ $((i % 3)) = 0 ] || rm /mnt/f$i; i=$((i + 1)); done
 	umount /mnt; say frag umount $?; rt
 fi
+[ $K = starvec ] && K=starve || NOCL='-o -n'
 if [ $K = starve ]; then	# どの segment にも少しずつ残る volume に、cleaner 無しで大きい物を書く
-	newfs_lfs -F "$@" $R > $O/newfs 2>&1; mount -t lfs -o -n $B /mnt; say starve mount $?
+	newfs_lfs -F "$@" $R > $O/newfs 2>&1; mount -t lfs ${NOCL:-} $B /mnt; say starve mount $?
 	i=0; while [ $i -lt 4000 ]; do dd if=/dev/zero of=/mnt/s$i bs=8k count=1 2>/dev/null || break; i=$((i + 1)); done; sync; say made $i
 	i=0; while [ $i -lt 4000 ]; do [ $((i % 4)) = 0 ] || rm -f /mnt/s$i; i=$((i + 1)); done; sync; df -k /mnt | tail -1
 	i=0; while [ $i -lt 20 ]; do dd if=/dev/zero of=/mnt/b$i bs=64k count=16 2>&1 | grep -v records; say wrote $i; i=$((i + 1)); done
