@@ -28,8 +28,9 @@ jobs:
           git fetch -q --filter=blob:none my '+refs/heads/lfs-*:refs/remotes/my/lfs-*'
           cd $GITHUB_WORKSPACE; mkdir -p root k res lib $HOME/dest; gh run download ${{ inputs.build_run }} -n lfs-pr-kernels -D kern
           cp kern/${{ inputs.kernel }}/netbsd k/
-          for s in base comp; do curl --retry 8 --retry-all-errors -sSfL $SETS/$s.tar.xz | tar -xJf - -C $HOME/dest; done; chmod -R u+w $HOME/dest/usr/include
-          for s in base rescue etc tests; do curl --retry 8 --retry-all-errors -sSfL $SETS/$s.tar.xz | sudo tar -xJpf - -C root; done
+          for s in base comp rescue etc tests; do curl --retry 12 --retry-all-errors --retry-max-time 1500 -sSfL -o $HOME/$s.tar.xz $SETS/$s.tar.xz; done
+          for s in base comp; do tar -xJf $HOME/$s.tar.xz -C $HOME/dest; done; chmod -R u+w $HOME/dest/usr/include
+          for s in base rescue etc tests; do sudo tar -xJpf $HOME/$s.tar.xz -C root; done
           sudo find root/usr/tests -mindepth 1 -maxdepth 1 ! -name fs ! -name Atffile ! -name Kyuafile -exec rm -rf {} +
       - name: rump の lfs
         run: |
