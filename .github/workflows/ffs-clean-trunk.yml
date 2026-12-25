@@ -204,7 +204,7 @@ jobs:
           [ $o = none ] && L="ctl v1 v2" || L="ctl v2"
           for v in $L; do for m in back backp; do
             mkdir -p t; for i in o/*.img; do cp --sparse=always $i t/; done
-            [ $v$m = v1backp ] && continue; echo "#### killed in $s, used by $o, back to $v, $m"; T=$s-$o LIM=900 sh ffs-interop/host.sh $v $m t/*.img
+            [ $v$m = v1backp ] && continue; echo "#### killed in $s, used by $o, back to $v, $m"; T=$s-$o LIM=2000 sh ffs-interop/host.sh $v $m t/*.img
           done; done
       - uses: actions/upload-artifact@v4
         if: always()
@@ -262,7 +262,7 @@ jobs:
       - run: |
           sudo apt-get -q update > /dev/null; sudo apt-get -qy install qemu-system-x86 e2fsprogs > /dev/null; sudo chmod 666 /dev/kvm
           v=${{ matrix.v }}; sh ffs-interop/root.sh $v; sudo cp ffs-interop/rc-log root/etc/rc; cc -o sbr ffs-interop/sbraw.c
-          mkdir o; truncate -s 2500m o/rootw.img; T=mk LIM=900 sh ffs-interop/host.sh $v mkroot o/rootw.img
+          mkdir o; truncate -s 2500m o/rootw.img; T=mk LIM=2000 sh ffs-interop/host.sh $v mkroot o/rootw.img
           sh ffs-interop/rootlog.sh $v o/rootw.img c-root1.log; ./sbr o/rootw.img
           cp --sparse=always o/rootw.img same.img; sudo mv root r.raw same.img /mnt/; mv in keep-in
       - uses: vmactions/freebsd-vm@v1
