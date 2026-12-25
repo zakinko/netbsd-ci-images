@@ -9,6 +9,7 @@ on:
       n: { description: '回数', default: '1' }
       cp: { description: '対照の newfs の引数 (空なら無し)', default: '' }
       tag: { description: 'image の在る release', required: true }
+      v: { description: 'lfs-pr で建てたときの名 (空なら lfs-fix)', default: '' }
       kind: { description: '普通は rt。nofsck なら fsck しないで書く', default: rt }
 permissions: { contents: read, actions: read }
 env:
@@ -25,7 +26,7 @@ jobs:
         run: |
           sudo apt-get -q update; sudo apt-get -qy install qemu-system-x86 e2fsprogs; sudo chmod 666 /dev/kvm
           mkdir root k res
-          gh run download ${{ inputs.build_run || github.run_id }} -n lfs-fix-kernels -D kern; cp kern/${{ matrix.v }}/netbsd k/; cp kern/${{ matrix.v }}/syms k/ || : > k/syms
+          gh run download ${{ inputs.build_run || github.run_id }} -n ${{ inputs.v && 'lfs-pr-kernels' || 'lfs-fix-kernels' }} -D kern; v=${{ inputs.v || matrix.v }}; cp kern/$v/netbsd k/; cp kern/$v/syms k/ || : > k/syms
           for s in base rescue etc; do curl --retry 8 --retry-all-errors -sSfL $SETS/sets/$s.tar.xz | sudo tar -xJpf - -C root; done
           sudo cp -R lfs-img root/lfs-img; sudo cp lfs-img/rc root/etc/rc
           truncate -s 2500M root.raw; sudo mke2fs -q -t ext2 -O none,filetype,sparse_super -I 128 -b 4096 -d root -F root.raw; sudo chmod 666 root.raw
@@ -35,6 +36,10 @@ jobs:
           gh release download ${{ inputs.tag }} -R $GITHUB_REPOSITORY -D res -p '*.img.gz'; gzip -d res/*.img.gz
           for i in res/*.img; do echo $i | grep -qE '${{ inputs.match }}' || { rm $i; continue; }; b=$(basename $i .img); mv $i o.img
             [ '${{ inputs.kind }}' != append ] || { export ONCE=1 TMO=100 TAIL=60; cp o.img res/$b.img; r $b 0 append; continue; }
+            # 同じ中身を NetBSD の volume に写した対照と比べる
+            [ '${{ inputs.kind }}' != copy ] || { export ONCE=1 TMO=300
+              a="-w 32 $(python3 -c "import struct;s=struct.unpack('<8I',open('o.img','rb').read(8224)[8192:]);print('-b',s[5],'-f',s[6],'-B',s[3])")"
+              for t in $(seq ${{ inputs.n }}); do for m in rt rtn cp; do cp o.img res/$b.$m$t.img; r $b.$m$t 0 $m $([ $m != cp ] || echo $a); rm res/$b.$m$t.img; done; done; continue; }
             [ '${{ inputs.kind }}' != chain ] || { export ONCE=1 TMO=100 TAIL=60; a='-w 64 -b 512 -f 512 -B 131072'
               cp o.img res/$b.r.img; r $b.r 0 rtv; cp o.img res/$b.n.img; r $b.n 0 nofsck; r $b.n 0 rtv; cp o.img res/$b.c.img; r $b.c 0 nofsck crash; r $b.c 0 rtv
               r nb1 64 mkcrash $a; r nb1 64 rtv; r nb2 64 mkcrash $a; r nb2 64 nofsck crash; r nb2 64 rtv; continue; }
