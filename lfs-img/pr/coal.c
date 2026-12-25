@@ -25,11 +25,13 @@ main(int argc, char **argv)
 	struct lfs_inode_array ia;
 	struct stat st;
 	char name[MAXPATHLEN];
-	int fd, i, n;
+	int dir, fd, i, n;
 
 	if (argc != 4)
 		errx(1, "usage: coal dir nfiles mid|ext");
 	n = atoi(argv[2]);
+	if ((dir = open(argv[1], O_RDONLY)) == -1)
+		err(1, "%s", argv[1]);
 	for (i = 0; i < n; i++) {
 		snprintf(name, sizeof(name), "%s/c%d", argv[1], i);
 		memset(buf, 'a' + i % 26, sizeof(buf));
@@ -49,7 +51,7 @@ main(int argc, char **argv)
 		memset(&ia, 0, sizeof(ia));
 		ia.len = 1;
 		ia.inodes = &st.st_ino;
-		if (fcntl(fd, LFCNREWRITEFILE, &ia) == -1)
+		if (fcntl(dir, LFCNREWRITEFILE, &ia) == -1)
 			err(1, "LFCNREWRITEFILE %s", name);
 		close(fd);
 	}
