@@ -4,7 +4,7 @@
 V=$1; . ffs-snap/common.sh
 for k in snap snap snap snap snap none none; do
 	echo "#### $V $k"; new 256m; B=; [ $k = none ] && B='dd if=/dev/zero of=/mnt/old bs=64k count=60 2> /dev/null;'
-	boot 300 "$P newfs -I -O2 -s 256m /dev/rld2d > /dev/null; mt -o async; i=0; while [ \$i -lt 40 ]; do put d\$i 100; i=\$((i + 1)); done; $B : > /mnt/d30/F; sync; dd if=/dev/zero of=/mnt/fill bs=64k count=3500 2> /dev/null; sync; ls -di /mnt /mnt/d30 /mnt/d30/F /mnt/d[0-4]/0 /mnt/old 2> /dev/null | sed 's/^ */T inode /'; echo T free \$(df -k /mnt | tail -1); um"
+	boot 300 "$P newfs -I -O2 -s 256m /dev/rld2d > /dev/null; tunefs -l 8m /dev/rld2d > /dev/null 2>&1; mt -o log; um; dumpfs -s /dev/rld2d | grep loc | sed 's/^/T /'; mt -o async; i=0; while [ \$i -lt 40 ]; do put d\$i 100; i=\$((i + 1)); done; $B : > /mnt/d30/F; sync; dd if=/dev/zero of=/mnt/fill bs=64k count=3500 2> /dev/null; sync; ls -di /mnt /mnt/d30 /mnt/d30/F /mnt/d[0-4]/0 /mnt/old 2> /dev/null | sed 's/^ */T inode /'; echo T free \$(df -k /mnt | tail -1); um"
 	r=$(python3 ffs-snap/inoblk.py d.img l); echo "held: $r"; rm -f nbd.s; python3 ffs-snap/nbdhold.py d.img nbd.s $r 40 > nbd.o 2>&1 & sleep 1
 	[ $k = none ] && { A=:; B='rm /mnt/old'; } || { A='fssconfig -c -x fss0 /mnt /mnt/su; echo T unlinked snapshot exit $?'; B='fssconfig -u fss0'; }
 	DISK='nbd+unix:///?socket=nbd.s'; boot 200 "$P mt -o log; $A; sync; sync; sleep 1; i=0; while [ \$i -lt 5 ]; do touch /mnt/d\$i/*; i=\$((i + 1)); done; sync; sleep 2; echo T release; date +%s; $B; date +%s; echo T write; tr '\\0' U < /dev/zero | dd of=/mnt/d30/F ibs=8k obs=1m oflag=sync 2> /dev/null; date +%s; sync; echo T written; date +%s; echo KILLME; sleep 30"
