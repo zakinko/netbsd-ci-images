@@ -22,4 +22,4 @@ insnap() { mkdir -p /snap; fssconfig fss3 /mnt $1; mount -r /dev/fss3 /snap; ech
 verb() { sysctl -w vfs.wapbl.verbose_commit=$1 > /dev/null; }
 '
 # scatter <block の大きさ> <間の block の数>: fs を一杯にし、離れた 1 block だけを空ける
-scatter() { echo "i=0; mkdir /mnt/f /mnt/h; while dd if=/dev/zero of=/mnt/f/\$i bs=$1 count=$2 2> /dev/null && echo x > /mnt/h/\$i; do i=\$((i + 1)); done; sync; dd if=/dev/zero of=/mnt/f/rest bs=$1 2> /dev/null; sync; rm /mnt/h/*; sync; echo T holes \$i free \$(df -k /mnt | tail -1)"; }
+scatter() { echo "i=0; mkdir /mnt/f; while dd if=/dev/zero of=/mnt/f/\$i bs=$1 count=$2 2> /dev/null && echo x > /mnt/f/s\$i; do i=\$((i + 1)); done; sync; dd if=/dev/zero of=/mnt/f/rest bs=$1 2> /dev/null; sync; rm /mnt/f/s*; sync; echo T holes \$i free \$(df -k /mnt | tail -1)"; }
