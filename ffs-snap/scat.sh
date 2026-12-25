@@ -32,7 +32,7 @@ for k in ${2:-1 2 4 8 u}; do
 	echo "#### $V a scattered file, $k snapshots"; new
 	boot 900 "$P $I; dd if=/dev/zero of=/mnt/B bs=4k count=420 2> /dev/null; sync; ls -ls /mnt/B | sed 's/^/T /'; $S; $F; rm /mnt/B; echo T rm exit \$?; $U $E"
 	echo "largest transactions:" $(grep -a 'this transaction' l | sed 's/.*= //; s/ .*//' | sort -rn | head -3)
-	echo "#### $V a scattered directory, $k snapshots"; new
-	boot 900 "$P $I; mkdir /mnt/D; cd /mnt/D; i=0; while [ \$i -lt 6300 ]; do : > \$i$A; i=\$((i + 1)); done; echo T made; ls -a | tail -n +3 | xargs rm; cd /; sync; ls -lsd /mnt/D | sed 's/^/T /'; $S; $F; rmdir /mnt/D; echo T rmdir exit \$?; $U $E"
+	echo "#### $V many scattered directories, $k snapshots"; new
+	boot 900 "$P $I; mkdir /mnt/D; i=0; while [ \$i -lt 400 ]; do mkdir /mnt/D/\$i; i=\$((i + 1)); done; sync; echo T made \$(ls /mnt/D | wc -l); $S; $F; rm -r /mnt/D; echo T rm exit \$?; $U $E"
 	echo "largest transactions:" $(grep -a 'this transaction' l | sed 's/.*= //; s/ .*//' | sort -rn | head -3)
 done
