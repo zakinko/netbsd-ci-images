@@ -6,7 +6,7 @@ boot() {
 	qemu-system-x86_64 -M q35 -enable-kvm -cpu host -smp 4 -m ${MEM:-1024} -kernel in/$V/netbsd -append "console=com root=ld0d rw" \
 	    -drive if=none,id=k0,format=raw,file=root.raw,snapshot=on -device virtio-blk-pci,drive=k0 \
 	    -drive if=none,id=k1,format=raw,file=cmd -device virtio-blk-pci,drive=k1 \
-	    -drive if=none,id=k2,format=raw,file=d.img,throttling.iops-total=${IOPS:-1000000} -device virtio-blk-pci,drive=k2 \
+	    -drive if=none,id=k2,format=raw,file=${DISK:-d.img},throttling.iops-total=${IOPS:-1000000} -device virtio-blk-pci,drive=k2 \
 	    -display none -serial file:l -monitor none -no-reboot & q=$!; n=0
 	while kill -0 $q 2> /dev/null && [ $n -lt $(($1 * 10)) ]; do grep -aq KILLME l 2> /dev/null && break; sleep 0.1; n=$((n + 1)); done
 	[ $n -lt $(($1 * 10)) ] || echo "$V   TIMEOUT"
