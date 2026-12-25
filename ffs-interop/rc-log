@@ -71,7 +71,9 @@ loop() {
 	elif [ $((IT % 3)) = 2 ]; then $B/fsck_ffs -p /dev/r$D > $F 2>&1; echo "L $V $IT $N fsck-p exit $? $(tail -1 $F)"; fi
 	mount -t ffs -o log /dev/$D $K > $F 2>&1; r=$?; echo "L $V $IT $N mount exit $r $(tail -1 $F) $(dmesg | tail -n +$((n0 + 1)) | grep -E 'replay|another|not clean' | tr '\n' ';')"; n0=$(dmesg | wc -l)
 	a=$((IT % 4)); case $N in sn?) a=3 ;; esac	# sn1 から sn4 は毎回
-	if [ $a = 3 ]; then umount $K; $B/fsck_ffs -n -f /dev/r$D > $F 2>&1; r=$?; echo "L $V $IT $N full exit $r $(grep -vE '^\*\*|files,|^$' $F | head -2 | tr '\n' ';')"; [ $r != 0 ] && $B/fsck_ffs -y -f /dev/r$D > /dev/null 2>&1; mount -t ffs -o log /dev/$D $K; n0=$(dmesg | wc -l); fi
+	# umount できなければ fsck をかけない (mount 中の fs を壊す)
+	if [ $a = 3 ] && ! umount $K; then echo "L $V $IT $N umount failed"; a=; fi
+	if [ "$a" = 3 ]; then $B/fsck_ffs -n -f /dev/r$D > $F 2>&1; r=$?; echo "L $V $IT $N full exit $r $(grep -vE '^\*\*|files,|^$' $F | head -2 | tr '\n' ';')"; [ $r != 0 ] && $B/fsck_ffs -y -f /dev/r$D > /dev/null 2>&1; mount -t ffs -o log /dev/$D $K; n0=$(dmesg | wc -l); fi
 	stress $K $N /dev/$D &
 }
 mkroot() {
