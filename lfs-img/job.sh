@@ -46,6 +46,13 @@ if [ $K = frag ]; then	# 対照: NetBSD だけで、すき間の多い volume �
 	i=0; while [ $i -lt 150 ]; do [ $((i % 3)) = 0 ] || rm /mnt/f$i; i=$((i + 1)); done
 	umount /mnt; say frag umount $?; rt
 fi
+if [ $K = starve ]; then	# どの segment にも少しずつ残る volume に、cleaner 無しで大きい物を書く
+	newfs_lfs -F "$@" $R > $O/newfs 2>&1; mount -t lfs -o -n $B /mnt; say starve mount $?
+	i=0; while [ $i -lt 4000 ]; do dd if=/dev/zero of=/mnt/s$i bs=8k count=1 2>/dev/null || break; i=$((i + 1)); done; sync; say made $i
+	i=0; while [ $i -lt 4000 ]; do [ $((i % 4)) = 0 ] || rm -f /mnt/s$i; i=$((i + 1)); done; sync; df -k /mnt | tail -1
+	i=0; while [ $i -lt 20 ]; do dd if=/dev/zero of=/mnt/b$i bs=64k count=16 2>&1 | grep -v records; say wrote $i; i=$((i + 1)); done
+	umount /mnt; say umount $?; fsck_lfs -n -f $R > $O/fsck 2>&1; say fsck exit $?; exit 0
+fi
 if [ $K = append ]; then	# 終わりに穴の在る file に書き足す。引数が在れば NetBSD で作る所から
 	if [ $# -gt 0 ]; then newfs_lfs -F "$@" $R > $O/newfs 2>&1; mount -t lfs $B /mnt; mkdir /mnt/holes; for i in 100 512 5000 8192 40000 477240 477184 10061288; do echo "make $i"
 		dd if=/dev/null of=/mnt/holes/a$i bs=1 seek=$i 2>/dev/null; dd if=/dev/null of=/mnt/holes/c$i bs=1 seek=20000000 2>/dev/null; echo 20000000; dd if=/dev/null of=/mnt/holes/c$i bs=1 seek=$i 2>/dev/null; done; umount /mnt; fi
