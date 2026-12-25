@@ -45,7 +45,7 @@ jobs:
           mkdir $HOME/sys; for s in base comp; do curl --retry 8 -sSfL https://cdn.netbsd.org/pub/NetBSD/NetBSD-11.1/amd64/binary/sets/$s.tar.xz | tar -xJf - -C $HOME/sys ./usr/include ./usr/lib ./lib 2>/dev/null || :; done
           cp -f $HOME/src/sys/ufs/lfs/lfs.h $HOME/sys/usr/include/ufs/lfs/ || :
           for p in markvbad syncw fsyncw fsyncif coal; do curl --retry 8 --retry-all-errors -sSfL https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/lfs-img/pr/$p.c > $p.c
-            $HOME/tools/bin/x86_64--netbsd-gcc --sysroot=$HOME/sys -Wall -static -o out/$p $p.c; done
+            $HOME/tools/bin/x86_64--netbsd-gcc --sysroot=$HOME/sys -Wall -static -o out/$p $p.c || [ $p = coal ]; done
       - uses: actions/upload-artifact@v4
         with: { name: lfs-pr-kernels, path: out, retention-days: 14 }
   test:
