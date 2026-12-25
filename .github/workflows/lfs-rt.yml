@@ -10,6 +10,7 @@ on:
       cp: { description: '対照の newfs の引数 (空なら無し)', default: '' }
       tag: { description: 'image の在る release', required: true }
       v: { description: 'lfs-pr で建てたときの名 (空なら lfs-fix)', default: '' }
+      modes: { description: 'kind=copy で順に走らせる物', default: rt rtn cp }
       kind: { description: '普通は rt。nofsck なら fsck しないで書く', default: rt }
 permissions: { contents: read, actions: read }
 env:
@@ -39,7 +40,7 @@ jobs:
             # 同じ中身を NetBSD の volume に写した対照と比べる
             [ '${{ inputs.kind }}' != copy ] || { export ONCE=1 TMO=300
               a="-w 32 $(python3 -c "import struct;s=struct.unpack('<8I',open('o.img','rb').read(8224)[8192:]);print('-b',s[5],'-f',s[6],'-B',s[3])")"
-              for t in $(seq ${{ inputs.n }}); do for m in rt rtn cp; do cp o.img res/$b.$m$t.img; r $b.$m$t 0 $m $([ $m != cp ] || echo $a); rm res/$b.$m$t.img; done; done; continue; }
+              for t in $(seq ${{ inputs.n }}); do for m in ${{ inputs.modes }}; do cp o.img res/$b.$m$t.img; r $b.$m$t 0 $m $([ $m != cp ] || echo $a) $([ $m != fragn ] || echo ${{ inputs.cp }}); rm res/$b.$m$t.img; done; done; continue; }
             [ '${{ inputs.kind }}' != chain ] || { export ONCE=1 TMO=100 TAIL=60; a='-w 64 -b 512 -f 512 -B 131072'
               cp o.img res/$b.r.img; r $b.r 0 rtv; cp o.img res/$b.n.img; r $b.n 0 nofsck; r $b.n 0 rtv; cp o.img res/$b.c.img; r $b.c 0 nofsck crash; r $b.c 0 rtv
               r nb1 64 mkcrash $a; r nb1 64 rtv; r nb2 64 mkcrash $a; r nb2 64 nofsck crash; r nb2 64 rtv; continue; }

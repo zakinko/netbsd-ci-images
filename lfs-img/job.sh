@@ -39,6 +39,7 @@ if [ $K = cp ]; then	# 対照: 同じ中身を NetBSD の volume に写してか
 		dd if=/dev/null of="/mnt/$f" bs=1 seek=$(stat -f %z "/var/c/$f") 2> /dev/null; done
 	umount /mnt; say cp umount $?; rt
 fi
+[ $K = fragn ] && { K=frag; MNTOPT='-o -n'; }	# 書き足しも cleaner 無しで
 if [ $K = frag ]; then	# 対照: NetBSD だけで、すき間の多い volume を作る
 	newfs_lfs -F "$@" $R > $O/newfs 2>&1; mount -t lfs -o -n $B /mnt || mount -t lfs $B /mnt; say frag mount $?
 	i=0; while [ $i -lt 150 ]; do dd if=/dev/zero bs=$((3000 + i * 40)) count=50 2>/dev/null | tr '\0' x > /mnt/f$i; [ $((i % 10)) != 9 ] || sync; i=$((i + 1)); done
