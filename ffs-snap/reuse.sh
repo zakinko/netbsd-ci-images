@@ -20,10 +20,10 @@ for O in 1 2; do for k in none snap snap snap snap2; do
 	none)	A='dd if=/dev/zero of=/mnt/s bs=64k count=20 2> /dev/null; sync';;
 	*)	A='fssconfig -c fss0 /mnt /mnt/s; echo T snapshot exit $?; fssconfig -u fss0';;
 	esac
-	W='rm /mnt/s; tr "\0" U < /dev/zero | dd of=/mnt/f bs=64k conv=fsync 2> /dev/null; ls -ls /mnt/f | sed "s/^/T /"'
+	W='rm -f /mnt/s; tr "\0" U < /dev/zero | dd of=/mnt/f bs=64k conv=fsync 2> /dev/null; ls -ls /mnt/f | sed "s/^/T /"'
 	C='echo "T bytes changed by the replay in the file $(tr -d U < /mnt/f | wc -c)"'
 	if [ $k = snap2 ]; then
-		W='rm /mnt/s; fssconfig -c fss1 /mnt /mnt/t; echo T second snapshot exit $?; dd if=/dev/rfss1 bs=64k 2> /dev/null | md5 | sed "s/^/T snapshot /"'
+		W='rm -f /mnt/s; fssconfig -c fss1 /mnt /mnt/t; echo T second snapshot exit $?; dd if=/dev/rfss1 bs=64k 2> /dev/null | md5 | sed "s/^/T snapshot /"'
 		C='fssconfig fss1 /mnt /mnt/t; echo T snapshot active exit $?; dd if=/dev/rfss1 bs=64k 2> /dev/null | md5 | sed "s/^/T snapshot /"; fsck_ffs -n -f /dev/rfss1 | tail -3 | sed "s/^/T snapshot fsck /"; fssconfig -u fss1'
 	fi
 	echo "#### $V UFS$O $k"; rm -f d.img; truncate -s 64m d.img
