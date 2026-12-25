@@ -21,12 +21,16 @@ rt() {
 	umount /mnt
 	mount -t lfs ${MNTOPT:-} $B /mnt; r=$?; say mount2 exit $r; [ $r = 0 ] || exit 1
 	ps -axo command | grep lfs_cleanerd | grep -v grep
+	# 終わらないときは、待っている所を出す
+	( sleep 60; echo "T stuck"; ps -axlww | grep -vE ' \[system\]|DK '; df -k /mnt; sysctl vfs.lfs.stats
+	  for q in $(ps -axo pid,stat | awk '$2 ~ /^D/ && $1 > 0 {print $1}'); do echo "T bt $q"; echo "bt/t 0t$q" | timeout 20 crash; done
+	  echo ps | timeout 20 crash | grep -iE 'lfs|sync|PID' ; lfs=$(echo ps | timeout 20 crash | awk '/lfs|ioflush/ {print $0}' | grep -oE 'ffff[0-9a-f]{12}'); for a in $lfs; do echo "T bt $a"; echo "bt/a $a" | timeout 20 crash; done; echo CRASHNOW ) > /dev/console 2>&1 & W=$!
 	find /mnt -type f | sort | awk 'NR % 3 == 0' | while read -r f; do rm "$f"; done
 	find /mnt -type f | sort | awk 'NR % 3 == 1' | while read -r f; do [ -z "${VERB:-}" ] || ls -ld "$f" | cut -c1-120; echo from NetBSD >> "$f"; done
 	mkdir /mnt/nb
 	DEPTH=10 MANY=400 FARSEEK=20 BIGSIZES=2000003 sh $HERE/content.sh /mnt/nb > $O/content.err 2>&1; say content $? $(wc -l < $O/content.err) lines; head -3 $O/content.err
 	df -k /mnt | tail -1
-	umount /mnt; say umount $?
+	umount /mnt; say umount $?; kill $W
 	fsck_lfs -n -f $R > $O/fsck 2>&1; say fsck exit $?; grep -vE '^\*\*|^$' $O/fsck | head -8
 	exit 0
 }

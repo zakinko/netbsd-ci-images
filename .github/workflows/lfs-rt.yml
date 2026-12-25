@@ -38,7 +38,7 @@ jobs:
           for i in res/*.img; do echo $i | grep -qE '${{ inputs.match }}' || { rm $i; continue; }; b=$(basename $i .img); mv $i o.img
             [ '${{ inputs.kind }}' != append ] || { export ONCE=1 TMO=100 TAIL=60; cp o.img res/$b.img; r $b 0 append; continue; }
             # 同じ中身を NetBSD の volume に写した対照と比べる
-            [ '${{ inputs.kind }}' != copy ] || { export ONCE=1 TMO=300
+            [ '${{ inputs.kind }}' != copy ] || { export ONCE=1 TMO=300 TAIL=700
               a="-w 32 $(python3 -c "import struct;s=struct.unpack('<8I',open('o.img','rb').read(8224)[8192:]);print('-b',s[5],'-f',s[6],'-B',s[3])")"
               for t in $(seq ${{ inputs.n }}); do for m in ${{ inputs.modes }}; do cp o.img res/$b.$m$t.img; r $b.$m$t 0 $m $([ $m != cp ] || echo $a) $(case $m in fragn|starve) echo ${{ inputs.cp }} ;; esac); rm res/$b.$m$t.img; done; done; continue; }
             [ '${{ inputs.kind }}' != chain ] || { export ONCE=1 TMO=100 TAIL=60; a='-w 64 -b 512 -f 512 -B 131072'
