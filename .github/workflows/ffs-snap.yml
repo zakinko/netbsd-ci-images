@@ -47,16 +47,16 @@ jobs:
           for p in ${{ inputs.refs }}; do
             v=${p%%=*}; r=${p#*=}; git checkout -q $r 2> /dev/null || git checkout -q --detach origin/$r 2> /dev/null || { git fetch -q --filter=blob:none --depth=30 origin $r; git checkout -q FETCH_HEAD; }
             git log -1 --format="REF $v %H %s"; D=$GITHUB_WORKSPACE/out/$v; mkdir -p $D
-            ./build.sh -U -u -V BUILDID= -m amd64 -j4 -O $HOME/obj -T $HOME/tools -D $DEST kernel=GENERIC > $HOME/k.log 2>&1 || { grep error $HOME/k.log | head; tail -30 $HOME/k.log; exit 1; }
+            ./build.sh -U -u -V BUILDID= -m amd64 -j4 -O $HOME/obj -T $HOME/tools -D $DEST kernel=GENERIC > $HOME/k.log 2>&1 || { grep -a "error:" $HOME/k.log | head; tail -30 $HOME/k.log; exit 1; }
             echo "KERNEL $v warnings:"; grep warning: $HOME/k.log | sort -u; cp $HOME/obj/sys/arch/amd64/compile/GENERIC/netbsd $D/
             if ${{ inputs.nw }}; then
               printf 'include "arch/amd64/conf/GENERIC"\nno options WAPBL\n' > sys/arch/amd64/conf/NOWAPBL
-              ./build.sh -U -u -V BUILDID= -V NOGCCERROR=yes -m amd64 -j4 -O $HOME/obj -T $HOME/tools -D $DEST kernel=NOWAPBL > $HOME/k.log 2>&1 || { grep error $HOME/k.log | head; exit 1; }
+              ./build.sh -U -u -V BUILDID= -V NOGCCERROR=yes -m amd64 -j4 -O $HOME/obj -T $HOME/tools -D $DEST kernel=NOWAPBL > $HOME/k.log 2>&1 || { grep -a "error:" $HOME/k.log | head; exit 1; }
               mkdir -p $D-nw; cp $HOME/obj/sys/arch/amd64/compile/NOWAPBL/netbsd $D-nw/
             fi
             if [ -n "${{ inputs.xopt }}" ]; then
               printf 'include "arch/amd64/conf/GENERIC"\noptions ${{ inputs.xopt }}\n' > sys/arch/amd64/conf/XOPT
-              ./build.sh -U -u -V BUILDID= -m amd64 -j4 -O $HOME/obj -T $HOME/tools -D $DEST kernel=XOPT > $HOME/k.log 2>&1 || { grep error $HOME/k.log | head; exit 1; }
+              ./build.sh -U -u -V BUILDID= -m amd64 -j4 -O $HOME/obj -T $HOME/tools -D $DEST kernel=XOPT > $HOME/k.log 2>&1 || { grep -a "error:" $HOME/k.log | head; exit 1; }
               mkdir -p $D-x; cp $HOME/obj/sys/arch/amd64/compile/XOPT/netbsd $D-x/
             fi
             cp -f sys/ufs/ufs/*.h $DEST/usr/include/ufs/ufs/; cp -f sys/ufs/ffs/*.h $DEST/usr/include/ufs/ffs/
