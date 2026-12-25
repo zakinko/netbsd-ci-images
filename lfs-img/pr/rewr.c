@@ -49,12 +49,15 @@ main(int argc, char **argv)
 	while ((de = readdir(d)) != NULL && n < 1024)
 		if (de->d_type == DT_REG)
 			inos[n++] = de->d_fileno;
+	/* The fcntl is for the root of the volume. */
+	if ((fd = openat(dirfd(d), "..", O_RDONLY)) == -1)
+		err(1, "%s/..", argv[1]);
 	for (end = time(NULL) + atoi(argv[2]); time(NULL) < end; calls++) {
 		memset(&ia, 0, sizeof(ia));
 		/* One by one, and now and then all of them */
 		ia.len = calls % 16 ? 1 : n;
 		ia.inodes = inos + (calls % 16 ? calls % n : 0);
-		if (fcntl(dirfd(d), LFCNREWRITEFILE, &ia) == -1) {
+		if (fcntl(fd, LFCNREWRITEFILE, &ia) == -1) {
 			fails++;
 			if (errno < 100)
 				errs[errno]++;
