@@ -44,7 +44,7 @@ jobs:
         run: |
           mkdir $HOME/sys; for s in base comp; do curl --retry 8 -sSfL https://cdn.netbsd.org/pub/NetBSD/NetBSD-11.1/amd64/binary/sets/$s.tar.xz | tar -xJf - -C $HOME/sys ./usr/include ./usr/lib ./lib 2>/dev/null || :; done
           cp $HOME/src/sys/ufs/lfs/lfs.h $HOME/sys/usr/include/ufs/lfs/ || :
-          for p in markvbad syncw fsyncw fsyncif; do curl --retry 8 --retry-all-errors -sSfL https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/lfs-img/pr/$p.c > $p.c
+          for p in markvbad syncw fsyncw fsyncif coal; do curl --retry 8 --retry-all-errors -sSfL https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/lfs-img/pr/$p.c > $p.c
             $HOME/tools/bin/x86_64--netbsd-gcc --sysroot=$HOME/sys -Wall -static -o out/$p $p.c; done
       - uses: actions/upload-artifact@v4
         with: { name: lfs-pr-kernels, path: out, retention-days: 14 }
@@ -63,7 +63,7 @@ jobs:
           gh run download ${{ inputs.build_run || github.run_id }} -n lfs-pr-kernels -D kern
           for s in base rescue etc; do curl --retry 8 --retry-all-errors -sSfL $SETS/sets/$s.tar.xz | sudo tar -xJpf - -C root; done
           sudo mkdir root/k; curl --retry 8 -sSfL https://cdn.netbsd.org/pub/NetBSD/NetBSD-11.1/amd64/binary/sets/base.tar.xz | tar -xJOf - ./libexec/lfs_cleanerd > cl; sudo install -m 555 cl root/k/lfs_cleanerd.11
-          for p in markvbad syncw fsyncw fsyncif; do [ ! -f kern/$p ] || sudo install -m 555 kern/$p root/k/; done; sudo cp -R lfs-img root/lfs-img; sudo cp lfs-img/rc root/etc/rc
+          for p in markvbad syncw fsyncw fsyncif coal; do [ ! -f kern/$p ] || sudo install -m 555 kern/$p root/k/; done; sudo cp -R lfs-img root/lfs-img; sudo cp lfs-img/rc root/etc/rc
           truncate -s 2500M root.raw; sudo mke2fs -q -t ext2 -O none,filetype,sparse_super -I 128 -b 4096 -d root -F root.raw; sudo chmod 666 root.raw
       - name: 試験
         run: |
@@ -72,8 +72,9 @@ jobs:
             echo "$l" | tr ';' '\n' | while IFS=: read -r k n mb a; do for i in $(seq $n); do
               case $k in bad*) ONCE=1 sh lfs-img/bad.sh $v-$k-$i $mb $k $a < /dev/null 2>&1 | tee -a res/log; continue ;; esac
               case $k in +*) ONCE=1 sh lfs-img/run.sh $v-${k#+}-$(echo $a | tr -dc a-z0-9)-$i $mb ${k#+} $a < /dev/null 2>&1 | tee -a res/log; continue ;; esac
-              ONCE=1 sh lfs-img/run.sh $v-$k-$(echo $a | tr -dc a-z0-9)-$i $mb pr:$k $a < /dev/null 2>&1 | tee -a res/log; done; done; done
-          grep -E 'T (PANIC|same|/sbin)|panic:|fatal' res/log | cut -c1-200 > res/short; cat res/short
+              ONCE=1 sh lfs-img/run.sh $v-$k-$(echo $a | tr -dc a-z0-9)-$i $mb pr:$k $a < /dev/null 2>&1 | tee -a res/log
+              case $k in coal) python3 lfs-img/finfo.py res/$v-$k-$(echo $a | tr -dc a-z0-9)-$i.img | sed "s/^/$v $a| /" | tee -a res/log ;; esac; done; done; done
+          grep -E 'T (PANIC|same|/sbin|coal|finfo)|panic:|fatal' res/log | cut -c1-200 > res/short; cat res/short
           rm -f res/*.img
       - uses: actions/upload-artifact@v4
         if: always()
