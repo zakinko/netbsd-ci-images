@@ -13,6 +13,12 @@ if [ $M = ref ]; then
 	umount /mnt; say ref umount $?
 	exit 0
 fi
+watch() {
+	# 終わらないときは、待っている所を出す
+	( sleep ${WT:-60}; echo "T stuck"; ps -axlww | grep -vE ' \[system\]|DK '; sysctl vfs.lfs.stats; lfs_cleanerd -q /mnt 2>/dev/null; dumplfs -i /dev/rld1d 2>/dev/null | head -150 | grep -E 'avail|bfree|nclean|resvseg|minfreeseg|^ *[0-9]+[[:space:]]'
+	  for q in $(ps -axo pid,stat | awk '$2 ~ /^D/ && $1 > 0 {print $1}'); do echo "T bt $q"; echo "bt/t 0t$q" | timeout 20 crash; done
+	  echo ps | timeout 20 crash | grep -iE 'lfs|sync|PID' ; lfs=$(echo ps | timeout 20 crash | awk '/lfs|ioflush/ {print $0}' | grep -oE 'ffff[0-9a-f]{12}'); for a in $lfs; do echo "T bt $a"; echo "bt/a $a" | timeout 20 crash; done; echo CRASHNOW ) > /dev/console 2>&1 & W=$!
+}
 rt() {
 	# 他の OS で書いた image: fsck、全読み、書き足し、fsck
 	fsck_lfs -n -f $R > $O/fsck1 2>&1; say fsck1 exit $?; grep -vE '^\*\*|^$' $O/fsck1 | head -8
@@ -21,10 +27,7 @@ rt() {
 	umount /mnt
 	mount -t lfs ${MNTOPT:-} $B /mnt; r=$?; say mount2 exit $r; [ $r = 0 ] || exit 1
 	ps -axo command | grep lfs_cleanerd | grep -v grep
-	# 終わらないときは、待っている所を出す
-	( sleep 60; echo "T stuck"; ps -axlww | grep -vE ' \[system\]|DK '; sysctl vfs.lfs.stats
-	  for q in $(ps -axo pid,stat | awk '$2 ~ /^D/ && $1 > 0 {print $1}'); do echo "T bt $q"; echo "bt/t 0t$q" | timeout 20 crash; done
-	  echo ps | timeout 20 crash | grep -iE 'lfs|sync|PID' ; lfs=$(echo ps | timeout 20 crash | awk '/lfs|ioflush/ {print $0}' | grep -oE 'ffff[0-9a-f]{12}'); for a in $lfs; do echo "T bt $a"; echo "bt/a $a" | timeout 20 crash; done; echo CRASHNOW ) > /dev/console 2>&1 & W=$!
+	watch
 	find /mnt -type f | sort | awk 'NR % 3 == 0' | while read -r f; do rm "$f"; done
 	find /mnt -type f | sort | awk 'NR % 3 == 1' | while read -r f; do [ -z "${VERB:-}" ] || ls -ld "$f" | cut -c1-120; echo from NetBSD >> "$f"; done
 	mkdir /mnt/nb
@@ -61,9 +64,9 @@ fi
 if [ $K = starve ]; then	# どの segment にも少しずつ残る volume に、cleaner 無しで大きい物を書く
 	newfs_lfs -F "$@" $R > $O/newfs 2>&1; mount -t lfs ${NOCL:-} $B /mnt; say starve mount $?
 	i=0; while [ $i -lt 4000 ]; do dd if=/dev/zero of=/mnt/s$i bs=8k count=1 2>/dev/null || break; i=$((i + 1)); done; sync; say made $i
-	i=0; while [ $i -lt 4000 ]; do [ $((i % 4)) = 0 ] || rm -f /mnt/s$i; i=$((i + 1)); done; sync; df -k /mnt | tail -1
+	i=0; while [ $i -lt 4000 ]; do [ $((i % 4)) = 0 ] || rm -f /mnt/s$i; i=$((i + 1)); done; sync; df -k /mnt | tail -1; WT=40; watch
 	i=0; while [ $i -lt 20 ]; do dd if=/dev/zero of=/mnt/b$i bs=64k count=16 2>&1 | grep -v records; say wrote $i; i=$((i + 1)); done
-	umount /mnt; say umount $?; fsck_lfs -n -f $R > $O/fsck 2>&1; say fsck exit $?; exit 0
+	umount /mnt; say umount $?; kill $W; fsck_lfs -n -f $R > $O/fsck 2>&1; say fsck exit $?; exit 0
 fi
 if [ $K = append ]; then	# 終わりに穴の在る file に書き足す。引数が在れば NetBSD で作る所から
 	if [ $# -gt 0 ]; then newfs_lfs -F "$@" $R > $O/newfs 2>&1; mount -t lfs $B /mnt; mkdir /mnt/holes; for i in 100 512 5000 8192 40000 477240 477184 10061288; do echo "make $i"
