@@ -9,6 +9,8 @@
 #include <ufs/lfs/lfs.h>
 #include <dirent.h>
 #include <err.h>
+#include <errno.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,7 +26,8 @@ main(int argc, char **argv)
 	struct dirent *de;
 	time_t end;
 	DIR *d;
-	int fd, i, n = 0, calls = 0, fails = 0;
+	int errs[100] = { 0 }, fd, i, n = 0, calls = 0, fails = 0;
+	int64_t frags = 0;
 
 	if (argc == 4) {
 		if ((fd = open(argv[2], O_RDONLY)) == -1)
@@ -46,14 +49,22 @@ main(int argc, char **argv)
 	while ((de = readdir(d)) != NULL && n < 1024)
 		if (de->d_type == DT_REG)
 			inos[n++] = de->d_fileno;
-	for (end = time(NULL) + atoi(argv[2]); time(NULL) < end;) {
+	for (end = time(NULL) + atoi(argv[2]); time(NULL) < end; calls++) {
 		memset(&ia, 0, sizeof(ia));
-		ia.len = n;
-		ia.inodes = inos;
-		calls++;
-		if (fcntl(dirfd(d), LFCNREWRITEFILE, &ia) == -1)
+		/* One by one, and now and then all of them */
+		ia.len = calls % 16 ? 1 : n;
+		ia.inodes = inos + (calls % 16 ? calls % n : 0);
+		if (fcntl(dirfd(d), LFCNREWRITEFILE, &ia) == -1) {
 			fails++;
+			if (errno < 100)
+				errs[errno]++;
+		} else
+			frags += ia.stats.direct;
 	}
-	printf("%d files, %d calls, %d failed\n", n, calls, fails);
+	printf("%d files, %d calls, %d failed, %jd frags\n", n, calls, fails,
+	    (intmax_t)frags);
+	for (i = 0; i < 100; i++)
+		if (errs[i] > 0)
+			printf("%d times: %s\n", errs[i], strerror(i));
 	return 0;
 }
