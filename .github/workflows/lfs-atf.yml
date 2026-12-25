@@ -34,10 +34,11 @@ jobs:
       - name: rump の lfs
         run: |
           cd $HOME/src; for v in $(echo '${{ inputs.variants }}' | tr , ' '); do n=${v%%=*}; p=${v#*=}
-            git checkout -q -- .; for c in $(echo $p | tr + ' '); do git show $c > c.diff; git apply c.diff; done
+            git checkout -q -- .; rm -f c.diff; touch c.diff; sleep 1; for c in $(echo $p | tr + ' '); do git show $c | git apply; done
             O=$HOME/obj.$n; mkdir -p $O; (cd sys/rump/fs/lib/liblfs; export MAKEOBJDIRPREFIX=$O DESTDIR=$HOME/dest
               for t in obj dependall; do $HOME/tools/bin/nbmake-amd64 -j4 MKMAN=no $t || exit 1; done) > $HOME/l 2>&1 || { tail -40 $HOME/l; exit 1; }
-            cp $(find $O sys/rump/fs/lib/liblfs -name 'librumpfs_lfs.so.*[0-9]' -type f -newer c.diff | head -1) $GITHUB_WORKSPACE/lib/$n || cp $(find $O -name 'librumpfs_lfs.so.*[0-9]' -type f | head -1) $GITHUB_WORKSPACE/lib/$n
+            f=$(find $HOME sys/rump -name 'librumpfs_lfs.so.*[0-9]' -type f -newer c.diff ! -path '*/dest/*' 2>/dev/null | head -1)
+            [ -n "$f" ] || { tail -40 $HOME/l; exit 1; }; cp $f $GITHUB_WORKSPACE/lib/$n; rm -f $f
             sha256sum $GITHUB_WORKSPACE/lib/$n; done
           ls -l $GITHUB_WORKSPACE/root/usr/lib/librumpfs_lfs.so*
       - name: 試験
