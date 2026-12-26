@@ -105,11 +105,12 @@ if [ $K = powerf ]; then	# 同じ物を、fsck してから mount する
 	fsck_lfs -y -f $R > $O/fsck 2>&1; say power fsck -y $?; fsck_lfs -n -f $R > $O/fsck 2>&1; say power fsck again $?
 	mount -t lfs $B /mnt; r=$?; say power mount after fsck $r; [ $r = 0 ] || exit 1; powck fsck; umount /mnt; exit 0
 fi
+[ $K = powern ] && { sysctl -w vfs.lfs.rfw=0; K=power2; }
 if [ $K = power2 ]; then	# その volume を fsck しないで mount し、確かめ、書いて、fsck する
 	for s in "" $FSCKOPT; do fsck_lfs -n -f $s $R > $O/fsck 2>&1; say power fsck $s before $?; grep -vE '^\*\*|^$|^FIX' $O/fsck | head -8; done
 	mount -t lfs -r $B /mnt; r=$?; say power mount -r $r; [ $r != 0 ] || { powck ro; umount /mnt; }
 	mount -t lfs $B /mnt; r=$?; say power mount again $r; [ $r = 0 ] || exit 1; powck rw
-	for i in $(jot 5); do dd if=/dev/zero of=/mnt/z$i bs=64k count=16 2>/dev/null; done; sync; umount /mnt; say power umount $?
+	for i in $(jot 5); do dd if=/dev/zero of=/mnt/z$i bs=64k count=16 2>/dev/null; done; sync; umount /mnt; say power umount $?; mount -t lfs -r $B /mnt; powck after; umount /mnt
 	fsck_lfs -n -f $R > $O/fsck 2>&1; say power fsck exit $?; grep -vE '^\*\*|^$|^FIX' $O/fsck | head -8; exit 0
 fi
 [ $K = rtn ] && { MNTOPT="-o -n"; rt; }

@@ -76,7 +76,7 @@ jobs:
             cp kern/$v/netbsd k/netbsd
             echo "$l" | tr ';' '\n' | while IFS=: read -r k n mb a; do for i in $(seq $n); do
               case $k in bad*) ONCE=1 sh lfs-img/bad.sh $v-$k-$i $mb $k $a < /dev/null 2>&1 | tee -a res/log; continue ;; esac
-              case $k in power|powerf) q2=power2; [ $k = power ] || q2=powerf; N=$v-$k-$(echo $a | tr -dc a-z0-9)-$i; for q in power1 $q2; do ONCE=1 TMO=300 sh lfs-img/run.sh $N $mb $q $a < /dev/null 2>&1 | tee -a res/log; mb=0; done; rm -f res/$N.img; mb=$(echo "$l" | tr ';' '\n' | awk -F: '$1 ~ "^power" { print $3; exit }'); continue ;; esac
+              case $k in power|powerf|powern) q2=power2; [ $k = power ] || q2=$k; N=$v-$k-$(echo $a | tr -dc a-z0-9)-$i; for q in power1 $q2; do ONCE=1 TMO=300 sh lfs-img/run.sh $N $mb $q $a < /dev/null 2>&1 | tee -a res/log; mb=0; done; rm -f res/$N.img; mb=$(echo "$l" | tr ';' '\n' | awk -F: '$1 ~ "^power" { print $3; exit }'); continue ;; esac
               case $k in +*) ONCE=1 sh lfs-img/run.sh $v-${k#+}-$(echo $a | tr -dc a-z0-9)-$i $mb ${k#+} $a < /dev/null 2>&1 | tee -a res/log; continue ;; esac
               ONCE=1 sh lfs-img/run.sh $v-$k-$(echo $a | tr -dc a-z0-9)-$i $mb pr:$k $a < /dev/null 2>&1 | tee -a res/log
               case $k in coal) python3 lfs-img/finfo.py res/$v-$k-$(echo $a | tr -dc a-z0-9)-$i.img | sed "s/^/$v $a| /" | tee -a res/log ;; esac; done; done; done
