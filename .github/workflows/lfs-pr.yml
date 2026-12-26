@@ -66,9 +66,9 @@ jobs:
           for s in base rescue etc; do curl --retry 8 --retry-all-errors -sSfL $SETS/sets/$s.tar.xz | sudo tar -xJpf - -C root; done
           mkdir $HOME/sys; for s in base comp; do curl --retry 8 -sSfL https://cdn.netbsd.org/pub/NetBSD/NetBSD-11.1/amd64/binary/sets/$s.tar.xz | tar -xJf - -C $HOME/sys ./usr/include ./usr/lib ./lib 2>/dev/null || :; done
           ls $HOME/sys/usr/include | head -3; rm -f $HOME/sys/usr/include/ufs/lfs/lfs.h; curl -sSfL https://raw.githubusercontent.com/NetBSD/src/trunk/sys/ufs/lfs/lfs.h -o $HOME/sys/usr/include/ufs/lfs/lfs.h
-          for p in segs rewr; do $HOME/tools/bin/x86_64--netbsd-gcc --sysroot=$HOME/sys -Wall -static -o kern/$p lfs-img/pr/$p.c || [ "${{ inputs.rel }}" = 11 ]; done
+          for p in segs rewr rewrite; do $HOME/tools/bin/x86_64--netbsd-gcc --sysroot=$HOME/sys -Wall -static -o kern/$p lfs-img/pr/$p.c || [ "${{ inputs.rel }}" = 11 ]; done
           sudo mkdir root/k; curl --retry 8 -sSfL https://cdn.netbsd.org/pub/NetBSD/NetBSD-11.1/amd64/binary/sets/base.tar.xz | tar -xJOf - ./libexec/lfs_cleanerd > cl; sudo install -m 555 cl root/k/lfs_cleanerd.11
-          for p in markvbad syncw fsyncw fsyncif coal segs rewr; do [ ! -f kern/$p ] || sudo install -m 555 kern/$p root/k/; done; sudo cp -R lfs-img root/lfs-img; sudo cp lfs-img/rc root/etc/rc
+          for p in markvbad syncw fsyncw fsyncif coal segs rewr rewrite; do [ ! -f kern/$p ] || sudo install -m 555 kern/$p root/k/; done; sudo cp -R lfs-img root/lfs-img; sudo cp lfs-img/rc root/etc/rc
           truncate -s 2500M root.raw; sudo mke2fs -q -t ext2 -O none,filetype,sparse_super -I 128 -b 4096 -d root -F root.raw; sudo chmod 666 root.raw
       - name: 試験
         run: |
