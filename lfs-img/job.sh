@@ -101,6 +101,10 @@ powck() {	# sync した時の中身か。違う物は名前と、中身の頭を
 		else c=$(dd if=/mnt/s$i bs=8k 2>/dev/null | tr -d '\0' | head -c 40 | tr -dc '0-9a-zA-Z'); [ "$c" = $i ] || { bad=$((bad + 1)); say power $1 "s$i has '$c'" $(ls -li /mnt/s$i 2>&1); }; fi
 	done; say power $1 $bad wrong
 }
+if [ $K = powerf ]; then	# 同じ物を、fsck してから mount する
+	fsck_lfs -y -f $R > $O/fsck 2>&1; say power fsck -y $?; fsck_lfs -n -f $R > $O/fsck 2>&1; say power fsck again $?
+	mount -t lfs $B /mnt; r=$?; say power mount after fsck $r; [ $r = 0 ] || exit 1; powck fsck; umount /mnt; exit 0
+fi
 if [ $K = power2 ]; then	# その volume を fsck しないで mount し、確かめ、書いて、fsck する
 	for s in "" $FSCKOPT; do fsck_lfs -n -f $s $R > $O/fsck 2>&1; say power fsck $s before $?; grep -vE '^\*\*|^$|^FIX' $O/fsck | head -8; done
 	mount -t lfs -r $B /mnt; r=$?; say power mount -r $r; [ $r != 0 ] || { powck ro; umount /mnt; }
