@@ -95,11 +95,18 @@ if [ $K = power1 ]; then	# cleaner が動いている間に電源を落とす。
 	sleep $(($(date +%s) % 7 + 1)); sysctl vfs.lfs.stats.segs_reclaimed
 	echo "T CRASHNOW"; sleep 600
 fi
+powck() {	# sync した時の中身か。違う物は名前と、中身の頭を出す
+	bad=0; for i in $(jot 4000); do
+		if [ $((i % 4)) != 0 ]; then [ ! -e /mnt/s$i ] || { bad=$((bad + 1)); say power $1 s$i is back; }
+		else c=$(dd if=/mnt/s$i bs=8k 2>/dev/null | tr -d '\0' | head -c 40 | tr -dc '0-9a-zA-Z'); [ "$c" = $i ] || { bad=$((bad + 1)); say power $1 "s$i has '$c'" $(ls -li /mnt/s$i 2>&1); }; fi
+	done; say power $1 $bad wrong
+}
 if [ $K = power2 ]; then	# その volume を fsck しないで mount し、確かめ、書いて、fsck する
-	mount -t lfs $B /mnt; r=$?; say power mount again $r; [ $r = 0 ] || exit 1; bad=0
-	for i in $(jot 4000); do if [ $((i % 4)) = 0 ]; then [ "$(dd if=/mnt/s$i bs=8k 2>/dev/null | tr -d '\0')" = $i ] || bad=$((bad + 1)); else [ ! -e /mnt/s$i ] || bad=$((bad + 1)); fi; done; say power $bad wrong
+	for s in "" $FSCKOPT; do fsck_lfs -n -f $s $R > $O/fsck 2>&1; say power fsck $s before $?; grep -vE '^\*\*|^$|^FIX' $O/fsck | head -8; done
+	mount -t lfs -r $B /mnt; r=$?; say power mount -r $r; [ $r != 0 ] || { powck ro; umount /mnt; }
+	mount -t lfs $B /mnt; r=$?; say power mount again $r; [ $r = 0 ] || exit 1; powck rw
 	for i in $(jot 5); do dd if=/dev/zero of=/mnt/z$i bs=64k count=16 2>/dev/null; done; sync; umount /mnt; say power umount $?
-	fsck_lfs -n -f $R > $O/fsck 2>&1; say power fsck exit $?; grep -vE '^\*\*|^$' $O/fsck | head -8; exit 0
+	fsck_lfs -n -f $R > $O/fsck 2>&1; say power fsck exit $?; grep -vE '^\*\*|^$|^FIX' $O/fsck | head -8; exit 0
 fi
 [ $K = rtn ] && { MNTOPT="-o -n"; rt; }
 [ $K = rt ] && rt
