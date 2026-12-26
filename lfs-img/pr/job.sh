@@ -9,6 +9,7 @@ df -k /mnt | tail -1; sysctl vfs.lfs.stats 2>/dev/null | grep -E 'segs_reclaimed
 # 後始末で止まったら、誰がどこで寝ているかを出す
 ( sleep 60; echo "T stuck after $K"; ps -axlww | grep -vE ' \[system\]|DK '
   for q in $(ps -axo pid,ppid,command | awk '/syncw|umount|lfs_clean|cksum|sync$/ && !/awk/ {print $1}'); do echo "T bt $q"; echo "bt/t 0t$q" | timeout 20 crash; done
+  for a in $(echo ps | timeout 20 crash | grep -E 'lfs' | grep -oE 'ffff[0-9a-f]{12}'); do echo "T bt $a"; echo "bt/a $a" | timeout 20 crash; done
   dmesg | tail -5; echo CRASHNOW ) > /dev/console 2>&1 & W=$!
 (cd /mnt && find . -type f | sort | xargs cksum) > $O/sum1
 umount /mnt; say umount $?
