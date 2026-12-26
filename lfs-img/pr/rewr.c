@@ -1,6 +1,7 @@
 /*
  * rewr DIR SECONDS: rewrite all files in DIR with LFCNREWRITEFILE, over and
  * over.  rewr -l DIR TIMES: call it with an inode number that cannot be.
+ * rewr -s DIR TIMES: the same with a segment number for LFCNREWRITESEGS.
  */
 #include <sys/param.h>
 #include <sys/mount.h>
@@ -18,11 +19,13 @@
 #include <unistd.h>
 
 static ino_t inos[1024];
+static int segs[1024];
 
 int
 main(int argc, char **argv)
 {
 	struct lfs_inode_array ia;
+	struct lfs_segnum_array sa;
 	struct dirent *de;
 	time_t end;
 	DIR *d;
@@ -39,7 +42,13 @@ main(int argc, char **argv)
 			memset(&ia, 0, sizeof(ia));
 			ia.len = 1024;
 			ia.inodes = inos;
-			fails += fcntl(fd, LFCNREWRITEFILE, &ia) == -1;
+			memset(&sa, 0, sizeof(sa));
+			sa.len = 1024;
+			sa.segments = segs;
+			segs[1023] = -1;
+			fails += argv[1][1] == 's' ?
+			    fcntl(fd, LFCNREWRITESEGS, &sa) == -1 :
+			    fcntl(fd, LFCNREWRITEFILE, &ia) == -1;
 		}
 		printf("%d calls failed\n", fails);
 		return 0;
