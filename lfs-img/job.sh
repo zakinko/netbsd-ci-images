@@ -125,6 +125,13 @@ fullmk)	# 満杯にしてから、inode の表も伸ばせなくなるまで作�
 	done
 	say made $i, $bad failed; sort $O/mk.err | sed 's/.*: //' | uniq -c
 	;;
+sparse)	# page より小さい穴の在る file と、その間の、後で消す file
+	for i in $(jot 150); do
+		p=0; while [ $p -lt 8 ]; do echo $i $p | dd of=/mnt/h$i bs=1024 seek=$((p * 4)) conv=sync,notrunc 2>> $O/sparse.err; p=$((p + 1)); done
+		dd if=/dev/zero of=/mnt/f$i bs=8k count=5 2>> $O/sparse.err
+	done
+	sync; ls -ls /mnt | head -4
+	;;
 big)	# 32 bit に収まらない大きさ。中身は末尾と継ぎ目だけ
 	for g in 2 4 5 30 ${BIGG:-}; do
 		echo "around $g GB" | dd of=/mnt/g$g bs=1 seek=$((g * 1073741824 - 7)) conv=notrunc 2>> $O/content.err; say big $g $?

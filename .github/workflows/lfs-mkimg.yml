@@ -4,7 +4,7 @@ name: NetBSD の LFS の image を作る
 on:
   workflow_dispatch:
     inputs:
-      only: { description: 'amd64 / sparc / extra / all', default: all }
+      only: { description: 'amd64 / sparc / extra / sparse / all', default: all }
       ref_run: { description: '一覧だけ取り直す run の番号 (amd64)', default: '' }
 concurrency: { group: "lfs-mkimg-${{ inputs.only }}-${{ inputs.ref_run }}", cancel-in-progress: true }
 jobs:
@@ -40,7 +40,7 @@ jobs:
           done
           wc res/*.ref/list
       - name: image
-        if: inputs.ref_run == '' && inputs.only != 'extra'
+        if: inputs.ref_run == '' && inputs.only != 'extra' && inputs.only != 'sparse'
         run: |
           r() { sh lfs-img/run.sh "$@" 2>&1 | tee -a res/log; }
           r l32 128 plain -w 32
@@ -57,6 +57,13 @@ jobs:
           r l32v1 64 plain -w 32 -v 1
           r l32f16 128 plain -w 32 -b 65536 -f 16384
           ls -ls res; gzip -1 res/*.img
+      - name: 穴の在る image
+        if: inputs.only == 'sparse'
+        run: |
+          r() { sh lfs-img/run.sh "$@" 2>&1 | tee -a res/log; }
+          r h32 48 sparse -w 32 -b 512 -f 512 -B 131072
+          r h64 48 sparse -w 64 -b 512 -f 512 -B 131072
+          gzip -1 res/*.img
       - name: 追加の image
         if: inputs.only == 'extra'
         run: |
