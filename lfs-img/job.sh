@@ -87,6 +87,15 @@ if [ $K = nofsck ]; then	# 電源の落ちた後の volume を fsck しないで
 	fsck_lfs -n -f $R > $O/fsck 2>&1; say fsck exit $?; grep -vE '^\*\*|^$' $O/fsck | head -8
 	mount -t lfs -r $B /mnt; say mount again $?; sh $HERE/list.sh /mnt > $O/list2 2>&1; cmp $O/list1 $O/list2 && say same after; exit 0
 fi
+if [ $K = busy1 ]; then	# directory を読む者の横で、作っては sync し、電源を落とす
+	newfs_lfs -F "$@" $R > $O/newfs 2>&1; mount -t lfs $B /mnt; mkdir /mnt/d; for i in $(jot 3000); do : > /mnt/d/f$i; done; sync
+	for j in 1 2 3; do (while :; do find /mnt/d -name x$j; done) & done
+	(i=0; while :; do i=$((i + 1)); : > /mnt/d/n$i; sync; echo "T busy synced $i"; done) &
+	sleep 25; echo "T CRASHNOW"; sleep 600
+fi
+if [ $K = busy2 ]; then
+	mount -t lfs -r $B /mnt; m=$(ls /mnt/d | sed -n 's/^n//p' | sort -n | tail -1); n=$(ls /mnt/d | grep -c '^n'); say busy last $m of $n; exit 0
+fi
 if [ $K = power1 ]; then	# cleaner が動いている間に電源を落とす。sync した物は残っていなければならない
 	newfs_lfs -F "$@" $R > $O/newfs 2>&1; mount -t lfs $B /mnt; say power mount $?
 	for i in $(jot 4000); do echo $i | dd of=/mnt/s$i bs=8k conv=sync 2>/dev/null; done; sync
