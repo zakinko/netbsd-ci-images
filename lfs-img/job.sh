@@ -87,6 +87,20 @@ if [ $K = nofsck ]; then	# 電源の落ちた後の volume を fsck しないで
 	fsck_lfs -n -f $R > $O/fsck 2>&1; say fsck exit $?; grep -vE '^\*\*|^$' $O/fsck | head -8
 	mount -t lfs -r $B /mnt; say mount again $?; sh $HERE/list.sh /mnt > $O/list2 2>&1; cmp $O/list1 $O/list2 && say same after; exit 0
 fi
+if [ $K = power1 ]; then	# cleaner が動いている間に電源を落とす。sync した物は残っていなければならない
+	newfs_lfs -F "$@" $R > $O/newfs 2>&1; mount -t lfs $B /mnt; say power mount $?
+	for i in $(jot 4000); do echo $i | dd of=/mnt/s$i bs=8k conv=sync 2>/dev/null; done; sync
+	for i in $(jot 4000); do [ $((i % 4)) = 0 ] || rm /mnt/s$i; done; sync; sync; say power synced
+	(while :; do for i in $(jot 9); do dd if=/dev/zero of=/mnt/b$i bs=64k count=16 2>/dev/null; mkdir /mnt/d$i; mv /mnt/b$i /mnt/d$i/b; done; rm -r /mnt/d*; done) &
+	sleep $(($(date +%s) % 7 + 1)); sysctl vfs.lfs.stats.segs_reclaimed
+	echo "T CRASHNOW"; sleep 600
+fi
+if [ $K = power2 ]; then	# その volume を fsck しないで mount し、確かめ、書いて、fsck する
+	mount -t lfs $B /mnt; r=$?; say power mount again $r; [ $r = 0 ] || exit 1; bad=0
+	for i in $(jot 4000); do if [ $((i % 4)) = 0 ]; then [ "$(dd if=/mnt/s$i bs=8k 2>/dev/null | tr -d '\0')" = $i ] || bad=$((bad + 1)); else [ ! -e /mnt/s$i ] || bad=$((bad + 1)); fi; done; say power $bad wrong
+	for i in $(jot 5); do dd if=/dev/zero of=/mnt/z$i bs=64k count=16 2>/dev/null; done; sync; umount /mnt; say power umount $?
+	fsck_lfs -n -f $R > $O/fsck 2>&1; say power fsck exit $?; grep -vE '^\*\*|^$' $O/fsck | head -8; exit 0
+fi
 [ $K = rtn ] && { MNTOPT="-o -n"; rt; }
 [ $K = rt ] && rt
 [ $K = rtv ] && { VERB=1; rt; }
