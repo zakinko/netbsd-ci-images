@@ -1,0 +1,7 @@
+include "arch/amd64/conf/GENERIC"
+makeoptions COPY_SYMTAB=1
+options FFS_EI
+options UFS_EXTATTR
+file-system LFS
+options LFS_QUOTA
+options LFS_EXTATTR

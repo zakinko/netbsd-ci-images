@@ -1,0 +1,55 @@
+--- sbin/fsck_ffs/pass1b.c
++++ sbin/fsck_ffs/pass1b.c
+@@ -39,6 +39,7 @@ __RCSID("$NetBSD: pass1b.c,v 1.24 2023/01/07 19:41:29 chs Exp $");
+ #endif /* not lint */
+ 
+ #include <sys/param.h>
++#include <sys/stat.h>
+ #include <sys/time.h>
+ 
+ #include <ufs/ufs/dinode.h>
+@@ -62,7 +63,6 @@ pass1b(void)
+ 	ino_t inumber;
+ 
+ 	memset(&idesc, 0, sizeof(struct inodesc));
+-	idesc.id_type = ADDR;
+ 	idesc.id_func = pass1bcheck;
+ 	duphead = duplist;
+ 	inumber = 0;
+@@ -86,6 +86,10 @@ pass1b(void)
+ 			idesc.id_number = inumber;
+ 			idesc.id_uid = iswap32(DIP(dp, uid));
+ 			idesc.id_gid = iswap32(DIP(dp, gid));
++			if (iswap32(DIP(dp, flags)) & SF_SNAPSHOT)
++				idesc.id_type = SNAP;
++			else
++				idesc.id_type = ADDR;
+ 			if (inoinfo(inumber)->ino_state != USTATE &&
+ 			    (ckinode(dp, &idesc) & STOP))
+ 				return;
+@@ -103,6 +107,11 @@ pass1bcheck(struct inodesc *idesc)
+ 	int nfrags, res = KEEPON;
+ 	daddr_t blkno = idesc->id_blkno;
+ 
++	/* In a snapshot these are marks, not blocks. See pass1check(). */
++	if (idesc->id_type == SNAP &&
++	    (blkno == BLK_NOCOPY || blkno == BLK_SNAP))
++		return (KEEPON);
++
+ 	for (nfrags = idesc->id_numfrags; nfrags > 0; blkno++, nfrags--) {
+ 		if (chkrange(blkno, 1))
+ 			res = SKIP;
+--- sbin/fsck_ffs/pass4.c
++++ sbin/fsck_ffs/pass4.c
+@@ -164,6 +164,11 @@ pass4check(struct inodesc *idesc)
+ 	daddr_t blkno = idesc->id_blkno;
+ 	struct cg *cgp = cgrp;
+ 
++	/* In a snapshot these are marks, not blocks. See pass1check(). */
++	if (idesc->id_type == SNAP &&
++	    (blkno == BLK_NOCOPY || blkno == BLK_SNAP))
++		return (KEEPON);
++
+ 	cg = dtog(sblock, blkno);
+ 	getblk(&cgblk, cgtod(sblock, cg), sblock->fs_cgsize);
+ 	memcpy(cgp, cgblk.b_un.b_cg, sblock->fs_cgsize);

@@ -1,0 +1,2 @@
+ldv k ldv BLKDEBUG=discard-eio.conf QUIET=300
+trunk k xenable BEFORE=1

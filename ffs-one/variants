@@ -1,0 +1,10 @@
+# name: diffs in this order, + for a kernel that also has no DIAGNOSTIC
+trunk+:
+expunge+: expunge
+mark: mark
+ldv: ld-virtio
+xstart: extattr-start
+xstop+: extattr-stop
+xenable: extattr-enable
+xss: extattr-start extattr-stop
+lfsx: lfs-extattr

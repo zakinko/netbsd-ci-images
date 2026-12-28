@@ -1,0 +1,11 @@
+# fn: what the tests share. BE is "-B be" for a big-endian file system. The disk is ld2
+D=/dev/ld2d; RD=/dev/rld2d; O=/var/shm/o
+say() { echo "R $*"; }
+nf() { newfs -I $BE "$@" $RD > $O 2>&1 || { say "newfs failed: $(tail -1 $O)"; exit 1; }; say "newfs $BE $*"; }
+mt() { mount -t ffs "$@" $D /mnt > $O 2>&1; r=$?; say "mount $* exit $r $(tail -1 $O)"; return $r; }
+um() { umount "$@" /mnt > $O 2>&1; r=$?; say "umount $* exit $r $(tail -1 $O)"; return $r; }
+fs() { /v/fsck_ffs "$@" $RD > $O 2>&1; r=$?; say "fsck_ffs $* exit $r"; grep -vE '^\*\* (Last|Phase|/dev)|^$|FILE SYSTEM CLEAN' $O | sed 's/^/   /'; return $r; }
+fc() { fssconfig -c $1 /mnt $2 > $O 2>&1; r=$?; say "snapshot $2 exit $r $(head -1 $O)"; fssconfig -u $1; return $r; }
+ins() { fssconfig fss3 /mnt $1; mount -t ffs -r /dev/fss3 /snap; say "in $1: $2 $(cksum < /snap/$2)"; umount /snap; fssconfig -u fss3; }
+put() { mkdir -p /mnt/$1; j=0; while [ $j -lt $2 ]; do echo "$1 $j" > /mnt/$1/$j; j=$((j + 1)); done; }
+old() { mkdir -p /w; mount -t tmpfs tmpfs /w; cp /v/bin/* /w; cd /w; cp /v/fsck_ffs /sbin/; }	# for the tests that use a vnd in /w

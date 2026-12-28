@@ -1,0 +1,8 @@
+#!/bin/sh
+# /etc/rc: runs the commands at the start of the second disk
+PATH=/sbin:/bin:/usr/sbin:/usr/bin:/v/bin; export PATH HOME=/ TERM=vt100
+mount -t ext2fs -u -o rw /dev/ld0d /; mount -t tmpfs tmpfs /var/shm; mkdir -p /mnt /snap
+(cd /dev; for i in 1 2 3; do [ -c rld${i}d ] || sh MAKEDEV ld$i; done; sh MAKEDEV fss vnd0) > /dev/null 2>&1
+sysctl -qw ddb.fromconsole=1 ddb.onpanic=1 ddb.lines=0; uname -v
+dd if=/dev/rld1d bs=64k count=1 2> /dev/null | tr -d '\000' > /var/shm/c; cd /var/shm; . /var/shm/c
+echo "R END"; sync; reboot -n
