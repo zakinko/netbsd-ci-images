@@ -1,23 +1,6 @@
-discard k discard BIG=1
-all k discard
-trunk k discardcc
-discard k discardcc
-lastblk k lastblk
-lastblk k lastblk BIG=1
-all k lastblk
-trunk k full U=1 L=nolog C=1
-trunk k full U=1 L=log C=1
-trunk k full
-trunk k fullboot
-prefull k full U=2 L=nolog C=1
-full k full
-full k full C=1
-full k full C=1 BIG=1
-all k full C=1
-full k fullboot
-full k fullboot L=log
-full k fullload
-all k fullload
-trunk k mtime
-log k mtime
-log k atf DIRS=fs/vfs
+trunk k discard N=6 L=log
+trunk g discard N=6 L=log
+discard k discard N=6 L=log
+discard g discard N=6 L=log
+trunk k discard N=2 L=nolog
+discard k discard N=2 L=nolog
