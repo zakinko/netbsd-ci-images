@@ -1,0 +1,47 @@
+name: box
+
+# 暗号化した物を動かし、出た物も暗号化して返す。中身と使い方は box/box.py。
+on:
+  workflow_dispatch:
+    inputs:
+      n: { description: 'numbers, as a JSON list', default: '[1]' }
+      first: { description: 'number 0 before them', type: boolean, default: false }
+      minutes: { description: 'for each', default: '60' }
+
+permissions:
+  contents: read
+
+jobs:
+  zero:
+    if: inputs.first
+    name: '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps: &steps
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - if: inputs.first && matrix.n
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: s, path: s }
+      - env:
+          K: ${{ secrets.BOX_KEY }}
+          N: ${{ matrix.n || 0 }}
+          M: ${{ inputs.minutes }}
+        run: printf %s "$K" | env -u K python3 -I box/box.py run "$GITHUB_REF_NAME" "$N" "$M"
+      - if: always() && !matrix.n
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: s, path: share/r, retention-days: 1, compression-level: 0, if-no-files-found: ignore }
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: 'r-${{ matrix.n || 0 }}', path: sealed/r, retention-days: 5, compression-level: 0, if-no-files-found: ignore }
+
+  each:
+    needs: zero
+    if: ${{ !cancelled() && needs.zero.result != 'failure' }}
+    name: ${{ matrix.n }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix: { n: '${{ fromJSON(inputs.n) }}' }
+    steps: *steps
