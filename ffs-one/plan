@@ -1,4 +1,25 @@
-trunk k fullapp L=nolog
-trunk k fullapp L=log
-prefull k fullapp
+trunk k fullnew
+trunk k fullnew L=nolog C=1
+prefull k fullnew
+prefull k fullnew C=1
+full k fullnew
+full k fullnew C=1
+full k fullnew BIG=1
 full k fullapp
+full k fullino
+full k fullino S=1
+full k fullwr
+full k fullwr SY=oflag=sync
+full k full
+full k full C=1
+full g full C=1
+full k full C=1 BIG=1
+full k fullboot
+full k fullboot L=log
+full k fullload
+full k atf DIRS=fs/ffs,fs/vfs
+all k discard
+all k lastblk
+all k full C=1
+all k fullnew
+all k fullload

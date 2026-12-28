@@ -210,16 +210,56 @@
  void	ffs_blkfree_snap(struct fs *, struct vnode *, daddr_t, long, ino_t);
 --- sys/ufs/ffs/ffs_inode.c
 +++ sys/ufs/ffs/ffs_inode.c
-@@ -94,7 +94,7 @@ __KERNEL_RCSID(0, "$NetBSD: ffs_inode.c,v 1.133 2026/12/10 21:24:29 christos Exp
+@@ -94,7 +94,36 @@ __KERNEL_RCSID(0, "$NetBSD: ffs_inode.c,v 1.133 2026/12/10 21:24:29 christos Exp
  #include <ufs/ffs/ffs_extern.h>
  
  static int ffs_indirtrunc(struct inode *, daddr_t, daddr_t, daddr_t, int,
 -			  int, int64_t *);
 +			  int, bool, int64_t *);
++
++/*
++ * Has an unlinked inode never been written to the disk?  Then nothing there
++ * points to its blocks, and it can be freed without being written.
++ */
++static bool
++ffs_unwritten(struct inode *ip)
++{
++	struct fs *fs = ip->i_fs;
++	struct buf *bp;
++	bool unwritten;
++	char *cp;
++
++	if (ip->i_nlink > 0 || bread(ip->i_devvp,
++	    FFS_FSBTODB(fs, ino_to_fsba(fs, ip->i_number)),
++	    (int)fs->fs_bsize, 0, &bp) != 0)
++		return false;
++
++	cp = bp->b_data;
++	if (fs->fs_magic == FS_UFS1_MAGIC) {
++		cp += ino_to_fsbo(fs, ip->i_number) * DINODE1_SIZE;
++		unwritten = ((struct ufs1_dinode *)cp)->di_mode == 0;
++	} else {
++		cp += ino_to_fsbo(fs, ip->i_number) * DINODE2_SIZE;
++		unwritten = ((struct ufs2_dinode *)cp)->di_mode == 0;
++	}
++	brelse(bp, 0);
++	return unwritten;
++}
  
  /*
   * Update the access, modified, and inode change times as specified
-@@ -244,6 +244,23 @@ ffs_truncate(struct vnode *ovp, off_t length, int ioflag, kauth_cred_t cred)
+@@ -151,6 +180,10 @@ ffs_update(struct vnode *vp, const struct timespec *acc,
+ 		      FFS_FSBTODB(fs, ino_to_fsba(fs, ip->i_number)),
+ 		      (int)fs->fs_bsize, B_MODIFY, &bp);
+ 	if (error) {
++		if (ffs_unwritten(ip)) {
++			ip->i_flag &= ~(IN_MODIFIED | IN_ACCESSED);
++			return (0);
++		}
+ 		return (error);
+ 	}
+ 	ip->i_flag &= ~(IN_MODIFIED | IN_ACCESSED);
+@@ -244,6 +277,24 @@ ffs_truncate(struct vnode *ovp, off_t length, int ioflag, kauth_cred_t cred)
  		ioflag |= IO_NORMAL;
  
  	fs = oip->i_fs;
@@ -235,15 +275,16 @@
 +		error = bread(oip->i_devvp,
 +		    FFS_FSBTODB(fs, ino_to_fsba(fs, oip->i_number)),
 +		    (int)fs->fs_bsize, B_MODIFY, &bp);
-+		if (error)
++		if (error == 0)
++			brelse(bp, 0);
++		else if (!ffs_unwritten(oip))
 +			return error;
-+		brelse(bp, 0);
 +	}
 +
  #define i_din2 i_din.ffs2_din
  	extblocks = 0;
  	datablocks = DIP(oip, blocks);
-@@ -491,7 +508,7 @@ ffs_truncate(struct vnode *ovp, off_t length, int ioflag, kauth_cred_t cred)
+@@ -491,7 +542,7 @@ ffs_truncate(struct vnode *ovp, off_t length, int ioflag, kauth_cred_t cred)
  			    
  			error = ffs_indirtrunc(oip, indir_lbn[level],
  			    FFS_FSBTODB(fs, bn), lastiblock[level], level,
@@ -252,7 +293,7 @@
  			if (error) {
  				if (dcookie) {
  					UFS_WAPBL_UNREGISTER_DEALLOCATION(
-@@ -595,7 +612,7 @@ out:
+@@ -595,7 +646,7 @@ out:
  	 * Set length back to old size if deallocation failed. Some indirect
  	 * blocks were deallocated creating a hole, but that is okay.
  	 */
@@ -261,7 +302,7 @@
  		if (!allerror)
  			allerror = error;
  		length = osize;
-@@ -618,6 +635,133 @@ out:
+@@ -618,6 +669,133 @@ out:
  	return (allerror);
  }
  
@@ -395,7 +436,7 @@
  /*
   * Release blocks associated with the inode ip and stored in the indirect
   * block bn.  Blocks are free'd in LIFO order up to (but not including)
-@@ -625,18 +769,20 @@ out:
+@@ -625,18 +803,20 @@ out:
   * and recursive calls to indirtrunc must be used to cleanse other indirect
   * blocks.
   *
@@ -418,7 +459,7 @@
  	daddr_t nb, nlbn, last;
  	char *copy = NULL;
  	int64_t factor;
-@@ -644,6 +790,7 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
+@@ -644,6 +824,7 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
  	int error = 0, allerror = 0;
  	const int needswap = UFS_FSNEEDSWAP(fs);
  	const int wapbl = (ip->i_ump->um_mountp->mnt_wapbl != NULL);
@@ -426,7 +467,7 @@
  	void *dcookie;
  
  #define RBAP(ip, i) (((ip)->i_ump->um_fstype == UFS1) ? \
-@@ -672,35 +819,31 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
+@@ -672,35 +853,31 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
  	 * Get buffer of block pointers, zero those entries corresponding
  	 * to blocks to be free'd, and update on disk copy first.  Since
  	 * double(triple) indirect before single(double) indirect, calls
@@ -483,7 +524,7 @@
  	}
  
  	/*
-@@ -740,10 +883,16 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
+@@ -740,10 +917,16 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
  
  		if ((ip->i_ump->um_mountp->mnt_wapbl) &&
  		    ((level > SINGLE) || (ITOV(ip)->v_type != VREG))) {
@@ -504,7 +545,7 @@
  			if (error)
  				goto out;
  		} else {
-@@ -752,7 +901,7 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
+@@ -752,7 +935,7 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
  			 * block of pointers.  For a scattered file that
  			 * can be another one each time.
  			 */
@@ -513,7 +554,7 @@
  				error = UFS_WAPBL_CHECK_SPACE(
  				    ip->i_ump->um_mountp, fs->fs_bsize);
  				if (error)
-@@ -764,7 +913,7 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
+@@ -764,7 +947,7 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
  		if (level > SINGLE) {
  			error = ffs_indirtrunc(ip, nlbn, FFS_FSBTODB(fs, nb),
  					       (daddr_t)-1, level - 1, ioflag,
@@ -522,7 +563,7 @@
  			if (error) {
  				if (dcookie) {
  					UFS_WAPBL_UNREGISTER_DEALLOCATION(
-@@ -780,6 +929,7 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
+@@ -780,6 +963,7 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
  			    ip->i_number);
  
  		BAP_ASSIGN(ip, i, 0);
@@ -530,7 +571,7 @@
  		*countp += nblocks;
  	}
  
-@@ -791,7 +941,8 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
+@@ -791,7 +975,8 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
  		nb = RBAP(ip, i);
  		if (nb != 0) {
  			error = ffs_indirtrunc(ip, nlbn, FFS_FSBTODB(fs, nb),
@@ -540,7 +581,7 @@
  			if (error)
  				goto out;
  		}
-@@ -806,11 +957,22 @@ out:
+@@ -806,11 +991,22 @@ out:
   	} else if (lastbn < 0 && error == 0) {
  		/* all freed, release without writing back */
  		brelse(bp, BC_INVAL);
@@ -616,7 +657,6 @@
 +			ip->i_mode = 0;
 +			ip->i_omode = mode;
 +			DIP_ASSIGN(ip, mode, 0);
-+			ip->i_flag |= IN_CHANGE | IN_UPDATE;
 +			/*
 +			 * Defer final inode free and update to ufs_reclaim().
 +			 */
@@ -627,14 +667,14 @@
 -		ip->i_mode = 0;
 -		ip->i_omode = mode;
 -		DIP_ASSIGN(ip, mode, 0);
--		ip->i_flag |= IN_CHANGE | IN_UPDATE;
+ 		ip->i_flag |= IN_CHANGE | IN_UPDATE;
 -		/*
 -		 * Defer final inode free and update to ufs_reclaim().
 -		 */
  	}
  
  	if (ip->i_flag & (IN_CHANGE | IN_UPDATE | IN_MODIFIED)) {
-@@ -140,7 +138,24 @@ ufs_inactive(void *v)
+@@ -140,7 +138,25 @@ ufs_inactive(void *v)
  			}
  			wapbl_locked = true;
  		}
@@ -650,7 +690,8 @@
 +				ip->i_omode = 0;
 +				DIP_ASSIGN(ip, mode, mode);
 +			}
-+			ip->i_flag &= ~(IN_CHANGE | IN_UPDATE | IN_MODIFIED);
++			ip->i_flag &= ~(IN_ACCESS | IN_CHANGE | IN_UPDATE |
++			    IN_MODIFY | IN_MODIFIED | IN_ACCESSED);
 +			allerror = error;
 +		}
 +#if defined(QUOTA) || defined(QUOTA2)
