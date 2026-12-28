@@ -1,9 +1,2 @@
-trunk k fullwr
-prefull k fullwr
-full k fullwr
-trunk k fullino
-trunk k fullino S=1
-prefull k fullino
-prefull k fullino S=1
-full k fullino
-full k fullino S=1
+trunk k mtime QUIET=600
+log k mtime QUIET=600
