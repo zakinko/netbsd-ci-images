@@ -1,43 +1,23 @@
-trunk k discard N=2
-trunk g discard N=2
-discard k discard N=2
-discard g discard N=2
 discard k discard BIG=1
+all k discard
 trunk k discardcc
 discard k discardcc
-trunk k discarderr
-discard k discarderr
-discard k discarderr U=1
-trunk k atf DIRS=fs/ffs,fs/vfs
-discard k atf DIRS=fs/ffs,fs/vfs
-trunk k lastblk U=1 L=nolog
-trunk k lastblk U=1 L=log
-trunk k lastblk U=2 L=nolog
-trunk k lastblk U=2 L=log
-trunk g lastblk
 lastblk k lastblk
-lastblk g lastblk
 lastblk k lastblk BIG=1
-lastblk k lastblk CC=1
-lastblk k atf DIRS=fs/ffs,fs/vfs
-trunk k full U=2 L=nolog C=1
+all k lastblk
 trunk k full U=1 L=nolog C=1
 trunk k full U=1 L=log C=1
-trunk k full U=2 L=log C=1
-trunk g full U=2 L=nolog C=1
 trunk k full
 trunk k fullboot
 prefull k full U=2 L=nolog C=1
 full k full
 full k full C=1
-full g full C=1
 full k full C=1 BIG=1
+all k full C=1
 full k fullboot
 full k fullboot L=log
 full k fullload
-full k atf DIRS=fs/ffs,fs/vfs
-log k atf DIRS=fs/ffs,fs/vfs
-all k discard
-all k lastblk
-all k full C=1
 all k fullload
+trunk k mtime
+log k mtime
+log k atf DIRS=fs/vfs

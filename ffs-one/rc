@@ -4,5 +4,8 @@ PATH=/sbin:/bin:/usr/sbin:/usr/bin:/v/bin; export PATH HOME=/ TERM=vt100
 mount -t ext2fs -u -o rw /dev/ld0d /; mount -t tmpfs tmpfs /var/shm; mkdir -p /mnt /snap
 (cd /dev; for i in 1 2 3; do [ -c rld${i}d ] || sh MAKEDEV ld$i; done; sh MAKEDEV fss vnd0) > /dev/null 2>&1
 sysctl -qw ddb.fromconsole=1 ddb.onpanic=1 ddb.lines=0; uname -v
-dd if=/dev/rld1d bs=64k count=1 2> /dev/null | tr -d '\000' > /var/shm/c; cd /var/shm; . /var/shm/c
+dd if=/dev/rld1d bs=64k count=1 2> /dev/null | tr -d '\000' > /var/shm/c; cd /var/shm
+# thousands of kernel messages to the tty of the console stop the kernel ("softints stuck", in com(4)), so log(9) goes to a file, and the
+# commands get a pty for uprintf(9). printf(9) and panic(9) still come to the console
+cat /dev/klog > /var/shm/klog & SHELL=/bin/sh script -q -c '. /var/shm/c' /dev/null | grep --line-buffered -v 'write failed, file system is full'
 echo "R END"; sync; reboot -n
