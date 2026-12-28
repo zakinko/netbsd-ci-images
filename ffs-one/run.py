@@ -40,6 +40,8 @@ def boot(text, n):
                            'format=raw,file=%s,throttling.iops-total=%s' % (
                                'nbd+unix:///?socket=nbd.s' if os.path.exists('nbd.s') else 'd.img', env.get('IOPS', '1000000')), disc)):
         a += ['-drive', f'if=none,id=k{i},{d}', '-device', f'virtio-blk-pci,drive=k{i}']
+    if env.get('BLKDEBUG'):
+        a += ['-trace', 'virtio_blk_req_complete', '-D', 'q.log']
     q = subprocess.Popen(a, stdin=subprocess.DEVNULL)
     s = socket.socket(socket.AF_UNIX)
     for _ in range(100):
@@ -108,6 +110,11 @@ def boot(text, n):
             ask(f'bt/t 0t{p}')
     q.kill()
     q.wait()
+    if env.get('BLKDEBUG'):
+        # the status of the requests as the device returned it: 0 is OK, 1 is VIRTIO_BLK_S_IOERR
+        st = re.findall(r'virtio_blk_req_complete .*?(vdev \S+) .*status (\d+)', open('q.log', errors='replace').read())
+        for d in sorted(set(st)):
+            out.write(b'\n=== host: %s returned status %s %d times ===' % (d[0].encode(), d[1].encode(), st.count(d)))
     out.write(b'\n=== boot %d: %s ===\n' % (n, how.encode()))
     return how
 
