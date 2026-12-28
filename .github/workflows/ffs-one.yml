@@ -1,0 +1,58 @@
+name: NetBSD の ffs の直しを一つずつ確かめる (ffs-one)
+# branch ffs-one の ffs-one/plan を変えて push すると走る。variant ごとに kernel を建て (cache する)、plan の一行を一つの VM で試す。
+on:
+  push:
+    branches: [ffs-one]
+    paths: ['ffs-one/plan']
+permissions: { contents: read }
+env: { TOOLS: 'netbsd-tools-gcc-amd64-ck-b272467e2d987ddace97a4ac0fdd2d3c9ff529d7' }
+jobs:
+  setup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs: { build: '${{ steps.s.outputs.build }}', test: '${{ steps.s.outputs.test }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - { id: s, run: python3 ffs-one/setup.py }
+  build:
+    needs: setup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy: { fail-fast: false, matrix: { b: '${{ fromJSON(needs.setup.outputs.build) }}' } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: c
+        with: { path: out, key: 'ffs-one-${{ matrix.b.v }}-${{ matrix.b.key }}' }
+      - uses: actions/cache/restore@v4
+        if: steps.c.outputs.cache-hit != 'true'
+        with: { path: ~/tools, key: '${{ env.TOOLS }}', fail-on-cache-miss: true }
+      - if: steps.c.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get -q update > /dev/null; sudo apt-get -qy install zlib1g-dev > /dev/null; sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          R=$(cut -d' ' -f1 ffs-one/base); mkdir $HOME/src; cd $HOME/src; git init -q; git remote add origin https://github.com/NetBSD/src.git
+          git fetch -q --depth=1 origin $R; git checkout -q FETCH_HEAD; git log -1 --format='%H %ci' | tee $HOME/rev
+          C='curl --retry 8 --retry-all-errors --retry-delay 30 -fsSL'; U=https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD; mkdir -p $HOME/dest $GITHUB_WORKSPACE/out
+          for S in $($C $U/ | grep -oE '20[0-9]{12}Z' | sort -ur); do curl -fsI $U/$S/amd64/binary/sets/tests.tar.xz > /dev/null 2>&1 && break; done; echo $S
+          for s in base comp; do $C $U/$S/amd64/binary/sets/$s.tar.xz | tar -xJf - -C $HOME/dest; done; chmod -R u+w $HOME/dest/usr/include
+          cd $GITHUB_WORKSPACE; sh ffs-one/build.sh ${{ matrix.b.v }}; echo $S > out/snap; cp $HOME/rev out/rev
+      - run: cat out/warnings || true
+      - uses: actions/upload-artifact@v4
+        with: { name: 'warnings-${{ matrix.b.v }}', path: out/warnings, if-no-files-found: ignore, retention-days: 30 }
+  test:
+    needs: [setup, build]
+    if: ${{ !cancelled() && needs.setup.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy: { fail-fast: false, matrix: { p: '${{ fromJSON(needs.setup.outputs.test) }}' } }
+    name: '${{ matrix.p.v }}.${{ matrix.p.k }} ${{ matrix.p.t }} ${{ matrix.p.x }}'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with: { path: out, key: 'ffs-one-${{ matrix.p.v }}-${{ matrix.p.key }}', fail-on-cache-miss: true }
+      - run: |
+          mv out in; sudo apt-get -q update > /dev/null; sudo apt-get -qy install qemu-system-x86 qemu-utils e2fsprogs > /dev/null; sudo chmod 666 /dev/kvm
+          sh ffs-one/test.sh ${{ matrix.p.v }} ${{ matrix.p.k }} ${{ matrix.p.t }} ${{ matrix.p.x }}; echo "N=$(ls res | head -1)" >> $GITHUB_ENV
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: '${{ env.N }}', path: res, retention-days: 30 }
