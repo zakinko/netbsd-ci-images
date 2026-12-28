@@ -1,2 +1,6 @@
-trunk k mtime QUIET=600
-log k mtime QUIET=600
+trunk k fullwr
+prefull k fullwr
+full k fullwr
+trunk k fullwr SY=oflag=sync
+prefull k fullwr SY=oflag=sync
+full k fullwr SY=oflag=sync
