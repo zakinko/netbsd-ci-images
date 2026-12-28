@@ -8,3 +8,9 @@ xstop+: extattr-stop
 xenable: extattr-enable
 xss: extattr-start extattr-stop
 lfsx: lfs-extattr
+discard+: discard
+lastblk+: lastblk
+log: log-1 log-2 log-3 log-4
+prefull: expunge discard log-1 log-2 log-3 log-4
+full+: expunge discard log-1 log-2 log-3 log-4 full
+all+: discard lastblk expunge log-1 log-2 log-3 log-4 full

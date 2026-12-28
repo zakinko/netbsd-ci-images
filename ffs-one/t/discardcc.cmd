@@ -1,0 +1,4 @@
+# discardcc.cmd: four processes make and remove small files in their own directories when a snapshot has used up the space
+for u in 1 2; do say "==== UFS$u"; nf -O$u -s 64m; mt -o log; for k in 1 2 3 4; do mkdir /mnt/w$k; i=0; while [ $i -lt 100 ]; do echo x > /mnt/w$k/$i; i=$((i + 1)); done; done; sync; sync; fc fss0 /mnt/s0
+for k in 1 2 3 4; do : > /mnt/w$k/keep; rm /mnt/w$k/0; done; sync; sync; sleep 1; dd if=/dev/zero of=/mnt/fill bs=8k 2> /dev/null; dd if=/dev/zero of=/mnt/fill2 bs=512 2> /dev/null; sync; sync; sleep 1
+for k in 1 2 3 4; do (i=1 made=0; while [ $i -lt 100 ]; do ln /mnt/w$k/keep /mnt/w$k/l$i 2> /dev/null && made=$((made + 1)); rm -f /mnt/w$k/$i 2> /dev/null; [ $((i % 10)) != 0 ] || sync; i=$((i + 1)); done; say "worker $k: made $made, there are $(ls /mnt/w$k | grep -c '^l')") & done; wait; um; fs -n -f; done

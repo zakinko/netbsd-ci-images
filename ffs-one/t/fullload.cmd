@@ -1,0 +1,5 @@
+# fullload.cmd: four processes write, overwrite and remove files with three snapshots, on a file system that gets full. T: seconds, SZ: size
+for r in 1 2 3; do for l in nolog log; do say "==== $l, round $r"; nf -O2 -s ${SZ:-200m}; mt -o $l; rm -f stop; mkdir /mnt/w1 /mnt/w2 /mnt/w3 /mnt/w4
+for k in 1 2 3 4; do i=0; while [ $i -lt 4 ]; do dd if=/dev/zero of=/mnt/w$k/f$i bs=64k count=150 2> /dev/null; i=$((i + 1)); done; done; sync; for s in 0 1 2; do fc fss$s /mnt/s$s; done
+for k in 1 2 3 4; do (i=0; while [ ! -e stop ]; do i=$((i + 1)); f=/mnt/w$k/f$((i * 7 % 5)); case $((i % 4)) in 0) rm -f $f;; 1) dd if=/dev/zero of=$f bs=64k count=$((i * 13 % 160));; *) dd if=/dev/zero of=$f bs=8k count=40 seek=$((i * 37 % 1100)) conv=notrunc;; esac > /dev/null 2>&1; mkdir /mnt/w$k/d 2> /dev/null; rmdir /mnt/w$k/d 2> /dev/null; [ $((i % 50)) != 0 ] || sync; done; say "worker $k $i rounds") & done
+sleep ${T:-60}; df -k /mnt | tail -1; : > stop; wait; rm -rf /mnt/w?; rm -f /mnt/s?; sync; ls /mnt | sed 's/^/R left /'; df -k /mnt | tail -1; um; fs -n -f; done; done
