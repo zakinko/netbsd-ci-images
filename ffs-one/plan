@@ -1,6 +1,4 @@
-trunk k fullwr
-prefull k fullwr
-full k fullwr
-trunk k fullwr SY=oflag=sync
-prefull k fullwr SY=oflag=sync
-full k fullwr SY=oflag=sync
+trunk k fullapp L=nolog
+trunk k fullapp L=log
+prefull k fullapp
+full k fullapp
