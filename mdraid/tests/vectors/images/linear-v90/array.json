@@ -1,0 +1,9 @@
+{
+ "array_state": "clean",
+ "resync_start": "none",
+ "component_size": "0",
+ "layout": "0",
+ "chunk_size": "65536",
+ "raid_disks": "3",
+ "sectors": "31104"
+}

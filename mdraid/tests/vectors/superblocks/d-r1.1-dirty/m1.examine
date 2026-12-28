@@ -1,0 +1,26 @@
+/dev/loop1:
+          Magic : a92b4efc
+        Version : 1.2
+    Feature Map : 0x0
+     Array UUID : 00112233:44556677:8899aabb:ccddeeff
+           Name : none:t
+  Creation Time : Tue Dec 22 19:25:33 2026
+     Raid Level : raid1
+   Raid Devices : 2
+
+ Avail Dev Size : 14336 sectors (7.00 MiB 7.34 MB)
+     Array Size : 7168 KiB (7.00 MiB 7.34 MB)
+    Data Offset : 2048 sectors
+   Super Offset : 8 sectors
+   Unused Space : before=1968 sectors, after=0 sectors
+          State : active
+    Device UUID : 9f8c1947:6cce8fd9:84ff2de5:61e30cef
+
+    Update Time : Tue Dec 22 19:25:45 2026
+  Bad Block Log : 512 entries available at offset 16 sectors
+       Checksum : 3fff6646 - correct
+         Events : 16
+
+
+   Device Role : Active device 1
+   Array State : AA ('A' == active, '.' == missing, 'R' == replacing)

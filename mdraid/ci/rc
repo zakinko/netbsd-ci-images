@@ -1,0 +1,18 @@
+#!/bin/sh
+# /etc/rc of the NetBSD guest: the network and sshd, nothing else
+PATH=/sbin:/bin:/usr/sbin:/usr/bin; export PATH HOME=/
+mount -t ext2fs -u -o rw /dev/ld0d /
+mount -t tmpfs tmpfs /var/run
+mkdir -p /mnt
+(cd /dev && sh MAKEDEV vnd0 vnd1 vnd2 vnd3 vnd4 vnd5 vnd6 \
+    sd0 sd1 sd2 sd3 sd4 dm) >/dev/null 2>&1
+sysctl -qw ddb.onpanic=0
+ifconfig lo0 127.0.0.1
+ifconfig vioif0 10.0.2.15 netmask 255.255.255.0
+route -q add default 10.0.2.2
+for m in dm dm_target_mdraid; do
+	modload /root/$m.kmod || echo "modload $m failed"
+done
+/usr/sbin/sshd
+uname -v
+echo "GUEST READY"

@@ -1,0 +1,11 @@
+{
+ "array_state": "clean",
+ "sync_action": "idle",
+ "resync_start": "none",
+ "degraded": "0",
+ "component_size": "3072",
+ "layout": "131585",
+ "chunk_size": "16384",
+ "raid_disks": "6",
+ "sectors": "18432"
+}

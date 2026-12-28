@@ -1,0 +1,100 @@
+name: Linux の MD RAID を NetBSD で読み書きする (mdraid-bsd)
+# branch mdraid-bsd の mdraid/ci/plan を変えて push すると、書いてある物だけ走る。kernel と module は cache する。
+on:
+  push:
+    branches: [mdraid-bsd]
+    paths: ['mdraid/ci/plan']
+permissions: { contents: read }
+concurrency: { group: mdraid-bsd, cancel-in-progress: false }
+jobs:
+  setup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs: { host: '${{ steps.s.outputs.host }}', build: '${{ steps.s.outputs.build }}', test: '${{ steps.s.outputs.test }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - { id: s, run: python3 mdraid/ci/setup.py }
+  host:
+    needs: setup
+    if: needs.setup.outputs.host == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy: { fail-fast: false, matrix: { t: [plain, asan, big-endian, mutants] } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cd mdraid
+          case ${{ matrix.t }} in
+          plain) make -j4 test ;;
+          asan) make -j4 test SANITIZE="-fsanitize=address,undefined -fno-sanitize-recover=all" ;;
+          big-endian) sudo apt-get -q update >/dev/null; sudo apt-get -qy install gcc-s390x-linux-gnu qemu-user >/dev/null
+            make -j4 test CC="s390x-linux-gnu-gcc -static" EMU=qemu-s390x ;;
+          mutants) sh tests/mutants.sh -j4 ;;
+          esac
+  build:
+    needs: setup
+    if: needs.setup.outputs.build != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy: { fail-fast: false, matrix: { b: '${{ fromJSON(needs.setup.outputs.build) }}' } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: c
+        with: { path: out, key: '${{ matrix.b.key }}' }
+      - uses: actions/cache/restore@v4
+        id: tools
+        if: steps.c.outputs.cache-hit != 'true'
+        with: { path: ~/tools, key: '${{ matrix.b.tools }}' }
+      - name: source
+        if: steps.c.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get -q update >/dev/null; sudo apt-get -qy install zlib1g-dev >/dev/null
+          mkdir $HOME/src; cd $HOME/src; git init -q; git remote add origin https://github.com/NetBSD/src.git
+          git fetch -q --depth=1 origin ${{ matrix.b.rev }}; git checkout -q FETCH_HEAD; git log -1 --format='%H %ci' | tee $HOME/rev
+      - name: tools
+        if: steps.c.outputs.cache-hit != 'true' && steps.tools.outputs.cache-hit != 'true'
+        run: |
+          cd $HOME/src
+          ./build.sh -U -u -m amd64 -j4 -O $HOME/obj -T $HOME/tools -D $HOME/dest tools >$HOME/t.log 2>&1 || { tail -60 $HOME/t.log; exit 1; }
+      - uses: actions/cache/save@v4
+        if: steps.c.outputs.cache-hit != 'true' && steps.tools.outputs.cache-hit != 'true'
+        with: { path: ~/tools, key: '${{ matrix.b.tools }}' }
+      - name: kernels and target
+        if: steps.c.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p $HOME/dest
+          for s in base comp; do
+            curl --retry 8 --retry-all-errors --retry-delay 20 -fsSL https://cdn.netbsd.org/pub/NetBSD/NetBSD-11.1/amd64/binary/sets/$s.tar.xz | tar -xJf - -C $HOME/dest
+          done
+          sh mdraid/ci/build.sh
+      - run: cat out/warnings out/rev
+  test:
+    needs: [setup, build]
+    if: needs.setup.outputs.test != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy: { fail-fast: false, matrix: { t: '${{ fromJSON(needs.setup.outputs.test) }}' } }
+    name: '${{ matrix.t.name }}'
+    env: { KIND: '${{ matrix.t.kind }}', ARGS: '${{ matrix.t.args }}', TESTS: '${{ matrix.t.tests }}', BAD: '${{ matrix.t.bad }}', LINUX: '${{ matrix.t.debian }}', BSD: netbsd }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with: { path: out, key: '${{ matrix.t.key }}', fail-on-cache-miss: true }
+      - name: guests
+        run: |
+          mv out in; sudo apt-get -q update >/dev/null; sudo apt-get -qy install qemu-system-x86 qemu-utils e2fsprogs genisoimage >/dev/null; sudo chmod 666 /dev/kvm
+          sh mdraid/ci/guests.sh ${{ matrix.t.kernel }} ${{ matrix.t.module }} ${{ matrix.t.sector }}
+      - name: test
+        run: |
+          r=0
+          case $KIND in
+          self) sh mdraid/ci/self.sh $ARGS || r=$? ;;
+          round) timeout 6600 python3 mdraid/tests/round/round.py vm $ARGS 1 "$TESTS" || r=$? ;;
+          esac
+          echo "== result $r, a control: $BAD"
+          if [ $KIND = round ] && grep -aE -A25 'panic: |ASan: |lock error|assertion .* failed' vm/n.log; then r=1; fi
+          if [ "$BAD" = true ]; then [ $r -ne 0 ]; else [ $r -eq 0 ]; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'mdraid-${{ matrix.t.n }}', path: "self.log\nvm/round.log\nvm/n.log\nvm/l.log\nvm/*.out", retention-days: 30, if-no-files-found: ignore }

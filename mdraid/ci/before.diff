@@ -1,0 +1,802 @@
+diff --git a/netbsd/mdraid/mdraid.h b/netbsd/mdraid/mdraid.h
+index e4544ac..9768f44 100644
+--- a/netbsd/mdraid/mdraid.h
++++ b/netbsd/mdraid/mdraid.h
+@@ -156,7 +156,7 @@ struct mdraid_softc {
+ 	SIMPLEQ_HEAD(, mdraid_io) sc_done;
+ 	u_int			sc_jobs;	/* members with a job */
+ 	SIMPLEQ_HEAD(, mdraid_flush) sc_flushes, sc_flushing;
+-	char			sc_status[128];
++	char			sc_status[96];
+ 
+ 	/* The worker. */
+ 	struct lwp		*sc_lwp;
+@@ -191,6 +191,7 @@ struct mdraid_softc {
+ 	time_t			sc_lastwrite;
+ 	bool			sc_cleaned;	/* tried while stopping */
+ 
++	uint64_t		sc_pos;		/* of the resync */
+ 	time_t			sc_retry;	/* not before this */
+ 	bool			sc_resyncing;	/* sc_resync is in use */
+ 	struct mdraid_op	*sc_resync;
+diff --git a/netbsd/mdraid/mdraid_io.c b/netbsd/mdraid/mdraid_io.c
+index 1a99897..bb6ad67 100644
+--- a/netbsd/mdraid/mdraid_io.c
++++ b/netbsd/mdraid/mdraid_io.c
+@@ -296,40 +296,34 @@ mdraid_step(struct mdraid_softc *sc, struct mdraid_op *op)
+ }
+ 
+ static void
+-mdraid_resync_done(struct mdraid_softc *sc, const struct mdc_r5op *r5,
+-    enum mdc_r5left left)
++mdraid_resync_done(struct mdraid_softc *sc, const struct mdc_r5op *r5)
+ {
+ 	struct mdc_array *a = &sc->sc_array;
+-	const uint64_t reached = mdc_resync_reached(a);
+ 
+ 	sc->sc_resyncing = false;
+-	if (left == MDC_R5_WAIT) {
++	if (r5->error != MDC_OK) {
+ 		/* Perhaps someone writes what cannot be read. */
+ 		printf("mdraid %s: resync stopped at sector %" PRIu64 ": %s\n",
+ 		    sc->sc_name, r5->msec, mdc_strerror(r5->error));
+ 		sc->sc_retry = time_uptime + MDRAID_RETRY;
+ 		return;
+ 	}
+-	if (left == MDC_R5_HOLE)
+-		printf("mdraid %s: data at sector %" PRIu64 " of the members "
+-		    "is lost until it is written\n", sc->sc_name, r5->msec);
++	sc->sc_pos = r5->msec + r5->len;
+ 	/* While the array is dirty this costs nothing, 4.4. */
+-	if (reached > mdc_position(a) && (a->dirty ||
+-	    reached - mdc_position(a) >= a->size / MDRAID_NRECORDS))
+-		mdc_ask(a, MDC_EV_RESYNC, reached);
++	if (a->dirty ||
++	    sc->sc_pos - mdc_position(a) >= a->size / MDRAID_NRECORDS)
++		mdc_ask(a, MDC_EV_RESYNC, sc->sc_pos);
+ }
+ 
+ static void
+ mdraid_op_done(struct mdraid_softc *sc, struct mdraid_op *op)
+ {
+ 	const int32_t level = sc->sc_array.geom.level;
+-	enum mdc_r5left left = MDC_R5_GOON;
+ 
+ 	if (level == 1 || level == 5)
+-		left = mdc_raid5_leave(&sc->sc_array, &sc->sc_queue,
+-		    &op->op_r5);
++		mdc_raid5_leave(&sc->sc_queue, &op->op_r5);
+ 	if (op->op_piece == NULL) {
+-		mdraid_resync_done(sc, &op->op_r5, left);
++		mdraid_resync_done(sc, &op->op_r5);
+ 		return;
+ 	}
+ 	mdraid_piece_part_done(sc, op->op_piece, op->op_r5.error);
+@@ -486,31 +480,23 @@ mdraid_cut(struct mdraid_softc *sc)
+ 	return true;
+ }
+ 
+-/*
+- * After an error the resync waits, but not when it has been everywhere and only
+- * what has been written since is left to be looked at.
+- */
+-static bool
+-mdraid_resync_waits(const struct mdraid_softc *sc)
+-{
+-	const struct mdc_array *a = &sc->sc_array;
+-
+-	return time_uptime < sc->sc_retry && (mdc_unreadable(a) == 0 ||
+-	    mdc_position(a) < mdc_sync_end(a));
+-}
+-
+ /* The next step of the resync. */
+ static bool
+ mdraid_resync(struct mdraid_softc *sc)
+ {
+ 	struct mdc_array *a = &sc->sc_array;
+ 	struct mdc_r5op *r5 = &sc->sc_resync->op_r5;
++	uint64_t pos;
+ 
+ 	if (sc->sc_resyncing || sc->sc_stopping || !mdc_resyncing(a) ||
+-	    !mdc_settled(a) || mdraid_resync_waits(sc))
++	    !mdc_settled(a) || time_uptime < sc->sc_retry)
+ 		return false;
+-	if (!(a->geom.level == 1 ? mdc_raid1_resync(a, sc->sc_oplen, r5) :
+-	    mdc_raid5_resync(a, sc->sc_oplen, r5))) {
++	pos = mdc_position(a);
++	if (sc->sc_pos < pos)
++		sc->sc_pos = pos;
++	if (a->geom.level == 1 ?
++	    !mdc_raid1_resync(a, sc->sc_pos, sc->sc_oplen, r5) :
++	    !mdc_raid5_resync(a, sc->sc_pos, sc->sc_oplen, r5)) {
+ 		mdc_ask(a, MDC_EV_RESYNC, mdc_sync_end(a));
+ 		/* If that does not work, not at once again. */
+ 		sc->sc_retry = time_uptime + MDRAID_RETRY;
+@@ -647,17 +633,13 @@ static void
+ mdraid_status(struct mdraid_softc *sc)
+ {
+ 	const struct mdc_array *a = &sc->sc_array;
+-	char roles[MDRAID_MAXDEV + 1], pos[80] = "in-sync";
++	char roles[MDRAID_MAXDEV + 1], pos[48] = "in-sync";
+ 	uint32_t r;
+ 
+ 	for (r = 0; r < a->geom.n; r++)
+ 		roles[r] = mdc_role_member(a, r) != NULL ? 'A' : '-';
+ 	roles[r] = '\0';
+-	if (mdc_unreadable(a) != 0)
+-		snprintf(pos, sizeof(pos), "%s %" PRIu64 "/%" PRIu64
+-		    " lost %u", mdc_resyncing(a) ? "resync" : "not-in-sync",
+-		    mdc_position(a), mdc_sync_end(a), mdc_unreadable(a));
+-	else if (!mdc_insync(a))
++	if (!mdc_insync(a))
+ 		snprintf(pos, sizeof(pos), "%s %" PRIu64 "/%" PRIu64,
+ 		    mdc_resyncing(a) ? "resync" : "not-in-sync",
+ 		    mdc_position(a), mdc_sync_end(a));
+diff --git a/src/md_array.c b/src/md_array.c
+index efb94d8..a0ced82 100644
+--- a/src/md_array.c
++++ b/src/md_array.c
+@@ -331,8 +331,7 @@ mdc_resyncing(const struct mdc_array *a)
+ {
+ 
+ 	return a->started && !mdc_insync(a) && mdc_writable(a) &&
+-	    !(mdc_isparity(&a->geom) && a->missing != 0) &&
+-	    (a->resync < mdc_sync_end(a) || mdc_hole_due(a));
++	    !(mdc_isparity(&a->geom) && a->missing != 0);
+ }
+ 
+ /* The member that has this role and is in sync, or NULL. */
+@@ -653,8 +652,6 @@ mdc_assemble(struct mdc_array *a, struct mdc_member *members, unsigned nm,
+ 	a->events = sb->events;
+ 	a->resync = sb->resync;
+ 	a->size = sb->size;
+-	a->scan = a->scanend = a->slow = 0;
+-	a->nholes = 0;
+ 	a->lbs = sb->lbs;
+ 	a->readv = mdc_sort(a, nroles);
+ 	if (a->readv == MDC_OK) {
+diff --git a/src/md_raid1.c b/src/md_raid1.c
+index b57b6ba..913acb5 100644
+--- a/src/md_raid1.c
++++ b/src/md_raid1.c
+@@ -238,8 +238,6 @@ mdc_raid1_setup(const struct mdc_array *a, struct mdc_r5op *op,
+ 	op->how = MDC_R5_DATAONLY;
+ 	op->bad = MDC_NOMEMBER;
+ 	op->parity = MDC_NOMEMBER;
+-	op->first = op->msec;
+-	op->all = op->len;
+ 	op->failing = 0;
+ 	op->corrected = 0;
+ 	op->missing = a->missing;
+@@ -253,14 +251,12 @@ mdc_raid1_setup(const struct mdc_array *a, struct mdc_r5op *op,
+ 
+ /* Like mdc_raid5_resync(). */
+ int
+-mdc_raid1_resync(struct mdc_array *a, uint32_t max, struct mdc_r5op *op)
++mdc_raid1_resync(const struct mdc_array *a, uint64_t sector, uint32_t max,
++    struct mdc_r5op *op)
+ {
+-	uint64_t sector;
+ 
+-	if (a->scan < a->resync)
+-		a->scan = a->resync;
+ 	/* The position on disk may be anything, the sectors have 4096 bytes. */
+-	sector = a->scan - a->scan % 8;
++	sector -= sector % 8;
+ 	if (a->geom.level != 1 || sector >= a->size)
+ 		return 0;
+ 	mdc_raid1_setup(a, op, MDC_R5_RESYNC, sector,
+diff --git a/src/md_raid5.c b/src/md_raid5.c
+index 8f9d624..537d01c 100644
+--- a/src/md_raid5.c
++++ b/src/md_raid5.c
+@@ -44,8 +44,8 @@
+  *					where mdc_role_map() says for op->msec;
+  *					set roles[r].failed if that fails
+  *		}
++ *		mdc_raid5_leave(q, op);
+  *		report op->error
+- *		mdc_raid5_leave(a, q, op);
+  *
+  * The array has to be dirty before a write is started.  Two rules make this
+  * safe:
+@@ -54,12 +54,6 @@
+  *	  computes it from all data, and nothing is reconstructed.
+  *	- A write is not done before every member that did not take its share
+  *	  has been recorded as failed.
+- *
+- * Data that cannot be read before the parity is known to be right is lost, and
+- * nothing is put in its place.  The resync remembers where that is and goes on:
+- * these places are treated like those above the position.  One is right again
+- * when all of it has been written, or when it can be read again after a part of
+- * it has been.  Until there is none left the array is not in sync.
+  */
+ 
+ #include "mdcore_impl.h"
+@@ -92,151 +86,14 @@ mdc_r5_fail(struct mdc_r5op *op, uint32_t role)
+ 	return MDC_R5_FAIL;
+ }
+ 
+-/* ---- What the resync has left out. ---- */
+-
+-/* In the lowest bit of a place: look at it again. */
+-#define	HOLE_AGAIN	1U
+-#define	HOLE_SECTOR(h)	((h) & ~(uint64_t)HOLE_AGAIN)
+-
+-/* The first place that ends after this sector, or a->nholes. */
+-static uint32_t
+-mdc_hole_from(const struct mdc_array *a, uint64_t msec)
+-{
+-	uint32_t i;
+-
+-	for (i = 0; i < a->nholes; i++)
+-		if (HOLE_SECTOR(a->holes[i]) + MDC_HOLE > msec)
+-			break;
+-	return i;
+-}
+-
+-/* Is this sector, and with it all of its place, left out? */
+-static int
+-mdc_hole_at(const struct mdc_array *a, uint64_t msec)
+-{
+-	const uint32_t i = mdc_hole_from(a, msec);
+-
+-	return i < a->nholes && HOLE_SECTOR(a->holes[i]) <= msec;
+-}
+-
+-static void
+-mdc_hole_add(struct mdc_array *a, uint64_t msec)
+-{
+-	const uint32_t at = mdc_hole_from(a, msec);
+-	uint32_t i;
+-
+-	for (i = a->nholes++; i > at; i--)
+-		a->holes[i] = a->holes[i - 1];
+-	a->holes[at] = msec;
+-}
+-
+-static void
+-mdc_hole_remove(struct mdc_array *a, uint32_t i)
+-{
+-
+-	for (a->nholes--; i < a->nholes; i++)
+-		a->holes[i] = a->holes[i + 1];
+-}
+-
+-/* A place to be looked at again, or a->nholes. */
+-static uint32_t
+-mdc_hole_again(const struct mdc_array *a)
+-{
+-	uint32_t i;
+-
+-	for (i = 0; i < a->nholes; i++)
+-		if (a->holes[i] & HOLE_AGAIN)
+-			break;
+-	return i;
+-}
+-
+-int
+-mdc_hole_due(const struct mdc_array *a)
+-{
+-
+-	return a->nholes == 0 || mdc_hole_again(a) < a->nholes;
+-}
+-
+-uint64_t
+-mdc_hole_first(const struct mdc_array *a)
+-{
+-
+-	return a->nholes == 0 ? MDC_INSYNC : HOLE_SECTOR(a->holes[0]);
+-}
+-
+-/* In how many places of MDC_HOLE sectors there is data that is lost. */
+-uint32_t
+-mdc_unreadable(const struct mdc_array *a)
+-{
+-
+-	return a->nholes;
+-}
+-
+-/*
+- * Below this the parity is right, except in the places above.  The position on
+- * disk may be anything, but sectors have up to 4096 bytes.
+- */
+-static uint64_t
+-mdc_r5_sure(const struct mdc_array *a)
+-{
+-	const uint64_t pos = a->scan > a->resync ? a->scan : a->resync;
+-
+-	return pos == MDC_INSYNC ? pos : pos - pos % MDC_HOLE;
+-}
+-
+ /* 3.5: does the parity fit the data in all of this? */
+ static int
+ mdc_r5_insync(const struct mdc_array *a, const struct mdc_r5op *op)
+ {
+-	const uint32_t i = mdc_hole_from(a, op->msec);
+ 
+-	return op->msec + op->len <= mdc_r5_sure(a) && (i == a->nholes ||
+-	    HOLE_SECTOR(a->holes[i]) >= op->msec + op->len);
++	return op->msec + op->len <= a->resync;
+ }
+ 
+-/* Is it known to be right in no part of this? */
+-static int
+-mdc_r5_unsure(const struct mdc_array *a, const struct mdc_r5op *op)
+-{
+-	uint64_t s;
+-
+-	if (op->msec >= mdc_r5_sure(a))
+-		return 1;
+-	for (s = op->msec; s < op->msec + op->len; s += MDC_HOLE - s % MDC_HOLE)
+-		if (!mdc_hole_at(a, s))
+-			return 0;
+-	return 1;
+-}
+-
+-/*
+- * Where to stop, so that the parity is right in all of an operation, or in no
+- * part of it.  While the operation waits only a step of the resync that has been
+- * set up before can change that.
+- */
+-static uint64_t
+-mdc_r5_same(const struct mdc_array *a, uint64_t msec, uint64_t end)
+-{
+-	const uint64_t sure = mdc_r5_sure(a);
+-	uint32_t i;
+-	uint64_t hole;
+-
+-	if (sure == MDC_INSYNC)
+-		return end;
+-	if (sure > msec && sure < end)
+-		end = sure;
+-	if (a->scanend > msec && a->scanend < end)
+-		end = a->scanend;
+-	i = mdc_hole_from(a, msec);
+-	if (i == a->nholes)
+-		return end;
+-	hole = HOLE_SECTOR(a->holes[i]);
+-	if (hole <= msec)
+-		hole += MDC_HOLE;
+-	return hole < end ? hole : end;
+-}
+-
+-/* ---- Operations. ---- */
+-
+ static int
+ mdc_r5_present(const struct mdc_array *a, uint32_t role)
+ {
+@@ -291,31 +148,6 @@ mdc_r5_solve(const struct mdc_array *a, struct mdc_r5op *op, uint32_t role)
+ 			mdc_xor(op->roles[role].buf, op->roles[r].buf, size);
+ }
+ 
+-/*
+- * Something that the write needs for the new parity cannot be read.  Where the
+- * parity is not known to be right it need not be so afterwards.  With the old
+- * data and the old parity it stays as wrong as it was, and as right, for those
+- * who work out the lost data from it all the same.  If one of these two cannot
+- * be read either then nobody can do that any more, and the parity is left alone.
+- * One place after the other, so that this is so only where it has to be.
+- */
+-static int
+-mdc_r5_cheaper(const struct mdc_array *a, struct mdc_r5op *op)
+-{
+-	const uint32_t at = (uint32_t)(op->msec % MDC_HOLE);
+-	const uint32_t lost = mdc_r5_lost(a);
+-
+-	if (op->kind != MDC_R5_WRITE || !mdc_r5_unsure(a, op) ||
+-	    (lost != MDC_NOMEMBER && op->roles[lost].user != NULL))
+-		return 0;
+-	if (at + op->len > MDC_HOLE) {
+-		op->len = MDC_HOLE - at;
+-		return 1;
+-	}
+-	op->tried = op->how == MDC_R5_COMPUTE ? 1 : 2;
+-	return 1;
+-}
+-
+ /*
+  * Read everything but one role in order to work it out: either it has no
+  * member, or its member could not read it.
+@@ -329,8 +161,7 @@ mdc_r5_gather(const struct mdc_array *a, struct mdc_r5op *op, uint32_t role)
+ 	if (a->missing != missing)
+ 		return mdc_r5_end(op, MDC_E_UNREADABLE);
+ 	if (!mdc_r5_insync(a, op))
+-		return mdc_r5_end(op, missing != 0 ? MDC_E_DIRTYDEGRADED :
+-		    MDC_E_UNREADABLE);
++		return mdc_r5_end(op, MDC_E_DIRTYDEGRADED);
+ 	mdc_r5_forget(a, op);
+ 	for (r = 0; r < a->geom.n; r++)
+ 		if (r != role)
+@@ -368,10 +199,6 @@ mdc_r5_choose(const struct mdc_array *a, struct mdc_r5op *op)
+ 			return MDC_E_DIRTYDEGRADED;
+ 		op->how = MDC_R5_COMPUTE;
+ 	}
+-	if (op->tried != 0 && op->how != MDC_R5_DATAONLY)
+-		op->how = op->tried == 1 ? MDC_R5_CHANGE : MDC_R5_DATAONLY;
+-	if (op->tried != 0)
+-		op->unfit = 1;
+ 	return MDC_OK;
+ }
+ 
+@@ -469,9 +296,6 @@ mdc_r5_correct(const struct mdc_array *a, struct mdc_r5op *op)
+ 	return MDC_R5_IO;
+ }
+ 
+-static enum mdc_r5next	mdc_r5_plan(const struct mdc_array *,
+-			    struct mdc_r5op *);
+-
+ static enum mdc_r5next
+ mdc_r5_got(const struct mdc_array *a, struct mdc_r5op *op)
+ {
+@@ -492,8 +316,6 @@ mdc_r5_got(const struct mdc_array *a, struct mdc_r5op *op)
+ 		op->phase = R5_PLAN;
+ 		return mdc_r5_fail(op, bad);
+ 	}
+-	if (mdc_r5_cheaper(a, op))
+-		return mdc_r5_plan(a, op);
+ 	return mdc_r5_gather(a, op, bad);
+ }
+ 
+@@ -543,25 +365,6 @@ mdc_r5_solved(const struct mdc_array *a, struct mdc_r5op *op)
+ 	return MDC_R5_IO;
+ }
+ 
+-/* This part of the operation is done; go on with what mdc_r5_cheaper() left. */
+-static enum mdc_r5next
+-mdc_r5_onward(const struct mdc_array *a, struct mdc_r5op *op)
+-{
+-	const uint32_t done = op->len;
+-	const uint64_t left = op->first + op->all - (op->msec + done);
+-	uint32_t r;
+-
+-	if (left == 0)
+-		return mdc_r5_end(op, MDC_OK);
+-	op->msec += done;
+-	op->len = left < MDC_HOLE ? (uint32_t)left : MDC_HOLE;
+-	for (r = 0; r < a->geom.n; r++)
+-		if (op->roles[r].user != NULL)
+-			op->roles[r].user += (size_t)done * MDC_SECTOR;
+-	op->tried = 0;
+-	return mdc_r5_plan(a, op);
+-}
+-
+ /* 4.6: the write is done only when the failures are on disk. */
+ static enum mdc_r5next
+ mdc_r5_written(const struct mdc_array *a, struct mdc_r5op *op)
+@@ -578,7 +381,7 @@ mdc_r5_written(const struct mdc_array *a, struct mdc_r5op *op)
+ 	if (lost != MDC_NOMEMBER && (op->kind == MDC_R5_RESYNC ||
+ 	    (op->roles[lost].user != NULL && !mdc_r5_insync(a, op))))
+ 		return mdc_r5_end(op, MDC_E_DIRTYDEGRADED);
+-	return mdc_r5_onward(a, op);
++	return mdc_r5_end(op, MDC_OK);
+ }
+ 
+ /*
+@@ -631,16 +434,13 @@ mdc_r5_init(const struct mdc_array *a, struct mdc_r5op *op,
+ 	op->running = 0;
+ 	op->kind = kind;
+ 	op->nofix = a->writev != MDC_OK;
+-	op->msec = op->first = msec;
+-	op->len = op->all = len;
++	op->msec = msec;
++	op->len = len;
+ 	op->phase = R5_PLAN;
+ 	op->how = MDC_R5_DATAONLY;
+ 	op->bad = MDC_NOMEMBER;
+ 	op->failing = 0;
+ 	op->corrected = 0;
+-	op->unfit = 0;
+-	op->tried = 0;
+-	op->again = 0;
+ 	op->missing = a->missing;
+ 	op->error = MDC_OK;
+ 	mdc_parity(&a->geom, msec / a->geom.chunk, &op->parity, &q);
+@@ -735,8 +535,6 @@ mdc_raid5_cut(const struct mdc_array *a, struct mdc_r5req *rq, uint32_t max,
+ 			stop = end;
+ 		if (stop - col > max)
+ 			stop = col + max;
+-		stop = (uint32_t)(mdc_r5_same(a, row * chunk + col,
+-		    row * chunk + stop) - row * chunk);
+ 		rq->col = stop;
+ 		mdc_r5_init(a, op, rq->kind, row * chunk + col, stop - col);
+ 		if (mdc_r5_users(a, rq, op, row * width, col) != 0)
+@@ -746,103 +544,26 @@ mdc_raid5_cut(const struct mdc_array *a, struct mdc_r5req *rq, uint32_t max,
+ }
+ 
+ /*
+- * Set up the next step of a resync, of at most max sectors.  There is one at a
+- * time.  Zero if there is nothing left to be done, and then the caller asks for
+- * MDC_EV_RESYNC with mdc_sync_end().
++ * Set up the check of the parity from member data sector msec on.  Afterwards
++ * everything below op->msec + op->len is right, if everything below msec was
++ * and op->error is MDC_OK.  Returns zero if there is nothing from there on.
+  */
+ int
+-mdc_raid5_resync(struct mdc_array *a, uint32_t max, struct mdc_r5op *op)
++mdc_raid5_resync(const struct mdc_array *a, uint64_t msec, uint32_t max,
++    struct mdc_r5op *op)
+ {
+-	const uint32_t chunk = a->geom.chunk, again = mdc_hole_again(a);
+-	uint64_t msec;
++	const uint32_t chunk = a->geom.chunk;
+ 	uint32_t len;
+ 
+-	if (a->scan < a->resync)
+-		a->scan = a->resync;
+-	if (a->geom.level != 5)
+-		return 0;
+-	if (again < a->nholes) {
+-		mdc_r5_init(a, op, MDC_R5_RESYNC,
+-		    HOLE_SECTOR(a->holes[again]), MDC_HOLE);
+-		op->again = 1;
+-		return 1;
+-	}
+ 	/* The position on disk may be anything; chunks are multiples of 8. */
+-	msec = a->scan - a->scan % MDC_HOLE;
+-	if (msec >= a->geom.rows * chunk)
++	msec -= msec % 8;
++	if (a->geom.level != 5 || msec >= a->geom.rows * chunk)
+ 		return 0;
+ 	len = chunk - (uint32_t)(msec % chunk);
+-	if (len > max)
+-		len = max;
+-	if (msec < a->slow)
+-		len = MDC_HOLE;
+-	mdc_r5_init(a, op, MDC_R5_RESYNC, msec, len);
+-	a->scanend = msec + len;
++	mdc_r5_init(a, op, MDC_R5_RESYNC, msec, len < max ? len : max);
+ 	return 1;
+ }
+ 
+-/* This is what MDC_EV_RESYNC may be asked for. */
+-uint64_t
+-mdc_resync_reached(const struct mdc_array *a)
+-{
+-
+-	return a->scan;
+-}
+-
+-/* A step of the resync is over. */
+-static enum mdc_r5left
+-mdc_resync_done(struct mdc_array *a, const struct mdc_r5op *op)
+-{
+-	const uint64_t end = op->msec + op->len;
+-	const uint32_t i = mdc_hole_from(a, op->msec);
+-
+-	if (op->error != MDC_OK &&
+-	    (op->error != MDC_E_UNREADABLE || a->geom.level != 5))
+-		return MDC_R5_WAIT;
+-	if (a->geom.level == 5 && op->again) {
+-		/* A write that came first may have repaired it. */
+-		if (i == a->nholes || HOLE_SECTOR(a->holes[i]) != op->msec)
+-			return MDC_R5_GOON;
+-		if (op->error == MDC_OK)
+-			mdc_hole_remove(a, i);
+-		else
+-			a->holes[i] = op->msec;
+-		return MDC_R5_GOON;
+-	}
+-	if (op->error != MDC_OK) {
+-		if (op->len > MDC_HOLE) {
+-			/* Find out where. */
+-			a->slow = end;
+-			return MDC_R5_GOON;
+-		}
+-		if (a->nholes == MDC_MAXHOLES)
+-			return MDC_R5_WAIT;
+-		mdc_hole_add(a, op->msec);
+-	}
+-	a->scan = end;
+-	return op->error == MDC_OK ? MDC_R5_GOON : MDC_R5_HOLE;
+-}
+-
+-/*
+- * The parity is right where this has been written.  A part of a place says
+- * nothing about the rest of it, so have a look.
+- */
+-static void
+-mdc_r5_filled(struct mdc_array *a, const struct mdc_r5op *op)
+-{
+-	const uint64_t end = op->msec + op->len;
+-	uint32_t i = mdc_hole_from(a, op->msec);
+-	uint64_t hole;
+-
+-	while (i < a->nholes && (hole = HOLE_SECTOR(a->holes[i])) < end) {
+-		if (hole >= op->msec && hole + MDC_HOLE <= end) {
+-			mdc_hole_remove(a, i);
+-			continue;
+-		}
+-		a->holes[i++] |= HOLE_AGAIN;
+-	}
+-}
+-
+ /* Operations that have come later have to wait if they meet. */
+ void
+ mdc_raid5_enter(struct mdc_r5queue *q, struct mdc_r5op *op)
+@@ -866,7 +587,7 @@ mdc_raid5_next(struct mdc_r5queue *q)
+ 		if (op->running)
+ 			continue;
+ 		for (o = q->first; o != op; o = o->next)
+-			if (mdc_overlap(o->first, o->all, op->first, op->all))
++			if (mdc_overlap(o->msec, o->len, op->msec, op->len))
+ 				break;
+ 		if (o == op) {
+ 			op->running = 1;
+@@ -876,20 +597,12 @@ mdc_raid5_next(struct mdc_r5queue *q)
+ 	return NULL;
+ }
+ 
+-/* The operation is done.  What this returns matters after a resync. */
+-enum mdc_r5left
+-mdc_raid5_leave(struct mdc_array *a, struct mdc_r5queue *q, struct mdc_r5op *op)
++void
++mdc_raid5_leave(struct mdc_r5queue *q, struct mdc_r5op *op)
+ {
+ 	struct mdc_r5op **p;
+ 
+ 	for (p = &q->first; *p != op; p = &(*p)->next)
+ 		continue;
+ 	*p = op->next;
+-	if (op->kind == MDC_R5_RESYNC)
+-		return mdc_resync_done(a, op);
+-	if (a->geom.level == 5 && op->kind == MDC_R5_WRITE &&
+-	    op->error == MDC_OK && op->how == MDC_R5_COMPUTE &&
+-	    a->missing == 0)
+-		mdc_r5_filled(a, op);
+-	return MDC_R5_GOON;
+ }
+diff --git a/src/md_update.c b/src/md_update.c
+index de372ee..1ee35ef 100644
+--- a/src/md_update.c
++++ b/src/md_update.c
+@@ -113,22 +113,6 @@ mdc_begin_fail(struct mdc_array *a, uint64_t arg, unsigned *want)
+ 	return MDC_OK;
+ }
+ 
+-/*
+- * What the disks may say when nothing is being written.  Nobody but us knows of
+- * the places that a resync has left out, so for the disks it is not beyond the
+- * first: whoever assembles the array next begins there, 3.5.  The parity is
+- * believed or not in units of MDC_HOLE sectors.
+- */
+-static uint64_t
+-mdc_target(const struct mdc_array *a)
+-{
+-	const uint64_t hole = mdc_hole_first(a);
+-	const uint64_t pos = a->resync < hole ? a->resync : hole;
+-
+-	return a->geom.level != 5 || pos == MDC_INSYNC ? pos :
+-	    pos - pos % MDC_HOLE;
+-}
+-
+ /*
+  * MDC_EV_RESYNC.  The position may go back: a write that reached the others
+  * but not the source undoes what has been done there.
+@@ -143,10 +127,10 @@ mdc_begin_resync(struct mdc_array *a, uint64_t pos)
+ 		return MDC_E_DIRTYDEGRADED;
+ 	if (pos > end)
+ 		return MDC_E_RANGE;
+-	a->resync = pos == end && a->nholes == 0 ? MDC_INSYNC : pos;
++	a->resync = pos == end ? MDC_INSYNC : pos;
+ 	/* 4.4: the position goes to disk only between writes. */
+ 	if (!a->dirty)
+-		a->target = mdc_target(a);
++		a->target = a->resync;
+ 	return MDC_OK;
+ }
+ 
+@@ -214,7 +198,7 @@ mdc_update_begin(struct mdc_array *a, enum mdc_event ev, uint64_t arg,
+ 		break;
+ 	case MDC_EV_CLEAN:
+ 		a->dirty = 0;
+-		a->target = mdc_target(a);
++		a->target = a->resync;
+ 		break;
+ 	case MDC_EV_FAIL:
+ 		error = mdc_begin_fail(a, arg, &want);
+diff --git a/src/mdcore.h b/src/mdcore.h
+index d919371..ca01383 100644
+--- a/src/mdcore.h
++++ b/src/mdcore.h
+@@ -304,13 +304,6 @@ enum mdc_work {
+ 	MDC_W_WRITE
+ };
+ 
+-/*
+- * RAID5: a resync does not stop at data that cannot be read.  It remembers so
+- * many places of MDC_HOLE sectors of a member, and stops only at the next.
+- */
+-#define	MDC_HOLE	8U
+-#define	MDC_MAXHOLES	64U
+-
+ /*
+  * The caller may read geom, size, lbs, events and the two verdicts.  For the
+  * rest there are functions, so that the rules stay in one place.
+@@ -348,12 +341,6 @@ struct mdc_array {
+ 	uint8_t		askdirty, askclean, askresync;
+ 	uint8_t		flushed;	/* since the last question */
+ 	uint8_t		untold;		/* the last copy could not do it */
+-	/* Private to md_raid5.c. */
+-	uint64_t	scan;		/* the resync has come here */
+-	uint64_t	scanend;	/* its last step goes to here */
+-	uint64_t	slow;		/* go in steps of MDC_HOLE to here */
+-	uint32_t	nholes;
+-	uint64_t	holes[MDC_MAXHOLES];	/* sorted, see HOLE_AGAIN */
+ };
+ 
+ /* md_super.c */
+@@ -409,7 +396,6 @@ uint64_t	mdc_sync_end(const struct mdc_array *);
+ uint64_t	mdc_position(const struct mdc_array *);
+ int		mdc_insync(const struct mdc_array *);
+ int		mdc_resyncing(const struct mdc_array *);
+-uint32_t	mdc_unreadable(const struct mdc_array *);
+ int		mdc_alive(const struct mdc_array *);
+ int		mdc_writable(const struct mdc_array *);
+ const struct mdc_member *mdc_role_member(const struct mdc_array *, uint32_t);
+@@ -488,15 +474,10 @@ struct mdc_r5op {
+ 	uint32_t	bad;		/* role, see MDC_R5_FAIL */
+ 	enum mdc_error	error;		/* the result */
+ 	uint8_t		corrected;	/* a resync has found a difference */
+-	uint8_t		unfit;		/* the parity is as wrong as before */
+ 	enum mdc_r5kind	kind;		/* set by the core, not to be changed */
+ 	/* Private to the core. */
+ 	struct mdc_r5op	*next;
+-	uint64_t	first;		/* of all that it covers */
+-	uint32_t	all;		/* len, as it was set up */
+ 	enum mdc_r5how	how;
+-	uint8_t		tried;		/* ways that need too much */
+-	uint8_t		again;		/* a place that was left out */
+ 	unsigned	phase;
+ 	uint32_t	parity;		/* role */
+ 	uint32_t	missing;	/* in the array, at the last step */
+@@ -514,13 +495,6 @@ struct mdc_r5req {
+ 	uint32_t	col;		/* in the current row */
+ };
+ 
+-/* What has come of an operation, see mdc_raid5_leave(). */
+-enum mdc_r5left {
+-	MDC_R5_GOON,
+-	MDC_R5_HOLE,		/* a resync has left these sectors out */
+-	MDC_R5_WAIT		/* a resync cannot go on, try later */
+-};
+-
+ struct mdc_r5queue {
+ 	struct mdc_r5op	*first;
+ };
+@@ -529,19 +503,17 @@ enum mdc_error	mdc_raid5_request(const struct mdc_array *, struct mdc_r5req *,
+ 		    enum mdc_r5kind, uint64_t, uint64_t, uint8_t *);
+ int		mdc_raid5_cut(const struct mdc_array *, struct mdc_r5req *,
+ 		    uint32_t, struct mdc_r5op *);
+-int		mdc_raid5_resync(struct mdc_array *, uint32_t,
++int		mdc_raid5_resync(const struct mdc_array *, uint64_t, uint32_t,
+ 		    struct mdc_r5op *);
+-uint64_t	mdc_resync_reached(const struct mdc_array *);
+ enum mdc_r5next	mdc_raid5_step(const struct mdc_array *, struct mdc_r5op *);
+ void		mdc_raid5_enter(struct mdc_r5queue *, struct mdc_r5op *);
+ struct mdc_r5op	*mdc_raid5_next(struct mdc_r5queue *);
+-enum mdc_r5left	mdc_raid5_leave(struct mdc_array *, struct mdc_r5queue *,
+-		    struct mdc_r5op *);
++void		mdc_raid5_leave(struct mdc_r5queue *, struct mdc_r5op *);
+ 
+ /* md_raid1.c */
+ void		mdc_raid1_setup(const struct mdc_array *, struct mdc_r5op *,
+ 		    enum mdc_r5kind, uint64_t, uint32_t, uint8_t *);
+-int		mdc_raid1_resync(struct mdc_array *, uint32_t,
++int		mdc_raid1_resync(const struct mdc_array *, uint64_t, uint32_t,
+ 		    struct mdc_r5op *);
+ enum mdc_r5next	mdc_raid1_step(const struct mdc_array *, struct mdc_r5op *);
+ enum mdc_error	mdc_copy_map(const struct mdc_array *, uint64_t, uint32_t,
+diff --git a/src/mdcore_impl.h b/src/mdcore_impl.h
+index 6d62e4f..59b9ca0 100644
+--- a/src/mdcore_impl.h
++++ b/src/mdcore_impl.h
+@@ -334,8 +334,4 @@ mdc_isparity(const struct mdc_geom *g)
+ /* md_array.c */
+ int	mdc_present(const struct mdc_array *, uint32_t, uint32_t);
+ 
+-/* md_raid5.c */
+-int		mdc_hole_due(const struct mdc_array *);
+-uint64_t	mdc_hole_first(const struct mdc_array *);
+-
+ #endif /* !_MDCORE_IMPL_H_ */

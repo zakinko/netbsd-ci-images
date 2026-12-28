@@ -1,0 +1,213 @@
+try	member_errno	run_errno	state	array_sectors	degraded	resync_start	member_state(slot)	observed
+base	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1)	
+bad-csum	0,22	0	readonly	14336	1	none	0:in_sync(0)	
+feature-bit-13	0,22	0	readonly	14336	1	none	0:in_sync(0)	
+feature-bit-14	0,22	0	readonly	14336	1	none	0:in_sync(0)	
+feature-bit-31	0,22	0	readonly	14336	1	none	0:in_sync(0)	
+pad12	0,22	0	readonly	14336	1	none	0:in_sync(0)	
+pad228	0,22	0	readonly	14336	1	none	0:in_sync(0)	
+pad255	0,22	0	readonly	14336	1	none	0:in_sync(0)	
+super_offset-16	0,22	0	readonly	14336	1	none	0:in_sync(0)	
+major-2	0,22	0	readonly	14336	1	none	0:in_sync(0)	
+magic	0,22	0	readonly	14336	1	none	0:in_sync(0)	
+max_dev-1920	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1)	
+max_dev-1921	0,22	0	readonly	14336	1	none	0:in_sync(0)	
+data_size-9	0,22	0	readonly	14336	1	none	0:in_sync(0)	
+data_size-10	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1)	
+data_size-huge	0,22	0	readonly	14336	1	none	0:in_sync(0)	
+data_offset-8	0,22	0	readonly	14336	1	none	0:in_sync(0)	
+data_offset-9	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1)	
+data_offset-10	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1)	
+uuid	0,22	0	readonly	14336	1	none	0:in_sync(0)	
+level	0,22	0	readonly	14336	1	none	0:in_sync(0)	
+layout	0,22	0	readonly	14336	1	none	0:in_sync(0)	
+chunk	0,22	0	readonly	14336	1	none	0:in_sync(0)	
+raid_disks-differ	0,0	0	readonly	14336	1	none	0:in_sync(0) 1:in_sync(1)	
+name-differ	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1)	
+same-dev-number	0,16	0	readonly	14336	1	none	0:in_sync(0)	
+same-device-uuid	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1)	
+events-lag-1	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1)	
+events-lag-2	0,0	0	readonly	14336	1	none	0:in_sync(0)	
+events-lag-1-of-dev0	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1)	
+lag-1-freshest-says-faulty	0,0	0	readonly	14336	1	none	0:in_sync(0) 1:faulty(none)	
+lag-0-other-says-faulty	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1)	
+lag-0-self-says-faulty	0,0	0	readonly	14336	1	none	0:in_sync(0) 1:faulty(none)	
+role-ffff	0,0	0	readonly	14336	1	none	0:in_sync(0) 1:spare(none)	
+role-fffe	0,0	0	readonly	14336	1	none	0:in_sync(0) 1:faulty(none)	
+role-fffd	0,0	0	readonly	14336	1	none	0:in_sync(0) 1:spare(none)	
+role-fffc	0,0	0	readonly	14336	1	none	0:in_sync(0) 1:spare(none)	
+role-ff00	0,0	0	readonly	14336	1	none	0:in_sync(0) 1:spare(none)	
+role-feff	0,0	0	readonly	14336	1	none	0:in_sync(0) 1:spare(none)	
+role-8001	0,0	0	readonly	14336	1	none	0:in_sync(0) 1:spare(none)	
+role-2	0,0	0	readonly	14336	1	none	0:in_sync(0) 1:spare(none)	
+dev_number-out	0,0	0	readonly	14336	1	none	0:in_sync(0)	
+resync-0-ro	0,0	0	readonly	14336	0	0	0:in_sync(0) 1:in_sync(1)	
+resync-1000-ro	0,0	0	readonly	14336	0	1000	0:in_sync(0) 1:in_sync(1)	
+resync-max-1-ro	0,0	0	readonly	14336	0	18446744073709551614	0:in_sync(0) 1:in_sync(1)	
+resync-differs	0,0	0	readonly	14336	0	0	0:in_sync(0) 1:in_sync(1)	
+f4096-raid1	0,22	0	readonly	14336	1	none	0:in_sync(0)	
+f1-no-offset	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1)	
+f8-off0	0,22	0	readonly	14336	1	none	0:in_sync(0)	
+f8-size9	0,22	0	readonly	14336	1	none	0:in_sync(0)	
+f8-shift64	0,22	0	readonly	14336	1	none	0:in_sync(0)	bblog_offset=16, bblog_size=8
+bblog-2-entries	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1)	2148 8 2348 1
+bblog-present-but-bit-clear	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1)	
+f16-replacement-lone	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync,replacement(1)	
+f32-alone	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1)	
+f64-new_offset-0	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1)	
+f128-alone	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1)	
+f256-no-bm	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1)	
+f512-raid1	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1)	
+f1024-raid1	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1)	
+f1025	0,0	0	readonly	14336	1	none	0:in_sync(0) 1:spare(none)	
+f3072	0,0	0	readonly	14336	1	none	0:in_sync(0) 1:spare(none)	
+f2-recovery-1000	0,0	0	readonly	14336	1	none	0:in_sync(0) 1:spare(1)	
+nofeat-recovery-1000	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1)	
+lbs-4096	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1)	4096
+lbs-3000	0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1)	
+unclean-scribble-1	0,0	0	clean	14336	0	0	0:in_sync(0) 1:in_sync(1)	{'resync': 'none', 'mismatch': '0'}; member1=good
+unclean-scribble-0	0,0	0	clean	14336	0	0	0:in_sync(0) 1:in_sync(1)	{'resync': 'none', 'mismatch': '0'}; member1_follows_0=scribble, member0=scribble
+unclean-scribble-0-writemostly	0,0	0	clean	14336	0	0	0:in_sync,write_mostly(0) 1:in_sync(1)	{'resync': 'none', 'mismatch': '0'}; member0=good, member1=good
+unclean-from-2048	0,0	0	clean	14336	0	4096	0:in_sync(0) 1:in_sync(1)	{'resync': 'none', 'mismatch': '0'}; before=scribble, later=good; bitmap_offset=8, events=15, cleared=15, sbev=15
+bm-base	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1)	
+bm-magic	0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1)	
+bm-version-3	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1)	
+bm-version-5	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1)	
+bm-version-6	0,0	2	inactive	0	-	none	0:in_sync(0) 1:in_sync(1)	
+bm-version-7	0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1)	
+bm-chunk-3000	0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1)	
+bm-chunk-256	0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1)	
+bm-sleep-0	0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1)	
+bm-wb-16384	0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1)	
+bm-uuid	0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1)	
+bm-state-2	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1)	
+bm-state-4	0,0	5	inactive	0	-	none	0:in_sync(0) 1:in_sync(1)	
+bm-syncsize-small	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1)	
+bm-magic-member1-only	0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1)	
+bm-magic-member0-only	0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1)	
+bm-unclean-bit20	0,0	0	clean	14336	0	2048	0:in_sync(0) 1:in_sync(1)	{'resync': 'none', 'mismatch': '0'}; bit20=good, bit40=scribble
+bm-clean-bit20	0,0	0	clean	14336	0	none	0:in_sync(0) 1:in_sync(1)	{'resync': 'none', 'mismatch': '0'}; bit20=scribble, bit40=scribble
+bm-stale-clean-events+1	0,0	0	clean	14336	0	none	0:in_sync(0) 1:in_sync(1)	{'resync': 'none', 'mismatch': '0'}; bit20=scribble, bit40=scribble
+bm-stale-unclean-events+1	0,0	0	clean	14336	0	0	0:in_sync(0) 1:in_sync(1)	{'resync': 'none', 'mismatch': '0'}; bit20=good, bit40=good
+bm-stale-unclean-events+1-m1-only	0,0	0	clean	14336	0	2048	0:in_sync(0) 1:in_sync(1)	{'resync': 'none', 'mismatch': '0'}; bit20=good, bit40=good
+bm-ahead-unclean	0,0	0	clean	14336	0	none	0:in_sync(0) 1:in_sync(1)	{'resync': 'none', 'mismatch': '0'}; bit20=scribble, bit40=scribble
+bm-stateflag2-unclean	0,0	0	clean	14336	0	0	0:in_sync(0) 1:in_sync(1)	{'resync': 'none', 'mismatch': '0'}; bit20=good, bit40=good
+bm-feature-dropped-unclean	0,0	0	clean	14336	0	0	0:in_sync(0) 1:in_sync(1)	{'resync': 'none', 'mismatch': '0'}; bit20=good, bit40=good
+bm-badmagic-unclean	0,0	22	inactive	0	-	0	0:in_sync(0) 1:in_sync(1)	bit20=scribble, bit40=scribble
+bm-member1-lag3	0,0	0	clean	14336	1	none	0:in_sync(0)	{'resync': 'none', 'mismatch': '0'}; bit20=scribble, bit40=scribble
+r5-base	0,0,0,0	0	readonly	18432	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	True
+r5-degraded-clean	0,0,0	0	readonly	18432	1	none	0:in_sync(0) 1:in_sync(1) 3:in_sync(3)	True
+r5-degraded-dirty	0,0,0	5	inactive	0	-	0	0:in_sync(0) 1:in_sync(1) 3:in_sync(3)	
+r5-degraded-dirty-rw	0,0,0	5	inactive	0	-	0	0:in_sync(0) 1:in_sync(1) 3:in_sync(3)	
+r5-two-missing	0,0	5	inactive	0	-	none	0:in_sync(0) 1:in_sync(1)	
+r5-unclean-scribbled-parity	0,0,0,0	0	clean	18432	0	0	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	{'resync': 'none', 'mismatch': '8'}; parity=good
+r5-unclean-scribbled-data	0,0,0,0	0	clean	18432	0	0	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	{'resync': 'none', 'mismatch': '8'}; data=scribble, parity=other
+r5-layout-4	0,0,0,0	0	readonly	18432	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+r5-layout-5	0,0,0,0	0	readonly	18432	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+r5-layout-6	0,0,0,0	5	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+r5-layout-7	0,0,0,0	5	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+r5-layout-8	0,0,0,0	5	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+r5-chunk-24	0,0,0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+r5-chunk-4	0,0,0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+r5-chunk-8	0,0,0,0	0	readonly	18432	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+r5-chunk-3	0,0,0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+r5-chunk-0	0,0,0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+r5-size-odd	0,0,0,0	0	readonly	18240	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+r5-size-over	0,0,0,0	0	readonly	18816	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+r5-dsize-under	0,0,0,0	0	readonly	18432	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+r4-layout-2	0,0,0,0	0	readonly	18432	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+r5-reshape-f4	0,0,0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+level-45	0,0,0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+level--4	0,0,0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+r6-one-missing-dirty	0,0,0,0	5	inactive	0	-	0	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 4:in_sync(4)	
+r6-two-missing-clean	0,0,0	0	readonly	18432	2	none	0:in_sync(0) 1:in_sync(1) 4:in_sync(4)	True
+r6-layout-6	0,0,0,0,0	5	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3) 4:in_sync(4)	
+r6-layout-7	0,0,0,0,0	5	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3) 4:in_sync(4)	
+r6-layout-8	0,0,0,0,0	0	readonly	18432	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3) 4:in_sync(4)	
+r6-layout-9	0,0,0,0,0	0	readonly	18432	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3) 4:in_sync(4)	
+r6-layout-10	0,0,0,0,0	0	readonly	18432	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3) 4:in_sync(4)	
+r6-layout-11	0,0,0,0,0	5	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3) 4:in_sync(4)	
+r6-layout-16	0,0,0,0,0	0	readonly	18432	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3) 4:in_sync(4)	
+r6-layout-19	0,0,0,0,0	0	readonly	18432	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3) 4:in_sync(4)	
+r6-layout-20	0,0,0,0,0	0	readonly	18432	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3) 4:in_sync(4)	
+r6-layout-21	0,0,0,0,0	5	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3) 4:in_sync(4)	
+r6-layout-34	0,0,0,0,0	5	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3) 4:in_sync(4)	
+r5bm-degraded-dirty	0,0,0	5	inactive	0	-	0	0:in_sync(0) 1:in_sync(1) 3:in_sync(3)	
+r5bm-unclean-nobits	0,0,0,0	0	clean	18432	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	{'resync': 'none', 'mismatch': '0'}; parity=scribble
+r0-base	0,0,0	0	readonly	24576	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2)	
+r0-nofeature-uneven	0,0,0	95	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2)	
+r0-layout-0	0,0,0	95	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2)	
+r0-layout-3	0,0,0	95	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2)	
+r0-missing	0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1)	
+r0-chunk-0	0,0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2)	
+r0-chunk-3	0,0,0	0	readonly	24569	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2)	
+r0-chunk-1	0,0,0	0	readonly	24576	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2)	events=18, state=1
+v90-base	0,0	0	readonly	16256	0	none	0:in_sync(0) 1:in_sync(1)	
+v90-badcsum	0,22	0	readonly	16256	1	none	0:in_sync(0)	
+v90-csum-folded	0,0	0	readonly	16256	0	none	0:in_sync(0) 1:in_sync(1)	
+v90-lag1	0,0	0	readonly	16256	0	none	0:in_sync(0) 1:in_sync(1)	
+v90-lag2	0,0	0	readonly	16256	1	none	0:in_sync(0)	
+v90-minor-91	0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1)	
+v90-minor-92	22,22	22	clear	0	-	0		
+v90-gvalid	0,22	0	readonly	16256	1	none	0:in_sync(0)	
+v90-patch	0,22	0	readonly	16256	1	none	0:in_sync(0)	
+v90-raid_disks-28	22,22	22	clear	0	-	0		
+v90-ctime-differs	0,22	0	readonly	16256	1	none	0:in_sync(0)	
+v90-nr_disks-differs	0,0	0	readonly	16256	0	none	0:in_sync(0) 1:in_sync(1)	
+v90-uuid	0,22	0	readonly	16256	1	none	0:in_sync(0)	
+v90-chunk-differs	0,0	0	readonly	16256	0	none	0:in_sync(0) 1:in_sync(1)	
+v90-dirty-ro	0,0	0	readonly	16256	0	4294967295	0:in_sync(0) 1:in_sync(1)	
+v90-dirty-cp-ro	0,0	0	readonly	16256	0	1000	0:in_sync(0) 1:in_sync(1)	
+v90-dirty-cp-old-ro	0,0	0	readonly	16256	0	0	0:in_sync(0) 1:in_sync(1)	
+v90-reserved-nonzero	0,0	0	readonly	16256	0	none	0:in_sync(0) 1:in_sync(1)	
+v90-size-over	22,22	22	clear	0	-	0		
+r10-f2-5-set1	0,0,0,0,0	0	clean	15360	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3) 4:in_sync(4)	0x20201
+r10-f2-5-set2	0,0,0,0,0	0	clean	15360	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3) 4:in_sync(4)	0x40201
+r10-f2-5-set3	0,0,0,0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3) 4:in_sync(4)	
+r10-f2-6-set1	0,0,0,0,0,0	0	clean	18432	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3) 4:in_sync(4) 5:in_sync(5)	0x20201
+r10-f2-6-set2	0,0,0,0,0,0	0	clean	18432	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3) 4:in_sync(4) 5:in_sync(5)	0x40201
+r10-f2-6-set3	0,0,0,0,0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3) 4:in_sync(4) 5:in_sync(5)	
+r10-f3-7-set1	0,0,0,0,0,0,0	0	clean	14336	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3) 4:in_sync(4) 5:in_sync(5) 6:in_sync(6)	0x20301
+r10-f3-7-set2	0,0,0,0,0,0,0	0	clean	14336	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3) 4:in_sync(4) 5:in_sync(5) 6:in_sync(6)	0x40301
+r10-f3-7-set3	0,0,0,0,0,0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3) 4:in_sync(4) 5:in_sync(5) 6:in_sync(6)	
+r10-f2-4-set1	0,0,0,0	0	clean	12288	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	0x20201
+r10-f2-4-set2	0,0,0,0	0	clean	12288	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	0x40201
+r10-f2-4-set3	0,0,0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+r10-o2-5-set1	0,0,0,0,0	0	clean	15360	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3) 4:in_sync(4)	0x30201
+r10-o2-5-set2	0,0,0,0,0	0	clean	15360	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3) 4:in_sync(4)	0x50201
+r10-o2-5-set3	0,0,0,0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3) 4:in_sync(4)	
+r10-layout-80102	0,0,0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+r10-layout-101	0,0,0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+r10-layout-105	0,0,0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+r10-layout-100	0,0,0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+r10-layout-2	0,0,0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+r10-layout-203	0,0,0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+r10-layout-10102	0,0,0,0	0	readonly	12288	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+r10-chunk-24	0,0,0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+r10-chunk-4	0,0,0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+r10-missing-0-2	0,0	0	readonly	12288	2	none	1:in_sync(1) 3:in_sync(3)	
+r10-missing-0-1	0,0	5	inactive	0	-	none	2:in_sync(2) 3:in_sync(3)	
+r10-dirty-degraded	0,0,0	0	readonly	12288	1	0	1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	
+r10-unclean	0,0,0,0	0	clean	12288	0	0	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	{'resync': 'none', 'mismatch': '32'}; copy=good
+r10-unclean-src	0,0,0,0	0	clean	12288	0	0	0:in_sync(0) 1:in_sync(1) 2:in_sync(2) 3:in_sync(3)	{'resync': 'none', 'mismatch': '32'}; first=scribble, second=scribble
+r0-lag1	0,0,0	0	readonly	24576	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2)	
+r0-lag2	0,0,0	22	inactive	0	-	none	0:in_sync(0) 2:in_sync(2)	
+r0-dirty	0,0,0	0	readonly	24576	-	0	0:in_sync(0) 1:in_sync(1) 2:in_sync(2)	
+r0-rw-start	0,0,0	0	clean	24576	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2)	sb=[{'ev': 0, 'resync': '0xffffffffffffffff', 'lbs': 0}, {'ev': 0, 'resync': '0xffffffffffffffff', 'lbs': 0}, {'ev': 0, 'resync': '0xffffffffffffffff', 'lbs': 0}], before=0
+r0-nofeature-even	0,0,0	0	readonly	18432	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2)	
+r0-nofeature-lastzone1	0,0,0	0	readonly	22528	-	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2)	
+dup-role	0,0,0	22	inactive	0	-	none	0:in_sync(0) 1:in_sync(0) 2:in_sync(2)	
+dup-role-one-replacement	0,0,0	0	readonly	14336	1	none	0:in_sync(0) 1:in_sync(1) 2:in_sync,replacement(1)	
+replacement-partial-alone	0,0,0	0	readonly	14336	1	none	0:in_sync(0) 1:in_sync(1) 2:spare,replacement(2)	
+disagree-ev-equal-resync-m0	0,0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2)	
+disagree-ev-equal-resync-m2	0,0,0	0	readonly	14336	0	0	0:in_sync(0) 1:in_sync(1) 2:in_sync(2)	
+disagree-n	0,0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2)	
+lag1-dirty-reference-clean-old	0,0,0	0	readonly	14336	0	0	0:in_sync(0) 1:in_sync(1) 2:in_sync(2)	
+bblog-shift-3	0,0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2)	2448 16
+bblog-all-members	0,0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2)	OSError(5, 'I/O error')
+bblog-one-member-read	0,0,0	0	readonly	14336	0	none	0:in_sync(0) 1:in_sync(1) 2:in_sync(2)	000000000000400
+v10-data-to-sb	0,0	0	readonly	16256	0	none	0:in_sync(0) 1:in_sync(1)	
+v10-data-past-sb	0,22	0	readonly	16256	1	none	0:in_sync(0)	
+v10-super_offset	0,22	0	readonly	16256	1	none	0:in_sync(0)	
+v90-other-endian	0,22	0	readonly	16256	1	none	0:in_sync(0)	
+v90-true-dirty	0,0	0	readonly	16256	0	0	0:in_sync(0) 1:in_sync(1)	

@@ -1,0 +1,39 @@
+state	member	events	resync_position	features	recovery_position	member_number	roles	linux_7.4	by_the_spec
+spare-one-behind-r1	0	4	0	0x1	-	0	0 fffe 2 ffff ffff ffff	in_sync	ok
+spare-one-behind-r1	1	2	none	0x1	-	1	0 1 2 ffff ffff ffff	left out	stale
+spare-one-behind-r1	2	5	0	0x1	-	2	0 fffe 2 1 ffff ffff	in_sync	ok
+spare-one-behind-r1	3	4	0	0x1	-	3	0 fffe 2 ffff ffff ffff	in_sync	rebuild
+spare-one-behind-r10	0	5	0	0x1	-	0	0 fffe 2 3 1 ffff	in_sync	ok
+spare-one-behind-r10	1	2	none	0x1	-	1	0 1 2 3 ffff ffff	left out	stale
+spare-one-behind-r10	2	4	0	0x1	-	2	0 fffe 2 3 ffff ffff	in_sync	ok
+spare-one-behind-r10	3	4	0	0x1	-	3	0 fffe 2 3 ffff ffff	in_sync	ok
+spare-one-behind-r10	4	4	0	0x1	-	4	0 fffe 2 3 ffff ffff	in_sync	rebuild
+spare-one-behind-r6	0	5	0	0x0	-	0	0 fffe 2 3 4 1	in_sync	ok
+spare-one-behind-r6	1	2	none	0x0	-	1	0 1 2 3 4 ffff	left out	stale
+spare-one-behind-r6	2	5	0	0x0	-	2	0 fffe 2 3 4 1	in_sync	ok
+spare-one-behind-r6	3	4	0	0x0	-	3	0 fffe 2 3 4 ffff	in_sync	ok
+spare-one-behind-r6	4	5	0	0x0	-	4	0 fffe 2 3 4 1	in_sync	ok
+spare-one-behind-r6	5	4	0	0x0	-	5	0 fffe 2 3 4 ffff	in_sync	rebuild
+readd-one-behind-r6	0	38	0	0x1	-	0	0 ffff 2 3 4 ffff	in_sync	ok
+readd-one-behind-r6	1	38	0	0x1	-	1	0 ffff 2 3 4 ffff	in_sync	rebuild
+readd-one-behind-r6	2	39	0	0x1	-	2	0 1 2 3 4 ffff	in_sync	ok
+readd-one-behind-r6	3	38	0	0x1	-	3	0 ffff 2 3 4 ffff	in_sync	ok
+readd-one-behind-r6	4	38	0	0x1	-	4	0 ffff 2 3 4 ffff	in_sync	ok
+two-tables-r5	0	19	0	0x1	-	0	0 fffe 2 ffff 3 ffff	in_sync	ok
+two-tables-r5	1	19	0	0x1	-	1	0 1 2 ffff 3 ffff	in_sync	ok
+two-tables-r5	2	19	0	0x1	-	2	0 fffe 2 ffff 3 ffff	in_sync	ok
+two-tables-r5	3	19	0	0x1	-	4	0 fffe 2 ffff 3 ffff	in_sync	ok
+clean-too-early-r6	0	29	0	0x0	-	0	0 fffe 2 3 4 1	in_sync	ok
+clean-too-early-r6	1	2	none	0x0	-	1	0 1 2 3 4 ffff	left out	stale
+clean-too-early-r6	2	29	0	0x0	-	2	0 fffe 2 3 4 1	in_sync	ok
+clean-too-early-r6	3	29	0	0x0	-	3	0 fffe 2 3 4 1	in_sync	ok
+clean-too-early-r6	4	30	none	0x0	-	4	0 fffe 2 3 4 1	in_sync	ok
+clean-too-early-r6	5	29	0	0x2	9040	5	0 fffe 2 3 4 1	spare	rebuild from 9040
+new-member-first-r1	0	4	0	0x1	-	0	0 fffe 2 ffff ffff ffff	in_sync	ok
+new-member-first-r1	1	2	none	0x1	-	1	0 1 2 ffff ffff ffff	left out	stale
+new-member-first-r1	2	4	0	0x1	-	2	0 fffe 2 ffff ffff ffff	in_sync	ok
+new-member-first-r1	3	5	0	0x3	0	3	0 fffe 2 1 ffff ffff	spare	rebuild from 0
+dirty-half-r5	0	18	none	0x0	-	0	0 1 2 ffff 3 ffff	in_sync	ok
+dirty-half-r5	1	18	none	0x0	-	1	0 1 2 ffff 3 ffff	in_sync	ok
+dirty-half-r5	2	19	0	0x0	-	2	0 1 2 ffff 3 ffff	in_sync	ok
+dirty-half-r5	3	18	none	0x0	-	4	0 1 2 ffff 3 ffff	in_sync	ok

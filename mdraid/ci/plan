@@ -1,0 +1,11 @@
+# What a push runs.  A line with "bad" at its end is a control: it has to fail.
+#
+# self TREE KERNEL MODULE FIRST LAST [images]	the tests of NetBSD alone
+# round TREE KERNEL MODULE SECTOR DEBIAN SEED TESTS	Linux and NetBSD take turns
+host
+self 11 MDTEST plain 8000 8020 images
+self trunk MDKASAN kasan 7100 7120 images
+self trunk MDKASAN short 7100 7101 bad
+round trunk MDTEST plain 512 trixie/13 7 ^1/2/1.2/(clean|cut_both|resync_bsd)$
+round 11 MDTEST plain 512 trixie/13 7 ^5/3/1.2/64-left-symmetric/(clean|cut_both|lost_bsd)$
+round trunk MDTEST before 512 trixie/13 7 ^5/3/1.2/64-left-symmetric/lost_bsd$ bad
