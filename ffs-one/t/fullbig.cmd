@@ -1,0 +1,6 @@
+# fullbig.cmd: N snapshots have used up the space, then a file is removed whose blocks need more of the log than one transaction has, as its
+# indirect blocks cannot be copied. The directory and the inode have been copied before. Then the snapshots go
+for l in ${L:-log nolog}; do say "==== $l"; nf -O2 -b 8k -f 1k -s 500m; mt -o $l; dd if=/dev/zero of=/mnt/big bs=64k count=3200 2> /dev/null; dd if=/dev/zero of=/mnt/old bs=64k count=3600 2> /dev/null; sync; i=0; while [ $i -lt ${N:-3} ]; do fc fss0 /mnt/s$i; i=$((i + 1)); done; echo x > /mnt/z; rm /mnt/z; touch /mnt/big; sync
+for b in 0 1; do i=$b; while [ $i -lt 28800 ]; do dd if=/dev/zero of=/mnt/old bs=8k count=1 seek=$i conv=notrunc > /dev/null 2>&1 || break; i=$((i + 2)); done; say "stopped at $i"; sync; done; dd if=/dev/zero of=/mnt/fill bs=512 2> /dev/null; sync; df -k /mnt | tail -1
+rm /mnt/big; say "rm of the file exit $?"; sync; df -k /mnt | tail -1; ls /mnt > /dev/null; sysctl -w kern.maxvnodes=300 > /dev/null; find / -xdev -type f 2> /dev/null | head -3000 | xargs ls -l > /dev/null 2>&1; sync; df -k /mnt | tail -1
+rm -f /mnt/s? 2>&1 | sed 's/^/R /'; sync; df -k /mnt | tail -1; ls /mnt | sed 's/^/R left /'; um; fs -n -f; done

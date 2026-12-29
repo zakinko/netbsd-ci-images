@@ -1,0 +1,3 @@
+# bigwrite.cmd: one write(2) of MB megabytes over the blocks of a file that N snapshots still need. The log has 1 MB. U: 1 2, L: log nolog
+for u in ${U:-2 1}; do for l in ${L:-log}; do say "==== UFS$u $l"; nf -O$u -b 16k -f 2k -s 1000m; mt -o $l; dd if=/dev/zero of=/mnt/f bs=64k count=$((${MB:-400} * 16)) 2> /dev/null; sync; i=0; while [ $i -lt ${N:-1} ]; do fc fss0 /mnt/s$i; i=$((i + 1)); done
+dd if=/dev/zero of=/mnt/f bs=${MB:-400}m count=1 conv=notrunc 2> $O; say "dd exit $? $(tail -1 $O)"; sync; dumpfs /mnt/. 2> /dev/null | grep -i journal | sed 's/^/R /'; ls -l /mnt | sed 's/^/R /'; um; fs -n -f; done; done

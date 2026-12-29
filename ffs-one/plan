@@ -1,7 +1,16 @@
-trunk k fullnew
-trunk k fullnew L=nolog C=1
-prefull k fullnew
-full k fullnew
-full k fullnew C=1
-full k fullnew BIG=1
-all k fullnew
+trunk k bigwrite SIZE=1100m
+trunk k snaprm SIZE=1100m
+trunk k snapcut
+trunk k snapcut SY=fsync
+log k bigwrite SIZE=1100m
+log k snaprm SIZE=1100m
+log k snapcut
+log k snapcut SY=fsync
+full k bigwrite SIZE=1100m
+full k snaprm SIZE=1100m
+full k snapcut
+full k snapcut SY=fsync
+trunk k fullroll
+trunk k fullbig
+full k fullroll
+full k fullbig
