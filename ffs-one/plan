@@ -1,18 +1,3 @@
-log k bigwrite SIZE=1100m
-log k snaprm SIZE=1100m
-log k snapcut
-log k snapcut SY=fsync
-log k cut S=1
-log k cut S=2 IOPS=400
-trunk k cut S=1
-full k bigwrite SIZE=1100m
-full k snaprm SIZE=1100m
-full k fullroll
-full k fullbig
-full k full
-full k fullino S=1
-full k fullnew
-full k fullapp
-full k fullwr
-full k fullload
-all k fullroll
+nest k fullbig L=log
+nest k fullbig L=nolog
+nest k fullbig L=log N=2

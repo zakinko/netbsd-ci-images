@@ -1,0 +1,42 @@
+count what is freed, for a look
+
+--- sys/ufs/ffs/ffs_alloc.c
++++ sys/ufs/ffs/ffs_alloc.c
+@@ -1569,6 +1569,9 @@
+ 	const bool devvp_is_snapshot = (devvp->v_type != VBLK);
+ 	const int needswap = UFS_FSNEEDSWAP(fs);
+ 
++	if (VFSTOUFS(spec_node_getmountedfs(devvp))->um_snapinfo != NULL)
++		printf("FREE frag %jd size %ld\n", (intmax_t)bno, size);
++
+ 	KASSERT(!devvp_is_snapshot);
+ 
+ 	cg = dtog(fs, bno);
+--- sys/ufs/ffs/ffs_snapshot.c
++++ sys/ufs/ffs/ffs_snapshot.c
+@@ -1989,6 +1989,25 @@
+ 			break;
+ 		}
+ 		/* Only one level of recursion allowed. */
++		if (!snapshot_locked) {
++			struct inode *xp;
++			daddr_t b;
++			struct csum_total *ct = &fs->fs_cstotal;
++
++			printf("NEST lbn %jd cg %d cgoff %jd in inum %ju lblkno %jd bcount %d for snapshot %ju nbfree %jd nffree %jd\n",
++			    (intmax_t)lbn, (int)dtog(fs, ffs_blkstofrags(fs, lbn)),
++			    (intmax_t)(ffs_blkstofrags(fs, lbn) - cgbase(fs, dtog(fs, ffs_blkstofrags(fs, lbn)))),
++			    (uintmax_t)(bp->b_vp == devvp ? 0 : VTOI(bp->b_vp)->i_number),
++			    (intmax_t)bp->b_lblkno, (int)bp->b_bcount,
++			    (uintmax_t)ip->i_number, (intmax_t)ct->cs_nbfree, (intmax_t)ct->cs_nffree);
++			mutex_exit(&si->si_lock);
++			TAILQ_FOREACH(xp, &si->si_snapshots, i_nextsnap) {
++				b = -99;
++				(void)snapblkaddr(ITOV(xp), lbn, &b);
++				printf("NEST snapshot %ju has %jd\n", (uintmax_t)xp->i_number, (intmax_t)b);
++			}
++			mutex_enter(&si->si_lock);
++		}
+ 		KASSERT(snapshot_locked);
+ 		/*
+ 		 * Allocate the block into which to do the copy. Since
