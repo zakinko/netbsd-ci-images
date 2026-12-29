@@ -48,7 +48,9 @@ warn()	# the strict compiler, on the kernel's own command for md.c
 	X='-Wconversion -Wsign-conversion -Wsign-compare -Wformat=2 -Wundef -Wnull-dereference -Wduplicated-cond -Wlogical-op -Wno-error'
 	c=$O/sys/arch/amd64/compile/MDTEST
 	rm -f $c/md.o; (cd $c && $T/bin/nbmake-amd64 -n md.o) >$HOME/m1 2>&1
-	cmd=$(grep -aE 'gcc .*md\.c' $HOME/m1 | tail -1 | sed 's,[^ ]*/md\.c, ,g; s, -o *[^ ]*, ,g; s,&&.*,,'); [ -n "$cmd" ] || die "no command" $HOME/m1
+	# the line is an echo, && and the compiler
+	cmd=$(sed 's/&&/\n/g' $HOME/m1 | grep -aE '^ *[^ ]*-gcc .*/md\.c' | tail -1 | sed 's,[^ ]*/md\.c, ,g; s, -o *[^ ]*, ,g'); [ -n "$cmd" ] || die "no command" $HOME/m1
+	echo "$cmd" | cut -c1-200
 	: >$HOME/w
 	for f in dev/dm/device-mapper dev/dm/dm_target_stripe dev/md; do for a in "" -fanalyzer; do
 		(cd $c && eval "$cmd" $X $a $S/sys/$f.c -o $HOME/w.o) >$HOME/w1 2>&1 || die "warn $f" $HOME/w1
