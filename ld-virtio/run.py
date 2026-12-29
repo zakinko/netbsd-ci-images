@@ -7,6 +7,8 @@ hoto24: like hot24, the queue interrupts on cpu 1 and halt on cpu 0.
 dump: reboot -d on an idle dump disk, then savecore in a second boot.  dumpl: under load.  dumpn: load, no indirect descriptors.
 dumpq: load, a queue of 8.  dumpo: idle, the interrupt on cpu 1 and reboot on cpu 0.  hd: halt -d with a sync, for ports that dump first.
 lat.P.C.I[.i]: P readers, C CPUs, I requests/s at most (0: no limit): the time of a DIOCCACHESYNC; without indirect descriptors unless i.
+mix.P.C.I.S.opts: P processes that read and write next to S that sync.  i: indirect, q: a queue of 8, e: every flush fails,
+d: drvctl -d meanwhile, s: drvctl -S and -R meanwhile.  hotl[q]: halt -qp, which flushes by polling, with 300 processes at work.
 A fourth field is the number of guests at a time."""
 import concurrent.futures as cf, collections, os, re, socket, subprocess, sys, time
 arch = sys.argv[1]
@@ -30,7 +32,7 @@ if not X86: CMD = {k: re.sub(r'(rld\w)d', r'\1c', v) for k, v in CMD.items()}
 WR = 'for i in $(jot %d 4); do dd if=/dev/zero of=/dev/rld${i}d bs=64k count=4 2>/dev/null & done; wait; '
 if not X86: WR = WR.replace('}d', '}c')
 
-def boot(krn, cmd, log, extra=0, opt='', drv2='', d2=None, smp='2', quiet=90, onpanic=1, pic=''):
+def boot(krn, cmd, log, extra=0, opt='', drv2='', d2=None, smp='2', quiet=90, onpanic=1, pic='', flushfail=False):
     t = log.replace('log/', 'tmp-').replace('/', '-'); os.makedirs(t, exist_ok=True)
     def img(n, size, data=b''):
         with open(f'{t}/{n}', 'wb') as f: f.write(data); f.truncate(size)
@@ -41,7 +43,10 @@ def boot(krn, cmd, log, extra=0, opt='', drv2='', d2=None, smp='2', quiet=90, on
     disks = [('root.raw', ',snapshot=on', ''), (img('c', 65536, (f'sysctl -qw ddb.onpanic={onpanic}\n' + cmd + '\n').encode()), '', ''),
              (d2 or img('d', 512 << 20), drv2, opt), (f'out/{krn}/netbsd', ',readonly=on', '')] + [(img(f'x{i}', 8 << 20), '', '') for i in range(extra)]
     for i, (f, d, o) in enumerate(disks):
-        a += ['-drive', f'if=none,id=k{i},format=raw,file={f}{d}', '-device', (f'virtio-blk-pci,addr={i + 3:#x},' if X86 else f'virtio-blk-device,bus=virtio-mmio-bus.{i},') + f'drive=k{i}{o}']
+        src = f'if=none,id=k{i},format=raw,file={f}{d}'
+        if flushfail and i == 2: src = (f'if=none,id=k{i},driver=raw,file.driver=blkdebug,file.image.driver=file,file.image.filename={f},'
+            f'file.inject-error.0.event=none,file.inject-error.0.iotype=flush,file.inject-error.0.errno=5{d}')
+        a += ['-drive', src, '-device', (f'virtio-blk-pci,addr={i + 3:#x},' if X86 else f'virtio-blk-device,bus=virtio-mmio-bus.{i},') + f'drive=k{i}{o}']
     a += ['-chardev', f'socket,id=s0,path={t}/con,server=on,wait=on', '-serial', 'chardev:s0', '-monitor', 'none']
     out = open(log, 'ab'); q = subprocess.Popen(a, stdin=subprocess.DEVNULL, stderr=out); s = socket.socket(socket.AF_UNIX)
     for _ in range(100):
@@ -71,7 +76,7 @@ def boot(krn, cmd, log, extra=0, opt='', drv2='', d2=None, smp='2', quiet=90, on
 
 def why(log):
     x = open(log, 'rb').read().decode(errors='replace')
-    r = [re.sub(r'R -rw.* (\d+) \w+ +\d+ +[\d:]+ ', r'R \1 ', l) for l in x.split('\n') if re.match(r'R (sync|lat|savecore: (no core|reboot|panic)|-rw.*core$)', l)]
+    r = [re.sub(r'R -rw.* (\d+) \w+ +\d+ +[\d:]+ ', r'R \1 ', l) for l in x.split('\n') if re.match(r'R (sync|lat|mix|drvctl|savecore: (no core|reboot|panic)|-rw.*core$)', l)]
     m = re.search(r'panic: (.*)|fatal (.*) in .* mode|(uvm_fault.*)|(assertion.*)', x)
     b = re.findall(r'^(\w+)\(.*\) at (netbsd:\S+)', x, re.M)
     if m: r.append(re.sub(r'0x[0-9a-f]+', 'X', m.group(0))[:110])
@@ -86,7 +91,17 @@ def one(k, scene, n):
     log = f'log/{k}-{scene}-{n}'
     if scene[:4] == 'halt': how = boot(k, WR % int(scene[4:]) + CMD['halt'], log, int(scene[4:]))
     elif scene[:4] == 'hoto': how = boot(k, WR % int(scene[4:]) + MOVE % (int(scene[4:]) + 4) + 'schedctl -A 0 ' + CMD['hot'], log, int(scene[4:]), pic='tcg')
-    elif scene[:3] == 'lat':
+    elif scene[:4] == 'hotl':
+        how = boot(k, 'sysctl -qw kern.maxproc=2000; ulimit -p 1000; lt mix /dev/rld2d 300 4 1000 & sleep 8; echo "R sync halt now"; halt -qp; sleep 1000', log,
+                   opt=',indirect_desc=off' + (',queue-size=8' if scene[4:] == 'q' else ''), drv2=',throttling.iops-total=2000')
+    elif scene[:3] == 'mix':
+        p, c, io, ns, o = (scene + '.').split('.')[1:6]; opt = (',queue-size=8' if 'q' in o else ',queue-size=256') + ('' if 'i' in o else ',indirect_desc=off')
+        bg = ''
+        if 'd' in o: bg = '(sleep 5; n=0; for i in $(jot 200); do drvctl -d ld2 2>/dev/null && n=$((n + 1)); done; echo "R drvctl -d: $n of 200 went through") & '
+        if 's' in o: bg = '(sleep 5; n=0; for i in $(jot 20); do drvctl -S ld2 && drvctl -R ld2 && n=$((n + 1)); sleep .5; done; echo "R drvctl -S and -R: $n of 20 went through") & '
+        end = 'drvctl -d ld2 && echo "R drvctl -d at the end: gone"; ' if 'd' in o else ''
+        how = boot(k, f'sysctl -qw kern.maxproc=2000; ulimit -p 1000; {bg}lt mix /dev/rld2d {p} {ns} 40; {end}halt -qp; sleep 1000', log, opt=opt,
+                   drv2=(f',throttling.iops-total={io}' if io != '0' else ''), smp=c, quiet=150, flushfail='e' in o)
         p, c, io = scene.split('.')[1:4]; opt = ',queue-size=256' + ('' if scene[-1] == 'i' else ',indirect_desc=off')
         how = boot(k, f'sysctl -qw kern.maxproc=2000; ulimit -p 1000; (sleep 20; iostat -x -c 3 -w 5 ld2 | sed "s/^/I /") & lt lat /dev/rld2d {p} 60; halt -qnp; sleep 1000', log, opt=opt, drv2=f',throttling.iops-total={io}' if io != '0' else '', smp=c, quiet=200)
     elif scene[:3] == 'hot': how = boot(k, WR % int(scene[3:]) + CMD['hot'], log, int(scene[3:]))

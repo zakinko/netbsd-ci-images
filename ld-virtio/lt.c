@@ -4,6 +4,8 @@
  * lt lat <dev> <procs> <secs>: procs processes read 512 bytes at a time, and
  *	how long each DIOCCACHESYNC takes meanwhile; the readers stop after
  *	secs + 60, so that a call that lasts as long as the load is seen
+ * lt mix <dev> <readers> <syncers> <secs>: readers and writers next to syncers;
+ *	the longest read and sync, and whether reads go on after the last sync
  */
 #include <sys/types.h>
 #include <sys/dkio.h>
@@ -129,13 +131,115 @@ lat(int fd, int procs, unsigned secs)
 	    stopped ? ", the last only when the readers were stopped" : "");
 }
 
+struct cnt {
+	uint64_t n, err;
+	double max, since;
+};
+
+static void
+work(int fd, struct cnt *c, int sync)
+{
+	static char buf[8192] __aligned(4096);
+	size_t len;
+	off_t off;
+	double t;
+	int bad, one = 1;
+
+	srandom((unsigned)getpid());
+	for (;;) {
+		c->since = now();
+		if (sync)
+			bad = ioctl(fd, DIOCCACHESYNC, &one) == -1;
+		else {
+			len = random() % 4 == 0 ? 4096 : 512;
+			off = (off_t)(random() % 8192) * 4096;
+			if (random() % 8 == 0)
+				bad = pwrite(fd, buf, len, off) == -1;
+			else
+				bad = pread(fd, buf, len, off) == -1;
+		}
+		t = now() - c->since;
+		if (t > c->max)
+			c->max = t;
+		c->n++;
+		c->err += (uint64_t)bad;
+	}
+}
+
+static void
+total(const volatile struct cnt *c, int n, const char *what)
+{
+	double max = 0, t;
+	uint64_t sum = 0, err = 0;
+	int i;
+
+	for (i = 0; i < n; i++) {
+		t = c[i].since ? now() - c[i].since : 0;
+		if (c[i].max > t)
+			t = c[i].max;
+		if (t > max)
+			max = t;
+		sum += c[i].n;
+		err += c[i].err;
+	}
+	printf("R mix %s: %llu, %llu errors, longest %.1f ms\n", what,
+	    (unsigned long long)sum, (unsigned long long)err, max * 1e3);
+	fflush(stdout);
+}
+
+static void
+mix(int fd, int nr, int ns, unsigned secs)
+{
+	struct cnt *c;
+	uint64_t r0 = 0;
+	int i, quiet = 0;
+
+	c = mmap(NULL, 1 << 20, PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED,
+	    -1, 0);
+	if (c == MAP_FAILED)
+		err(1, "mmap");
+	for (i = 0; i < nr + ns; i++)
+		switch (kid[i] = fork()) {
+		case -1:
+			err(1, "fork %d", i);
+		case 0:
+			if (i >= nr)
+				sleep(3);
+			work(fd, &c[i], i >= nr);
+		}
+	sleep(secs);
+	total(c, nr, "reads and writes");
+	total(c + nr, ns, "syncs");
+	for (i = nr; i < nr + ns; i++)
+		kill(kid[i], SIGKILL);
+	sleep(2);
+	for (i = 0; i < nr; i++)
+		r0 += c[i].n;
+	sleep(5);
+	for (i = 0; i < nr; i++) {
+		r0 -= c[i].n;
+		quiet += now() - c[i].since > 5;
+	}
+	printf("R mix after the syncs: %llu in 5 s, %d of %d stand still\n",
+	    (unsigned long long)-r0, quiet, nr);
+	fflush(stdout);
+	for (i = 0; i < nr; i++)
+		kill(kid[i], SIGKILL);
+	signal(SIGALRM, onlate);
+	stopped = 1;
+	alarm(60);
+	while (wait(NULL) != -1 || errno == EINTR)
+		continue;
+	printf("R mix all gone\n");
+}
+
 int
 main(int argc, char **argv)
 {
 	static char buf[16384] __aligned(4096);
 	int fd, i, n, one = 1;
 
-	if (argc != 4 && argc != 5)
+	if (argc < 4 || argc > 6)
 		errx(1, "usage");
 	if ((fd = open(argv[2], O_RDWR)) == -1)
 		err(1, "%s", argv[2]);
@@ -160,6 +264,10 @@ main(int argc, char **argv)
 			    (off_t)(random() % 8192) * 4096) == -1)
 				err(1, "pread");
 		}
+	}
+	if (strcmp(argv[1], "mix") == 0 && argc == 6) {
+		mix(fd, n, atoi(argv[4]), (unsigned)atoi(argv[5]));
+		return 0;
 	}
 	signal(SIGALRM, onalarm);
 	for (; done < n; done++) {
