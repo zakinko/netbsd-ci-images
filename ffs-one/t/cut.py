@@ -1,8 +1,8 @@
-"""cut.py: the power fails N times (S: seed) while files that a snapshot has are overwritten and removed, and files, directories and another
+"""cut.py: the power fails N times (SEED: which ones) while files that a snapshot has are overwritten and removed, and files, directories and another
 snapshot come and go. After each: is the file system good after the replay, does the snapshot have the old data, and can all of it be removed?"""
 import os
 import random
-R = random.Random(int(os.environ.get('S', '1')))
+R = random.Random(int(os.environ.get('SEED', '1')))
 L = os.environ.get('L', 'log')
 OLD = 'old() { yes "old $1" | head -c $(($1 * $1 * 3000 + 700)); }; '
 DO = OLD + r'''nf -O%d -s 128m; mt -o ''' + L + r'''; mkdir /mnt/k; for i in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do old $i > /mnt/k/$i; done; sync; fc fss0 /mnt/s0; sync; (sleep %.2f; echo KILLME) &

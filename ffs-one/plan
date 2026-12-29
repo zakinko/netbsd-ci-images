@@ -1,13 +1,23 @@
-lastblk k fullbig
-all k fullbig
-trunk k logbig SIZE=4000m
-log k logbig SIZE=4000m
-trunk k logscat SIZE=1500m
-log k logscat SIZE=1500m
-trunk k logdirs SIZE=1500m
-log k logdirs SIZE=1500m
-trunk k loghuge SIZE=4000m
-log k loghuge SIZE=4000m
-all k cut S=3
-all k cut S=4 IOPS=400
-all k cut S=5 L=nolog
+trunk k cut SEED=1
+log k cut SEED=1
+log k cut SEED=2 IOPS=400
+all k cut SEED=3
+all k cut SEED=4 IOPS=400
+log k overcc
+all k overcc
+all k expungecc
+full k full C=1
+full g full C=1
+full k full BIG=1 C=1
+full k fullboot L=log
+full k fullboot L=nolog
+full k fullino
+full k fullnew C=1
+full k fullnew BIG=1
+full k fullwr SY=oflag=sync
+all k fullload
+all k fullnew
+all k discard
+all k lastblk
+log k atf DIRS=fs/ffs,fs/vfs,sbin/fsck_ffs
+full k atf DIRS=fs/ffs,fs/vfs,sbin/fsck_ffs

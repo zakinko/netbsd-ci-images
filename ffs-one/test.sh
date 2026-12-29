@@ -11,7 +11,7 @@ if [ ! -d root ]; then
 fi
 mkdir -p res; truncate -s 0 d.img; truncate -s ${SIZE:-512m} d.img; qemu-img create -q -f qcow2 -o cluster_size=4k e.img 64M
 { [ -z "$BIG" ] || echo "BE='-B be'"; for x; do echo "${x%%=*}='$(echo "${x#*=}" | tr , ' ')'"; done; } > vars
-if [ -f ffs-one/t/$t.py ]; then python3 -I ffs-one/t/$t.py > c.cmd; else cp ffs-one/t/$t.cmd c.cmd; fi
+if [ -f ffs-one/t/$t.py ]; then python3 -I ffs-one/t/$t.py > c.cmd || exit 1; else cp ffs-one/t/$t.cmd c.cmd; fi
 r=$(python3 -I ffs-one/run.py in/netbsd.$k c.cmd l)
 { echo "# $v: trunk $(cat in/rev), diffs: $(sed -n "s/^$v+*: *//p" ffs-one/variants)"; echo "# kernel $k, test $t $*: $r"; cat l; } > res/$n.log
 echo "#### $n: $r"; grep -aE '^R |^   |panic|=== host|fatal|assert' res/$n.log | cut -c1-200 | tail -${TAIL:-150}
