@@ -1,8 +1,8 @@
 name: ld at virtio, polling and interrupts
 on:
-  push: { branches: [ldvirtio-dequeue-b] }
+  push: { branches: [ldvirtio-dequeue-c] }
 permissions: { contents: read }
-concurrency: { group: ldvirtio-dequeue-b, cancel-in-progress: true }
+concurrency: { group: ldvirtio-dequeue-c, cancel-in-progress: true }
 env: { BASE: a7ca69981b1e4a85a77ec7fbffe840ad334e6a74, TOOLSKEY: b272467e2d987ddace97a4ac0fdd2d3c9ff529d7 }
 jobs:
   test:
@@ -12,10 +12,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arch: amd64, v: 'b 1 1234 1234L',
-              t: 'b:hoto24:60:4 1:hoto24:60:4 1234:hoto24:20:4 1234:halt3:40:6 b:dumpo:20 1234:dumpo:20 b:flush:2 1234:flush:3 1234:flushi:2 b:dumpq:6 1234:dumpq:6 1234:dumpn:2 1234L:flush:1 1234L:dumpo:2 1234L:halt3:2' }
-          - { arch: i386, v: 'b 1 12 123 1234', t: 'b:hoto24:20:4 1234:hoto24:20:4 1234:halt3:20:4 b:flush:2 1234:flush:3 b:dumpq:4 1234:dumpq:4 b:dumpo:6 1234:dumpo:6 123:dumpo:6' }
-          - { arch: virt68k, v: 'b 1234', t: 'b:halt3:2 1234:halt3:2 b:hd:3 1234:hd:3 b:flush:2 1234:flush:3 b:dumpq:2 1234:dumpq:2' }
+          - { arch: amd64, v: 'b', t: 'b:halt3:150:3' }
+          - { arch: amd64, v: '1', t: '1:halt3:150:3' }
+          - { arch: amd64, v: '1234', t: '1234:halt3:60:3 1234:flush:2 1234:dumpq:2' }
     steps:
       - uses: actions/checkout@v4
       - run: |
@@ -33,7 +32,8 @@ jobs:
           for c in $HOME/tools/bin/*--netbsd*-gcc; do [ -f $c.real ] || { mv $c $c.real; printf '#!/bin/sh\nexec ccache %s.real "$@"\n' $c > $c; chmod 755 $c; }; done
           set -o pipefail
           sh ld-virtio/build.sh ${{ matrix.arch }} ${{ matrix.v }} 2>&1 | tee log/build; [ -f root.raw ]
-      - run: python3 ld-virtio/run.py ${{ matrix.arch }} ${{ matrix.t }}
+      - env: { TCG: 1 }
+        run: python3 ld-virtio/run.py ${{ matrix.arch }} ${{ matrix.t }}
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: 'log ${{ matrix.arch }}', path: log, retention-days: 7 }
+        with: { name: 'log ${{ matrix.arch }} ${{ matrix.v }}', path: log, retention-days: 7 }

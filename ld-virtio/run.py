@@ -15,6 +15,7 @@ for a in sys.argv[2:]:
 Q = {'amd64': ['qemu-system-x86_64', '-M', 'q35', '-accel', 'kvm', '-cpu', 'host'], 'i386': ['qemu-system-i386', '-M', 'q35', '-accel', 'kvm', '-cpu', 'host'],
      'virt68k': ['qemu-system-m68k', '-M', 'virt', '-cpu', 'm68040']}[arch]
 X86 = arch != 'virt68k'
+if os.environ.get('TCG'): Q[4:7] = ['tcg,thread=multi', '-cpu', 'max']   # slower, so the two CPUs meet more often
 MOVE = 'for i in $(jot %d 0); do intrctl affinity -i "msix$i vec 1" -c 1; done; intrctl list; '
 SWAP = 'dkctl ld2 addwedge sw 64 900000 swap; swapctl -D /dev/dk0; '
 CMD = {'halt': 'sync; halt -p; sleep 1000', 'hot': 'halt -qp; sleep 1000',
