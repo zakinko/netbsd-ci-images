@@ -41,6 +41,7 @@ include "arch/amd64/conf/GENERIC"
 options DIAGNOSTIC
 options DEBUG
 options LOCKDEBUG
+makeoptions COPY_SYMTAB=1	# qemu -kernel leaves the symbols out
 X
 {
 	cat "$A/MDTEST"
