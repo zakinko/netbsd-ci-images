@@ -7,7 +7,7 @@ set -- $(sed -n "s/^$v\(+*\): *\(.*\)/\1. \2/p" ffs-one/variants); [ $# -gt 0 ];
 X='-O2 -Wall -Wextra -Wshadow -Wcast-qual -Wconversion -Wsign-conversion -Wsign-compare -Wmissing-prototypes -Wstrict-prototypes -Wpointer-arith -Wformat=2 -Wundef'
 norm() { grep -aE 'warning:' "$1" | sed -E 's/:[0-9]+:[0-9]+:/:/; s,^.*/src/,,' | sort | uniq -c | LC_ALL=C sort; }
 kern() {	# config: build it
-	(cd $HOME/src; ./build.sh -U -u $2 -V BUILDID= -m amd64 -j4 -O $O -T $T -D $D kernel=$1) > $HOME/k.log 2>&1 || { grep -a 'error' $HOME/k.log | head -20; tail -30 $HOME/k.log; exit 1; }
+	(cd $HOME/src; ./build.sh -U -u $2 -V BUILDID= -m amd64 -j4 -O $O -T $T -D $D kernel=$1) > $HOME/k.log 2>&1 || { grep -aE ': (error|warning):' $HOME/k.log | head -40; tail -30 $HOME/k.log; exit 1; }
 }
 strict() {	# file: the objects of the changed files with more warnings, and with the analyzer
 	C=$O/sys/arch/amd64/compile/PRTEST; : > $1
