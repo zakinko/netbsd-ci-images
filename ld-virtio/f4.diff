@@ -1,5 +1,5 @@
 diff --git a/sys/dev/pci/ld_virtio.c b/sys/dev/pci/ld_virtio.c
-index 3c47630..11d3664 100644
+index bad0595..53b1165 100644
 --- a/sys/dev/pci/ld_virtio.c
 +++ b/sys/dev/pci/ld_virtio.c
 @@ -155,6 +155,7 @@ struct virtio_blk_req {
@@ -10,7 +10,7 @@ index 3c47630..11d3664 100644
  	bus_dmamap_t			vr_cmdsts;
  	bus_dmamap_t			vr_payload;
  	void *				vr_datap;
-@@ -700,6 +701,12 @@ ld_virtio_vq_done1(struct ld_virtio_softc *sc, struct virtio_softc *vsc,
+@@ -690,6 +691,12 @@ ld_virtio_vq_done1(struct ld_virtio_softc *sc, struct virtio_softc *vsc,
  	struct buf *bp = vr->vr_bp;
  	const uint32_t rt = virtio_rw32(vsc, vr->vr_hdr.type);
  
@@ -23,7 +23,7 @@ index 3c47630..11d3664 100644
  	vr->vr_bp = NULL;
  
  	bus_dmamap_sync(virtio_dmat(vsc), vr->vr_cmdsts,
-@@ -815,7 +822,7 @@ again:
+@@ -805,7 +812,7 @@ again:
  		return r;
  	}
  
@@ -32,7 +32,7 @@ index 3c47630..11d3664 100644
  	vr->vr_hdr.type   = virtio_rw32(vsc, VIRTIO_BLK_T_OUT);
  	vr->vr_hdr.ioprio = virtio_rw32(vsc, 0);
  	vr->vr_hdr.sector = virtio_rw64(vsc,
-@@ -843,19 +850,13 @@ again:
+@@ -833,19 +840,13 @@ again:
  			 false);
  	virtio_enqueue_commit(vsc, vq, slot, true);
  

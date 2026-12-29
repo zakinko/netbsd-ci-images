@@ -12,8 +12,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arch: amd64, v: 'b bd 1 1d 1234 bi 12i 1234L',
-              t: 'b:halt3:10 bd:halt3:10 1d:halt3:10 b:hot24:10 1:hot24:10 b:flush:2 b:flushi:2 1234:flush:2 bi:hot3:1 12i:hot3:1 b:dump:6 b:dumpl:3 b:dumpn:3 1234:dump:6 1234:dumpl:3 1234:dumpn:3 1234L:halt3:2' }
+          - { arch: amd64, v: 'b 1 1234 1234L',
+              t: 'b:halt3:200:6 1:halt3:200:6 b:hoto24:60:4 1:hoto24:60:4 b:flush:2 1234:flush:2 1234:flushi:2 b:dumpo:20 1234:dumpo:20 b:dumpq:4 1234:dumpq:4 1234:dumpn:2 1234L:flush:1 1234L:dumpo:2 1234L:halt3:2' }
+          - { arch: i386, v: 'b 1234', t: 'b:hoto24:40:4 1234:hoto24:40:4 b:flush:2 1234:flush:2 b:dumpq:3 1234:dumpq:3 b:dumpo:6 1234:dumpo:6' }
+          - { arch: virt68k, v: 'b 1234', t: 'b:halt3:2 1234:halt3:2 b:hd:3 1234:hd:3 b:flush:2 1234:flush:2 b:dumpq:2 1234:dumpq:2' }
     steps:
       - uses: actions/checkout@v4
       - run: |

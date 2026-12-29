@@ -4,6 +4,7 @@ A=$1; shift; W=$PWD; H=$W/ld-virtio; O=$W/out; T=$HOME/tools; cd $HOME/src || ex
 C=sys/arch/$A/conf; g=GENERIC
 printf 'include "arch/%s/conf/%s"\nmakeoptions COPY_SYMTAB=1\n' $A $g > $C/LDV
 printf 'include "arch/%s/conf/%s"\nmakeoptions COPY_SYMTAB=1\noptions DEBUG\noptions LOCKDEBUG\n' $A $g > $C/LDL
+case $A in virt68k) for k in LDV LDL; do printf 'no config netbsd\nconfig netbsd root on ld0c type ffs\n' >> $C/$k; done ;; esac
 X="-Wall -Wextra -Wshadow -Wcast-qual -Wconversion -Wsign-compare -Wmissing-prototypes -Wstrict-prototypes -Wpointer-arith -Wformat=2 -Wundef -fanalyzer"
 P=sys/dev/pci; git log -1 --format='TREE %H %cd'
 for v; do
