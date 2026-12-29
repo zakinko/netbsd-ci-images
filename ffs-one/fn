@@ -9,3 +9,6 @@ fc() { fssconfig -c $1 /mnt $2 > $O 2>&1; r=$?; say "snapshot $2 exit $r $(head 
 ins() { fssconfig fss3 /mnt $1; mount -t ffs -r /dev/fss3 /snap; say "in $1: $2 $(cksum < /snap/$2)"; umount /snap; fssconfig -u fss3; }
 put() { mkdir -p /mnt/$1; j=0; while [ $j -lt $2 ]; do echo "$1 $j" > /mnt/$1/$j; j=$((j + 1)); done; }
 old() { mkdir -p /w; mount -t tmpfs tmpfs /w; cp /v/bin/* /w; cd /w; cp /v/fsck_ffs /sbin/; }	# for the tests that use a vnd in /w
+verb() { sysctl -qw vfs.wapbl.verbose_commit=$1; }	# print the size of each transaction, to klog
+big() { say "largest transactions: $(grep -a 'this transaction' /var/shm/klog | sed 's/.*= //; s/ .*//' | sort -rn | head -3 | tr '\n' ' ')"; }
+loc() { say "$(dumpfs -s $RD 2> /dev/null | grep -iE '^ncg|loc1' | tr -s '\t\n' ' ')"; }

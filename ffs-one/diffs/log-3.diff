@@ -1,19 +1,83 @@
+3 of 4: wapbl: count what freeing the registered blocks adds to the log
+
+--- share/man/man9/wapbl.9
++++ share/man/man9/wapbl.9
+@@ -44,6 +44,7 @@
+ .Nm wapbl_register_inode ,
+ .Nm wapbl_unregister_inode ,
+ .Nm wapbl_register_deallocation ,
++.Nm wapbl_unregister_deallocation ,
+ .Nm wapbl_check_space ,
+ .Nm wapbl_jlock_assert ,
+ .Nm wapbl_junlock_assert
+@@ -77,8 +78,11 @@
+ .Fn wapbl_register_inode "struct wapbl *wl" "ino_t ino" "mode_t mode"
+ .Ft void
+ .Fn wapbl_unregister_inode "struct wapbl *wl" "ino_t ino" "mode_t mode"
++.Ft int
++.Fn wapbl_register_deallocation "struct wapbl *wl" "daddr_t blk" "int len" \
++	"size_t space" "bool force" "void **cookiep"
+ .Ft void
+-.Fn wapbl_register_deallocation "struct wapbl *wl" "daddr_t blk" "int len"
++.Fn wapbl_unregister_deallocation "struct wapbl *wl" "void *cookie"
+ .Ft int
+ .Fn wapbl_check_space "struct wapbl *wl" "size_t len"
+ .Ft void
+@@ -404,7 +408,7 @@ which must have previously been registered with
+ using the same
+ .Fa mode ,
+ now that its initialization has completed.
+-.It Fn wapbl_register_deallocation wl blk len
++.It Fn wapbl_register_deallocation wl blk len space force cookiep
+ Register
+ .Fa len
+ bytes at the disk address
+@@ -413,6 +417,31 @@ as ready for deallocation, so that they will be passed to the
+ .Fa flushfn
+ that was given to
+ .Fn wapbl_start .
++.Fa space
++is the number of bytes that freeing it there may add to the transaction,
++apart from what the file system always writes.
++.Pp
++If the transaction, with that number for all registered blocks, would take
++too much of the log, returns
++.Er EAGAIN ,
++and the caller must go on in a new transaction, see
++.Fn wapbl_check_space .
++If
++.Fa force
++is true, the block is registered all the same.
++This is only for callers that can't cope with a failure and register a few
++blocks in a transaction.
++.Pp
++If
++.Fa cookiep
++is not
++.Dv NULL ,
++it is set to a value for
++.Fn wapbl_unregister_deallocation .
++.It Fn wapbl_unregister_deallocation wl cookie
++Undo
++.Fn wapbl_register_deallocation
++in the same transaction.
+ .It Fn wapbl_check_space wl len
+ Check that there is room for
+ .Fa len
 --- sys/kern/vfs_wapbl.c
 +++ sys/kern/vfs_wapbl.c
-@@ -224,6 +224,7 @@
+@@ -225,6 +225,7 @@ struct wapbl {
  	TAILQ_HEAD(, wapbl_dealloc) wl_dealloclist;	/* lm:	list head */
  	int wl_dealloccnt;				/* lm:	total count */
  	int wl_dealloclim;				/* r:	max count */
-+	size_t wl_deallocspace;		/* m:	log space for each at flush */
++	size_t wl_deallocspace;		/* lm:	log space for them at flush */
  
  	/* hashtable of inode numbers for allocated but unlinked inodes */
  	/* synch ??? */
-@@ -448,6 +449,21 @@
- 	/* Use DPO for journal writes if available */
- 	if (ISSET(wl->wl_dkcache, DKCACHE_DPO))
+@@ -451,6 +452,22 @@ wapbl_dkcache_init(struct wapbl *wl)
  		wl->wl_jwrite_flags |= B_MEDIA_DPO;
-+}
-+
+ }
+ 
 +/*
 + * True if the transaction with len bytes more takes over nquarter quarters
 + * of the log.  The flush callback frees the registered blocks, and what
@@ -23,14 +87,17 @@
 +wapbl_log_is_short(struct wapbl *wl, size_t len, int nquarter)
 +{
 +
-+	len += wapbl_transaction_len(wl);
-+	len += wl->wl_dealloccnt * wl->wl_deallocspace;
++	KASSERT(mutex_owned(&wl->wl_mtx));
++
++	len += wapbl_transaction_len(wl) + wl->wl_deallocspace;
 +
 +	return len > wl->wl_circ_size / 4 * nquarter;
- }
- 
++}
++
  static bool
-@@ -467,7 +483,7 @@
+ wapbl_should_flush(struct wapbl *wl, int nquarter)
+ {
+@@ -468,7 +485,7 @@ wapbl_should_flush(struct wapbl *wl, int nquarter)
  		wl->wl_bufbytes_max / 4 * nquarter) ||
  	    ((wl->wl_bufcount + (lockcount * 10)) >
  		wl->wl_bufcount_max / 4 * nquarter) ||
@@ -39,82 +106,195 @@
  	    (wl->wl_dealloccnt >= (wl->wl_dealloclim / 4 * nquarter));
  }
  
-@@ -2274,6 +2290,23 @@
- 	wapbl_deallocation_free(wl, cookie, false);
- }
+@@ -2197,17 +2214,29 @@ wapbl_dump(struct wapbl *wl)
+ /****************************************************************/
  
-+void
-+wapbl_set_dealloc_space(struct wapbl *wl, size_t space)
-+{
-+
+ int
+-wapbl_register_deallocation(struct wapbl *wl, daddr_t blk, int len, bool force,
+-    void **cookiep)
++wapbl_register_deallocation(struct wapbl *wl, daddr_t blk, int len,
++    size_t space, bool force, void **cookiep)
+ {
+ 	struct wapbl_dealloc *wd;
++	bool isshort;
+ 	int error = 0;
+ 
+ 	wapbl_jlock_assert(wl);
+ 
+ 	mutex_enter(&wl->wl_mtx);
+ 
+-	if (__predict_false(wapbl_should_flush(wl, 3))) {
 +	/*
 +	 * A file is given up from its nested indirect blocks, and each of
-+	 * these is registered before anything below it is freed.  An empty
-+	 * log must have room for that and for some blocks more, or the
-+	 * caller would get EAGAIN forever.
++	 * these is registered before anything below it is freed.  If the
++	 * space for three of them and one block more is over the limit, a
++	 * transaction with little else in it has to take them anyway, or
++	 * the caller would get EAGAIN forever.
 +	 */
-+	space = MIN(space, wl->wl_circ_size / 16);
++	isshort = wapbl_log_is_short(wl, space, 3) &&
++	    (wl->wl_dealloccnt >= 4 ||
++	    wapbl_transaction_len(wl) > wl->wl_circ_size / 4);
 +
-+	mutex_enter(&wl->wl_mtx);
-+	wl->wl_deallocspace = space;
-+	mutex_exit(&wl->wl_mtx);
-+}
-+
- int
- wapbl_check_space(struct wapbl *wl, size_t len)
- {
-@@ -2287,7 +2320,7 @@
- 	 * flushes at one half, so there is room in the next transaction.
- 	 */
- 	mutex_enter(&wl->wl_mtx);
--	if (wapbl_transaction_len(wl) + len > wl->wl_circ_size / 4 * 3)
-+	if (wapbl_log_is_short(wl, len, 3))
- 		error = SET_ERROR(EAGAIN);
++	if (__predict_false(isshort || wapbl_should_flush(wl, 3))) {
+ 		if (!force) {
+ 			wl->wl_wantflush = true;
+ 			error = SET_ERROR(EAGAIN);
+@@ -2224,17 +2253,21 @@ wapbl_register_deallocation(struct wapbl *wl, daddr_t blk, int len, bool force,
+ 		 * and panic later.
+ 		 */
+ 		printf("%s: forced dealloc registration over limit:"
+-		    " %d >= %d\n",
++		    " %d of %d blocks, %zu + %zu of %zu bytes\n",
+ 		    wl->wl_mount->mnt_stat.f_mntonname,
+-		    wl->wl_dealloccnt, wl->wl_dealloclim);
++		    wl->wl_dealloccnt, wl->wl_dealloclim,
++		    wapbl_transaction_len(wl), wl->wl_deallocspace + space,
++		    wl->wl_circ_size);
+ 	}
+ 
+ 	wl->wl_dealloccnt++;
++	wl->wl_deallocspace += space;
  	mutex_exit(&wl->wl_mtx);
  
+ 	wd = pool_get(&wapbl_dealloc_pool, PR_WAITOK);
+ 	wd->wd_blkno = blk;
+ 	wd->wd_len = len;
++	wd->wd_space = space;
+ 
+ 	mutex_enter(&wl->wl_mtx);
+ 	TAILQ_INSERT_TAIL(&wl->wl_dealloclist, wd, wd_entries);
+@@ -2265,6 +2298,8 @@ wapbl_deallocation_free(struct wapbl *wl, struct wapbl_dealloc *wd,
+ 
+ 	TAILQ_REMOVE(&wl->wl_dealloclist, wd, wd_entries);
+ 	wl->wl_dealloccnt--;
++	KASSERT(wl->wl_deallocspace >= wd->wd_space);
++	wl->wl_deallocspace -= wd->wd_space;
+ 
+ 	if (!locked)
+ 		mutex_exit(&wl->wl_mtx);
+@@ -2293,7 +2328,7 @@ wapbl_check_space(struct wapbl *wl, size_t len)
+ 	 * transaction flushed, so that the next one has room.
+ 	 */
+ 	mutex_enter(&wl->wl_mtx);
+-	if (wapbl_transaction_len(wl) + len > wl->wl_circ_size / 4 * 3) {
++	if (wapbl_log_is_short(wl, len, 3)) {
+ 		wl->wl_wantflush = true;
+ 		error = SET_ERROR(EAGAIN);
+ 	}
 --- sys/sys/wapbl.h
 +++ sys/sys/wapbl.h
-@@ -176,6 +176,12 @@
- int	wapbl_register_deallocation(struct wapbl *, daddr_t, int, bool,
- 		void **);
+@@ -98,6 +98,7 @@ struct wapbl_dealloc {
+ 	TAILQ_ENTRY(wapbl_dealloc) wd_entries;
+ 	daddr_t wd_blkno;	/* address of block */
+ 	int wd_len;		/* size of block */
++	size_t wd_space;	/* what freeing it may add to the log */
+ };
+ 
+ typedef void (*wapbl_flush_fn_t)(struct mount *, struct wapbl_dealloc *);
+@@ -171,10 +172,11 @@ void	wapbl_unregister_inode(struct wapbl *, ino_t, mode_t);
+  * Metadata block deallocations must be registered so
+  * that revocations records can be written and to prevent
+  * the corresponding blocks from being reused as data
+- * blocks until the log is on disk.
++ * blocks until the log is on disk.  The flush callback may add as many
++ * bytes to the transaction for a block as the third number says.
+  */
+-int	wapbl_register_deallocation(struct wapbl *, daddr_t, int, bool,
+-		void **);
++int	wapbl_register_deallocation(struct wapbl *, daddr_t, int, size_t,
++		bool, void **);
  void	wapbl_unregister_deallocation(struct wapbl *, void *);
-+
-+/*
-+ * Sets how many bytes the flush callback may add to the transaction for
-+ * each registered deallocation.
-+ */
-+void	wapbl_set_dealloc_space(struct wapbl *, size_t);
  
  /*
-  * Returns EAGAIN if a long operation that needs this many bytes more in
+--- sys/ufs/ffs/ffs_alloc.c
++++ sys/ufs/ffs/ffs_alloc.c
+@@ -500,7 +500,7 @@ ffs_realloccg(struct inode *ip, daddr_t lbprev, daddr_t bprev, daddr_t bpref,
+ 			/* this should never fail */
+ 			error = UFS_WAPBL_REGISTER_DEALLOCATION_FORCE(
+ 			    ip->i_ump->um_mountp, FFS_FSBTODB(fs, bprev),
+-			    osize);
++			    osize, ffs_snapshot_space(ip, osize));
+ 			if (error)
+ 				panic("ffs_realloccg: dealloc registration failed");
+ 		} else {
 --- sys/ufs/ffs/ffs_extern.h
 +++ sys/ufs/ffs/ffs_extern.h
-@@ -159,7 +159,9 @@
+@@ -159,8 +159,14 @@ void	ffs_snapremove(struct vnode *);
  int	ffs_snapshot(struct mount *, struct vnode *, struct timespec *);
  void	ffs_snapshot_mount(struct mount *);
  void	ffs_snapshot_unmount(struct mount *);
 +int	ffs_snapcount(struct mount *);
  void	ffs_snapgone(struct vnode *);
-+void	ffs_snapshot_wapbl_space(struct mount *);
  int	ffs_snapshot_read(struct vnode *, struct uio *, int);
++#ifdef FFS_NO_SNAPSHOT
++#define	ffs_snapshot_space(ip, len)	((size_t)0)
++#else
++size_t	ffs_snapshot_space(struct inode *, int);
++#endif
  
  /* Write Ahead Physical Block Logging */
+ void	ffs_wapbl_verify_inodes(struct mount *, const char *);
+--- sys/ufs/ffs/ffs_inode.c
++++ sys/ufs/ffs/ffs_inode.c
+@@ -275,8 +275,13 @@ ffs_truncate(struct vnode *ovp, off_t length, int ioflag, kauth_cred_t cred)
+ 					continue;
+ 				bsize = ffs_sblksize(fs, osize, i);
+ 				if (wapbl) {
+-					error = UFS_WAPBL_REGISTER_DEALLOCATION(omp,
+-					    FFS_FSBTODB(fs, oldblks[i]), bsize, NULL);
++					/*
++					 * The inode does not have them any
++					 * more, so this must not fail.
++					 */
++					error = UFS_WAPBL_REGISTER_DEALLOCATION_FORCE(omp,
++					    FFS_FSBTODB(fs, oldblks[i]), bsize,
++					    ffs_snapshot_space(oip, bsize));
+ 					if (error)
+ 						return error;
+ 				} else 
+@@ -482,6 +487,7 @@ ffs_truncate(struct vnode *ovp, off_t length, int ioflag, kauth_cred_t cred)
+ 				error = UFS_WAPBL_REGISTER_DEALLOCATION(
+ 				    oip->i_ump->um_mountp,
+ 				    FFS_FSBTODB(fs, bn), fs->fs_bsize,
++				    ffs_snapshot_space(oip, fs->fs_bsize),
+ 				    &dcookie);
+ 				if (error)
+ 					goto out;
+@@ -525,7 +531,8 @@ ffs_truncate(struct vnode *ovp, off_t length, int ioflag, kauth_cred_t cred)
+ 		    (ovp->v_type != VREG)) {
+ 			error = UFS_WAPBL_REGISTER_DEALLOCATION(
+ 			    oip->i_ump->um_mountp,
+-			    FFS_FSBTODB(fs, bn), bsize, NULL);
++			    FFS_FSBTODB(fs, bn), bsize,
++			    ffs_snapshot_space(oip, bsize), NULL);
+ 			if (error)
+ 				goto out;
+ 		} else
+@@ -565,7 +572,9 @@ ffs_truncate(struct vnode *ovp, off_t length, int ioflag, kauth_cred_t cred)
+ 			    (ovp->v_type != VREG)) {
+ 				error = UFS_WAPBL_REGISTER_DEALLOCATION(
+ 				    oip->i_ump->um_mountp, FFS_FSBTODB(fs, bn),
+-				    oldspace - newspace, NULL);
++				    oldspace - newspace,
++				    ffs_snapshot_space(oip, oldspace - newspace),
++				    NULL);
+ 				if (error)
+ 					goto out;
+ 			} else
+@@ -743,6 +752,7 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
+ 			error = UFS_WAPBL_REGISTER_DEALLOCATION(
+ 			    ip->i_ump->um_mountp,
+ 			    FFS_FSBTODB(fs, nb), fs->fs_bsize,
++			    ffs_snapshot_space(ip, fs->fs_bsize),
+ 			    &dcookie);
+ 			if (error)
+ 				goto out;
 --- sys/ufs/ffs/ffs_snapshot.c
 +++ sys/ufs/ffs/ffs_snapshot.c
-@@ -292,6 +292,7 @@
- 	}
- 	si->si_gen++;
- 	mutex_exit(&si->si_lock);
-+	ffs_snapshot_wapbl_space(mp);
- 
- 	vp->v_vflag |= VV_SYSTEM;
- 	/*
-@@ -1363,6 +1364,38 @@
- 	}
- 	bpj /= fs->fs_bsize;
+@@ -1367,6 +1367,51 @@ blocks_in_journal(struct fs *fs)
  	return (bpj > 0 ? bpj : 1);
-+}
-+
+ }
+ 
 +/*
 + * Return the number of active snapshots.
 + */
@@ -134,57 +314,67 @@
 +}
 +
 +/*
-+ * Tell the log what freeing a block may change for the active snapshots,
-+ * see ffs_snapblkfree().  For each of them that is a block of pointers, and
-+ * for a fragment either its copy or the cylinder group for the copy.
++ * How many bytes can freeing len bytes of this file change in the active
++ * snapshots?  See ffs_snapblkfree().
 + */
-+void
-+ffs_snapshot_wapbl_space(struct mount *mp)
++size_t
++ffs_snapshot_space(struct inode *ip, int len)
 +{
-+	size_t space __unused;
++	size_t bsize = ip->i_fs->fs_bsize;
++	size_t n = ffs_snapcount(ip->i_ump->um_mountp);
 +
-+	space = 2 * (size_t)ffs_snapcount(mp) * VFSTOUFS(mp)->um_fs->fs_bsize;
-+	UFS_WAPBL_SET_DEALLOC_SPACE(mp, space);
- }
- 
++	if (n == 0)
++		return 0;
++
++	/*
++	 * Each snapshot gets a copy of a fragment.  That is a block of
++	 * pointers, and a cylinder group for the new block.
++	 */
++	if (len < (int)bsize)
++		return 2 * n * bsize;
++
++	/*
++	 * A whole block goes to one snapshot, which has to change a block of
++	 * pointers.  A block of a snapshot is marked in all the others.
++	 */
++	return (ip->i_flags & SF_SNAPSHOT) != 0 ? n * bsize : bsize;
++}
++
  /*
-@@ -1457,6 +1490,7 @@
- 			mutex_exit(&si->si_snaplock);
- 			fscow_disestablish(mp, ffs_copyonwrite, devvp);
- 		}
-+		ffs_snapshot_wapbl_space(mp);
- 		if (ip->i_snapblklist != NULL) {
- 			free(ip->i_snapblklist, M_UFSMNT);
- 			ip->i_snapblklist = NULL;
---- sys/ufs/ffs/ffs_wapbl.c
-+++ sys/ufs/ffs/ffs_wapbl.c
-@@ -365,6 +365,9 @@
- 				return error;
- 
- 			mp->mnt_wapbl_op = &wapbl_ops;
-+#ifndef FFS_NO_SNAPSHOT
-+			ffs_snapshot_wapbl_space(mp);
-+#endif
- 
- #ifdef WAPBL_DEBUG
- 			printf("%s: %s: enabling logging\n", __func__,
+  * Decrement extra reference on snapshot when last name is removed.
+  * It will not be freed until the last open reference goes away.
 --- sys/ufs/ufs/ufs_wapbl.h
 +++ sys/ufs/ufs/ufs_wapbl.h
-@@ -143,6 +143,8 @@
- #define	UFS_WAPBL_UNREGISTER_DEALLOCATION(mp, cookie)			\
- 	if (mp->mnt_wapbl) wapbl_unregister_deallocation(mp->mnt_wapbl, cookie)
+@@ -126,17 +126,17 @@ ufs_wapbl_end(struct mount *mp)
+ #define	UFS_WAPBL_UNREGISTER_INODE(mp, ino, mode)			\
+ 	if (mp->mnt_wapbl) wapbl_unregister_inode(mp->mnt_wapbl, ino, mode)
  
-+#define	UFS_WAPBL_SET_DEALLOC_SPACE(mp, space)				\
-+	if ((mp)->mnt_wapbl) wapbl_set_dealloc_space((mp)->mnt_wapbl, space)
- #define	UFS_WAPBL_CHECK_SPACE(mp, len)					\
- 	((mp)->mnt_wapbl ? wapbl_check_space((mp)->mnt_wapbl, len) : 0)
+-#define	UFS_WAPBL_REGISTER_DEALLOCATION(mp, blk, len, cookiep)		\
++#define	UFS_WAPBL_REGISTER_DEALLOCATION(mp, blk, len, space, cookiep)	\
+ 	(mp->mnt_wapbl)							\
+ 	    ? wapbl_register_deallocation(mp->mnt_wapbl, blk, len,	\
+-		false, cookiep)						\
++		space, false, cookiep)					\
+ 	    : 0
  
-@@ -157,6 +159,7 @@
- #define	UFS_WAPBL_REGISTER_DEALLOCATION(mp, blk, len, cookiep)		0
- #define	UFS_WAPBL_REGISTER_DEALLOCATION_FORCE(mp, blk, len)		0
+-#define	UFS_WAPBL_REGISTER_DEALLOCATION_FORCE(mp, blk, len)		\
++#define	UFS_WAPBL_REGISTER_DEALLOCATION_FORCE(mp, blk, len, space)	\
+ 	(								\
+ 	  (mp->mnt_wapbl)						\
+ 	    ? wapbl_register_deallocation(mp->mnt_wapbl, blk, len,	\
+-		true, NULL)						\
++		space, true, NULL)					\
+ 	    : 0								\
+ 	)
+ 
+@@ -154,8 +154,8 @@ ufs_wapbl_end(struct mount *mp)
+ #define	UFS_WAPBL_JUNLOCK_ASSERT(mp)
+ #define	UFS_WAPBL_REGISTER_INODE(mp, ino, mode)		do { } while (0)
+ #define	UFS_WAPBL_UNREGISTER_INODE(mp, ino, mode)	do { } while (0)
+-#define	UFS_WAPBL_REGISTER_DEALLOCATION(mp, blk, len, cookiep)		0
+-#define	UFS_WAPBL_REGISTER_DEALLOCATION_FORCE(mp, blk, len)		0
++#define	UFS_WAPBL_REGISTER_DEALLOCATION(mp, blk, len, space, cookiep)	0
++#define	UFS_WAPBL_REGISTER_DEALLOCATION_FORCE(mp, blk, len, space)	0
  #define	UFS_WAPBL_UNREGISTER_DEALLOCATION(mp, cookie)	do { } while (0)
-+#define	UFS_WAPBL_SET_DEALLOC_SPACE(mp, space)		do { } while (0)
  #define	UFS_WAPBL_CHECK_SPACE(mp, len)			0
  #endif
- 
-

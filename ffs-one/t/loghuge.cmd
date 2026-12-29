@@ -1,0 +1,3 @@
+# loghuge.cmd: one write(2) of W: a new file without a snapshot, or over a file that a snapshot has. LG: size of the log
+ulimit -d unlimited; for t in ${T:-new over}; do for w in ${W:-400m 1400m}; do for l in ${LG:-1m 0}; do say "==== $t, one write of $w, log $l"; nf -O2 -b 8192 -f 1024; [ $l = 0 ] || tunefs -l $l $RD > /dev/null 2>&1; mt -o log; loc; [ $t = new ] || { dd if=/dev/zero of=/mnt/f bs=1m count=1400 2> /dev/null; sync; fc fss0 /mnt/s0; sync; sync; }
+: > /var/shm/klog; verb 1; dd if=/dev/zero of=/mnt/f bs=$w count=1 conv=notrunc 2> $O; say "dd exit $? $(tail -1 $O)"; sync; sync; verb 0; big; um; fs -n -f; done; done; done

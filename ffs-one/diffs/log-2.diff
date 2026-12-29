@@ -1,11 +1,115 @@
+2 of 4: ffs: end the transaction when freeing a scattered file fills the log
+
+--- share/man/man9/wapbl.9
++++ share/man/man9/wapbl.9
+@@ -27,7 +27,7 @@
+ .\" ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ .\" POSSIBILITY OF SUCH DAMAGE.
+ .\"
+-.Dd March 26, 2015
++.Dd December 29, 2026
+ .Dt WAPBL 9
+ .Os
+ .Sh NAME
+@@ -44,6 +44,7 @@
+ .Nm wapbl_register_inode ,
+ .Nm wapbl_unregister_inode ,
+ .Nm wapbl_register_deallocation ,
++.Nm wapbl_check_space ,
+ .Nm wapbl_jlock_assert ,
+ .Nm wapbl_junlock_assert
+ .Nd write-ahead physical block logging for file systems
+@@ -78,6 +79,8 @@
+ .Fn wapbl_unregister_inode "struct wapbl *wl" "ino_t ino" "mode_t mode"
+ .Ft void
+ .Fn wapbl_register_deallocation "struct wapbl *wl" "daddr_t blk" "int len"
++.Ft int
++.Fn wapbl_check_space "struct wapbl *wl" "size_t len"
+ .Ft void
+ .Fn wapbl_jlock_assert "struct wapbl *wl"
+ .Ft void
+@@ -410,6 +413,21 @@ as ready for deallocation, so that they will be passed to the
+ .Fa flushfn
+ that was given to
+ .Fn wapbl_start .
++.It Fn wapbl_check_space wl len
++Check that there is room for
++.Fa len
++more bytes in the current transaction, which must be locked.
++A long operation that adds buffers to the transaction, such as freeing the
++blocks of a large file, can use this to find out when to stop.
++.Pp
++If there is no room, returns
++.Er EAGAIN .
++The caller must then make what it has done so far consistent, end the
++transaction with
++.Fn wapbl_end ,
++and go on in a new one.
++.Fn wapbl_begin
++will flush the old one first.
+ .It Fn wapbl_jlock_assert wl
+ Assert that the current transaction is locked.
+ .Pp
 --- sys/kern/vfs_wapbl.c
 +++ sys/kern/vfs_wapbl.c
-@@ -2272,6 +2272,26 @@
+@@ -124,6 +124,7 @@ struct wapbl {
+ 					filesystem device */
  
- 	KASSERT(cookie != NULL);
+ 	unsigned wl_lock_count;	/* m:	Count of transactions in progress */
++	bool wl_wantflush;	/* m:	flush at the next wapbl_begin() */
+ 
+ 	size_t wl_circ_size;	/* r:	Number of bytes in buffer of log */
+ 	size_t wl_circ_off;	/* r:	Number of bytes reserved at start */
+@@ -1229,7 +1230,7 @@ wapbl_begin(struct wapbl *wl, const char *file, int line)
+ 	KDASSERT(wl);
+ 
+ 	mutex_enter(&wl->wl_mtx);
+-	doflush = wapbl_should_flush(wl, 2);
++	doflush = wl->wl_wantflush || wapbl_should_flush(wl, 2);
+ 	mutex_exit(&wl->wl_mtx);
+ 
+ 	if (doflush) {
+@@ -1785,14 +1786,14 @@ wapbl_flush(struct wapbl *wl, int waitfor)
+ 	 * unless there are other outstanding bufs.
+ 	 */
+ 	if (!waitfor) {
+-		size_t nbufs;
++		bool skip;
+ 		mutex_enter(&wl->wl_mtx);	/* XXX need mutex here to
+ 						   protect the KASSERTS */
+-		nbufs = wl->wl_bufcount;
++		skip = wl->wl_bufcount == 0 && !wl->wl_wantflush;
+ 		KASSERT((wl->wl_bufcount == 0) == (wl->wl_bufbytes == 0));
+ 		KASSERT((wl->wl_bufcount == 0) == (wl->wl_bcount == 0));
+ 		mutex_exit(&wl->wl_mtx);
+-		if (nbufs == 0)
++		if (skip)
+ 			return 0;
+ 	}
+ 
+@@ -1979,6 +1980,10 @@ out:
+ 	if (error) {
+ 		wl->wl_flush_abort(wl->wl_mount,
+ 		    TAILQ_FIRST(&wl->wl_dealloclist));
++	} else {
++		mutex_enter(&wl->wl_mtx);
++		wl->wl_wantflush = false;
++		mutex_exit(&wl->wl_mtx);
+ 	}
+ 
+ #ifdef WAPBL_DEBUG_PRINT
+@@ -2204,6 +2209,7 @@ wapbl_register_deallocation(struct wapbl *wl, daddr_t blk, int len, bool force,
+ 
+ 	if (__predict_false(wapbl_should_flush(wl, 3))) {
+ 		if (!force) {
++			wl->wl_wantflush = true;
+ 			error = SET_ERROR(EAGAIN);
+ 			goto out;
+ 		}
+@@ -2274,6 +2280,28 @@ wapbl_unregister_deallocation(struct wapbl *wl, void *cookie)
  	wapbl_deallocation_free(wl, cookie, false);
-+}
-+
+ }
+ 
 +int
 +wapbl_check_space(struct wapbl *wl, size_t len)
 +{
@@ -14,22 +118,26 @@
 +	wapbl_jlock_assert(wl);
 +
 +	/*
-+	 * Only the length counts here.  Three quarters of the log is also
-+	 * where wapbl_register_deallocation() stops, and wapbl_begin()
-+	 * flushes at one half, so there is room in the next transaction.
++	 * Three quarters of the log is also where
++	 * wapbl_register_deallocation() stops.  Like that, have the
++	 * transaction flushed, so that the next one has room.
 +	 */
 +	mutex_enter(&wl->wl_mtx);
-+	if (wapbl_transaction_len(wl) + len > wl->wl_circ_size / 4 * 3)
++	if (wapbl_transaction_len(wl) + len > wl->wl_circ_size / 4 * 3) {
++		wl->wl_wantflush = true;
 +		error = SET_ERROR(EAGAIN);
++	}
 +	mutex_exit(&wl->wl_mtx);
 +
 +	return error;
- }
- 
++}
++
  /****************************************************************/
+ 
+ static void
 --- sys/sys/vnode.h
 +++ sys/sys/vnode.h
-@@ -300,6 +300,7 @@
+@@ -300,6 +300,7 @@ struct vattr {
  #define	IO_EXT		0x01000		/* operate on extended attributes */
  #define	IO_DIRECT	0x02000		/* direct I/O hint */
  #define	IO_JOURNALLOCKED 0x04000	/* journal is already locked */
@@ -39,22 +147,22 @@
  #define	IO_ADV_SHIFT	0
 --- sys/sys/wapbl.h
 +++ sys/sys/wapbl.h
-@@ -176,6 +176,12 @@
- int	wapbl_register_deallocation(struct wapbl *, daddr_t, int, bool,
+@@ -177,6 +177,12 @@ int	wapbl_register_deallocation(struct wapbl *, daddr_t, int, bool,
  		void **);
  void	wapbl_unregister_deallocation(struct wapbl *, void *);
-+
+ 
 +/*
 + * Returns EAGAIN if a long operation that needs this many bytes more in
 + * the log has to be continued in the next transaction.
 + */
 +int	wapbl_check_space(struct wapbl *, size_t);
- 
++
  void	wapbl_jlock_assert(struct wapbl *wl);
  void	wapbl_junlock_assert(struct wapbl *wl);
+ 
 --- sys/ufs/ffs/ffs_inode.c
 +++ sys/ufs/ffs/ffs_inode.c
-@@ -94,7 +94,7 @@
+@@ -94,7 +94,7 @@ __KERNEL_RCSID(0, "$NetBSD: ffs_inode.c,v 1.133 2026/12/10 21:24:29 christos Exp
  #include <ufs/ffs/ffs_extern.h>
  
  static int ffs_indirtrunc(struct inode *, daddr_t, daddr_t, daddr_t, int,
@@ -63,7 +171,7 @@
  
  /*
   * Update the access, modified, and inode change times as specified
-@@ -491,7 +491,7 @@
+@@ -491,7 +491,7 @@ ffs_truncate(struct vnode *ovp, off_t length, int ioflag, kauth_cred_t cred)
  			    
  			error = ffs_indirtrunc(oip, indir_lbn[level],
  			    FFS_FSBTODB(fs, bn), lastiblock[level], level,
@@ -72,7 +180,7 @@
  			if (error) {
  				if (dcookie) {
  					UFS_WAPBL_UNREGISTER_DEALLOCATION(
-@@ -629,7 +629,7 @@
+@@ -629,7 +629,7 @@ out:
   */
  static int
  ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
@@ -81,7 +189,7 @@
  {
  	int i;
  	struct buf *bp;
-@@ -747,12 +747,24 @@
+@@ -747,12 +747,24 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
  			if (error)
  				goto out;
  		} else {
@@ -107,7 +215,7 @@
  			if (error) {
  				if (dcookie) {
  					UFS_WAPBL_UNREGISTER_DEALLOCATION(
-@@ -779,7 +791,7 @@
+@@ -779,7 +791,7 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
  		nb = RBAP(ip, i);
  		if (nb != 0) {
  			error = ffs_indirtrunc(ip, nlbn, FFS_FSBTODB(fs, nb),
@@ -118,7 +226,7 @@
  		}
 --- sys/ufs/ufs/ufs_inode.c
 +++ sys/ufs/ufs/ufs_inode.c
-@@ -311,7 +311,7 @@
+@@ -311,7 +311,7 @@ ufs_truncate_retry(struct vnode *vp, int ioflag, uint64_t newsize,
  		if (error)
  			goto out;
  
@@ -129,7 +237,7 @@
  		if (error != 0 && error != EAGAIN)
 --- sys/ufs/ufs/ufs_wapbl.h
 +++ sys/ufs/ufs/ufs_wapbl.h
-@@ -143,6 +143,9 @@
+@@ -143,6 +143,9 @@ ufs_wapbl_end(struct mount *mp)
  #define	UFS_WAPBL_UNREGISTER_DEALLOCATION(mp, cookie)			\
  	if (mp->mnt_wapbl) wapbl_unregister_deallocation(mp->mnt_wapbl, cookie)
  
@@ -139,7 +247,7 @@
  #else /* ! WAPBL */
  #define	UFS_WAPBL_BEGIN(mp) (__USE(mp), 0)
  #define	UFS_WAPBL_END(mp)	do { } while (0)
-@@ -154,6 +157,7 @@
+@@ -154,6 +157,7 @@ ufs_wapbl_end(struct mount *mp)
  #define	UFS_WAPBL_REGISTER_DEALLOCATION(mp, blk, len, cookiep)		0
  #define	UFS_WAPBL_REGISTER_DEALLOCATION_FORCE(mp, blk, len)		0
  #define	UFS_WAPBL_UNREGISTER_DEALLOCATION(mp, cookie)	do { } while (0)
@@ -147,4 +255,3 @@
  #endif
  
  #endif /* !_UFS_UFS_UFS_WAPBL_H_ */
-

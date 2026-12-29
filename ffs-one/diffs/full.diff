@@ -2,7 +2,7 @@
 
 --- sys/ufs/ffs/ffs_snapshot.c
 +++ sys/ufs/ffs/ffs_snapshot.c
-@@ -682,6 +682,12 @@ snapshot_expunge(struct mount *mp, struct vnode *vp, struct fs *copy_fs,
+@@ -683,6 +683,12 @@ snapshot_expunge(struct mount *mp, struct vnode *vp, struct fs *copy_fs,
  	    &ctx)))
  	{
  		/*
@@ -15,7 +15,7 @@
  		 * If there is a fragment, clear it here.
  		 */
  		xp = VTOI(xvp);
-@@ -692,7 +698,7 @@ snapshot_expunge(struct mount *mp, struct vnode *vp, struct fs *copy_fs,
+@@ -693,7 +699,7 @@ snapshot_expunge(struct mount *mp, struct vnode *vp, struct fs *copy_fs,
  			if (len > 0 && len < fs->fs_bsize) {
  				error = UFS_WAPBL_BEGIN(mp);
  				if (error) {
@@ -24,7 +24,7 @@
  					vfs_vnode_iterator_destroy(marker);
  					goto out;
  				}
-@@ -715,7 +721,7 @@ snapshot_expunge(struct mount *mp, struct vnode *vp, struct fs *copy_fs,
+@@ -716,7 +722,7 @@ snapshot_expunge(struct mount *mp, struct vnode *vp, struct fs *copy_fs,
  				UFS_WAPBL_END(mp);
  			}
  		}
@@ -38,48 +38,51 @@
 
 --- sys/kern/vfs_wapbl.c
 +++ sys/kern/vfs_wapbl.c
-@@ -2211,6 +2211,8 @@ int
- wapbl_register_deallocation(struct wapbl *wl, daddr_t blk, int len, bool force,
-     void **cookiep)
+@@ -2221,6 +2221,8 @@ int
+ wapbl_register_deallocation(struct wapbl *wl, daddr_t blk, int len,
+     size_t space, bool force, void **cookiep)
  {
 +	static struct timeval lasttime;
 +	static const struct timeval interval = { .tv_sec = 10 };
  	struct wapbl_dealloc *wd;
+ 	bool isshort;
  	int error = 0;
- 
-@@ -2233,10 +2235,11 @@ wapbl_register_deallocation(struct wapbl *wl, daddr_t blk, int len, bool force,
+@@ -2256,12 +2258,13 @@ wapbl_register_deallocation(struct wapbl *wl, daddr_t blk, int len,
  		 * many times, this could overflow maximum transaction size
  		 * and panic later.
  		 */
 -		printf("%s: forced dealloc registration over limit:"
--		    " %d >= %d\n",
+-		    " %d of %d blocks, %zu + %zu of %zu bytes\n",
 -		    wl->wl_mount->mnt_stat.f_mntonname,
--		    wl->wl_dealloccnt, wl->wl_dealloclim);
+-		    wl->wl_dealloccnt, wl->wl_dealloclim,
+-		    wapbl_transaction_len(wl), wl->wl_deallocspace + space,
+-		    wl->wl_circ_size);
 +		if (ratecheck(&lasttime, &interval))
 +			printf("%s: forced dealloc registration over limit:"
-+			    " %d >= %d\n",
++			    " %d of %d blocks, %zu + %zu of %zu bytes\n",
 +			    wl->wl_mount->mnt_stat.f_mntonname,
-+			    wl->wl_dealloccnt, wl->wl_dealloclim);
++			    wl->wl_dealloccnt, wl->wl_dealloclim,
++			    wapbl_transaction_len(wl),
++			    wl->wl_deallocspace + space, wl->wl_circ_size);
  	}
  
  	wl->wl_dealloccnt++;
-@@ -2317,8 +2320,12 @@ wapbl_check_space(struct wapbl *wl, size_t len)
+@@ -2350,8 +2353,11 @@ wapbl_check_space(struct wapbl *wl, size_t len)
  	/*
- 	 * Only the length counts here.  Three quarters of the log is also
- 	 * where wapbl_register_deallocation() stops, and wapbl_begin()
--	 * flushes at one half, so there is room in the next transaction.
-+	 * flushes at one half, so there is room for a quarter in the next
-+	 * transaction.
+ 	 * Three quarters of the log is also where
+ 	 * wapbl_register_deallocation() stops.  Like that, have the
+-	 * transaction flushed, so that the next one has room.
++	 * transaction flushed, so that the next one has room for a quarter.
  	 */
 +	if (len > wl->wl_circ_size / 4)
 +		return SET_ERROR(EFBIG);
 +
  	mutex_enter(&wl->wl_mtx);
- 	if (wapbl_log_is_short(wl, len, 3))
- 		error = SET_ERROR(EAGAIN);
+ 	if (wapbl_log_is_short(wl, len, 3)) {
+ 		wl->wl_wantflush = true;
 --- sys/sys/wapbl.h
 +++ sys/sys/wapbl.h
-@@ -185,7 +185,8 @@ void	wapbl_set_dealloc_space(struct wapbl *, size_t);
+@@ -181,7 +181,8 @@ void	wapbl_unregister_deallocation(struct wapbl *, void *);
  
  /*
   * Returns EAGAIN if a long operation that needs this many bytes more in
@@ -91,16 +94,16 @@
  
 --- sys/ufs/ffs/ffs_alloc.c
 +++ sys/ufs/ffs/ffs_alloc.c
-@@ -500,7 +500,7 @@ ffs_realloccg(struct inode *ip, daddr_t lbprev, daddr_t bprev, daddr_t bpref,
+@@ -499,7 +499,7 @@ ffs_realloccg(struct inode *ip, daddr_t lbprev, daddr_t bprev, daddr_t bpref,
  			/* this should never fail */
  			error = UFS_WAPBL_REGISTER_DEALLOCATION_FORCE(
  			    ip->i_ump->um_mountp, FFS_FSBTODB(fs, bprev),
--			    osize);
-+			    osize, NULL);
+-			    osize, ffs_snapshot_space(ip, osize));
++			    osize, ffs_snapshot_space(ip, osize), NULL);
  			if (error)
  				panic("ffs_realloccg: dealloc registration failed");
  		} else {
-@@ -1821,6 +1821,23 @@ ffs_blkfree(struct fs *fs, struct vnode *devvp, daddr_t bno, long size,
+@@ -1820,6 +1820,23 @@ ffs_blkfree(struct fs *fs, struct vnode *devvp, daddr_t bno, long size,
  	}
  }
  
@@ -126,7 +129,29 @@
   *
 --- sys/ufs/ffs/ffs_balloc.c
 +++ sys/ufs/ffs/ffs_balloc.c
-@@ -255,8 +255,10 @@ ffs_balloc_ufs1(struct vnode *vp, off_t off, int size, kauth_cred_t cred,
+@@ -93,9 +93,20 @@ int
+ ffs_balloc(struct vnode *vp, off_t off, int size, kauth_cred_t cred, int flags,
+     struct buf **bpp)
+ {
++	struct inode *ip = VTOI(vp);
+ 	int error;
+ 
+-	if (VTOI(vp)->i_fs->fs_magic == FS_UFS2_MAGIC)
++	/*
++	 * The file gets longer, and ffs_truncate() may have to undo that.
++	 * Both have to write the inode, so see that this can be done.
++	 */
++	if ((ip->i_flags & SF_SNAPSHOT) == 0 && off + size > ip->i_size) {
++		error = ffs_copy_inode(ip);
++		if (error)
++			return error;
++	}
++
++	if (ip->i_fs->fs_magic == FS_UFS2_MAGIC)
+ 		error = ffs_balloc_ufs2(vp, off, size, cred, flags, bpp);
+ 	else
+ 		error = ffs_balloc_ufs1(vp, off, size, cred, flags, bpp);
+@@ -255,8 +266,10 @@ ffs_balloc_ufs1(struct vnode *vp, off_t off, int size, kauth_cred_t cred,
  			if (bpp != NULL) {
  				error = ffs_getblk(vp, lbn, FFS_FSBTODB(fs, newb),
  				    nsize, (flags & B_CLRBUF) != 0, bpp);
@@ -138,7 +163,7 @@
  			}
  		}
  		ip->i_ffs1_db[lbn] = ufs_rw32((u_int32_t)newb, needswap);
-@@ -324,7 +326,7 @@ ffs_balloc_ufs1(struct vnode *vp, off_t off, int size, kauth_cred_t cred,
+@@ -324,7 +337,7 @@ ffs_balloc_ufs1(struct vnode *vp, off_t off, int size, kauth_cred_t cred,
  			brelse(bp, 0);
  			continue;
  		}
@@ -147,7 +172,7 @@
  			brelse(bp, 0);
  			goto fail;
  		}
-@@ -385,7 +387,7 @@ ffs_balloc_ufs1(struct vnode *vp, off_t off, int size, kauth_cred_t cred,
+@@ -385,7 +398,7 @@ ffs_balloc_ufs1(struct vnode *vp, off_t off, int size, kauth_cred_t cred,
  	 */
  
  	if (nb == 0) {
@@ -156,7 +181,7 @@
  			brelse(bp, 0);
  			goto fail;
  		}
-@@ -649,8 +651,10 @@ ffs_balloc_ufs2(struct vnode *vp, off_t off, int size, kauth_cred_t cred,
+@@ -649,8 +662,10 @@ ffs_balloc_ufs2(struct vnode *vp, off_t off, int size, kauth_cred_t cred,
  				return (error);
  			error = ffs_getblk(vp, -1 - lbn, FFS_FSBTODB(fs, newb),
  			    nsize, (flags & B_CLRBUF) != 0, &bp);
@@ -168,7 +193,7 @@
  		}
  		dp->di_extb[lbn] = ufs_rw64(FFS_DBTOFSB(fs, bp->b_blkno),
  		    needswap);
-@@ -775,8 +779,10 @@ ffs_balloc_ufs2(struct vnode *vp, off_t off, int size, kauth_cred_t cred,
+@@ -775,8 +790,10 @@ ffs_balloc_ufs2(struct vnode *vp, off_t off, int size, kauth_cred_t cred,
  			if (bpp != NULL) {
  				error = ffs_getblk(vp, lbn, FFS_FSBTODB(fs, newb),
  				    nsize, (flags & B_CLRBUF) != 0, bpp);
@@ -180,7 +205,7 @@
  			}
  		}
  		ip->i_ffs2_db[lbn] = ufs_rw64(newb, needswap);
-@@ -844,7 +850,7 @@ ffs_balloc_ufs2(struct vnode *vp, off_t off, int size, kauth_cred_t cred,
+@@ -844,7 +861,7 @@ ffs_balloc_ufs2(struct vnode *vp, off_t off, int size, kauth_cred_t cred,
  			brelse(bp, 0);
  			continue;
  		}
@@ -189,7 +214,7 @@
  			brelse(bp, 0);
  			goto fail;
  		}
-@@ -905,7 +911,7 @@ ffs_balloc_ufs2(struct vnode *vp, off_t off, int size, kauth_cred_t cred,
+@@ -905,7 +922,7 @@ ffs_balloc_ufs2(struct vnode *vp, off_t off, int size, kauth_cred_t cred,
  	 */
  
  	if (nb == 0) {
@@ -200,7 +225,7 @@
  		}
 --- sys/ufs/ffs/ffs_extern.h
 +++ sys/ufs/ffs/ffs_extern.h
-@@ -97,6 +97,7 @@ daddr_t	ffs_blkpref_ufs2(struct inode *, daddr_t, int, int, int64_t *);
+@@ -98,6 +98,7 @@ daddr_t	ffs_blkpref_ufs2(struct inode *, daddr_t, int, int, int64_t *);
  int	ffs_blkalloc(struct inode *, daddr_t, long);
  int	ffs_blkalloc_ump(struct ufsmount *, daddr_t, long);
  void	ffs_blkfree(struct fs *, struct vnode *, daddr_t, long, ino_t);
@@ -208,14 +233,47 @@
  void	*ffs_discard_init(struct vnode *, struct fs *);
  void	ffs_discard_finish(void *, int);
  void	ffs_blkfree_snap(struct fs *, struct vnode *, daddr_t, long, ino_t);
+@@ -111,6 +112,7 @@ int	ffs_balloc(struct vnode *, off_t, int, kauth_cred_t, int,
+     struct buf **);
+ 
+ /* ffs_inode.c */
++int	ffs_copy_inode(struct inode *);
+ bool	ffs_defer_free(struct inode *, int);
+ int	ffs_update(struct vnode *, const struct timespec *,
+     const struct timespec *, int);
 --- sys/ufs/ffs/ffs_inode.c
 +++ sys/ufs/ffs/ffs_inode.c
-@@ -94,7 +94,36 @@ __KERNEL_RCSID(0, "$NetBSD: ffs_inode.c,v 1.133 2026/12/10 21:24:29 christos Exp
+@@ -94,7 +94,61 @@ __KERNEL_RCSID(0, "$NetBSD: ffs_inode.c,v 1.133 2026/12/10 21:24:29 christos Exp
  #include <ufs/ffs/ffs_extern.h>
  
  static int ffs_indirtrunc(struct inode *, daddr_t, daddr_t, daddr_t, int,
 -			  int, int64_t *);
 +			  int, bool, int64_t *);
++
++/*
++ * Have the block of an inode copied to the snapshots that need it, so that
++ * the inode can be written later.
++ */
++int
++ffs_copy_inode(struct inode *ip)
++{
++#ifndef FFS_NO_SNAPSHOT
++	struct fs *fs = ip->i_fs;
++	struct buf *bp;
++	int error;
++
++	if (ffs_snapcount(ip->i_ump->um_mountp) == 0)
++		return 0;
++
++	error = bread(ip->i_devvp,
++	    FFS_FSBTODB(fs, ino_to_fsba(fs, ip->i_number)),
++	    (int)fs->fs_bsize, B_MODIFY, &bp);
++	if (error)
++		return error;
++	brelse(bp, 0);
++#endif
++	return 0;
++}
 +
 +/*
 + * Has an unlinked inode never been written to the disk?  Then nothing there
@@ -248,7 +306,7 @@
  
  /*
   * Update the access, modified, and inode change times as specified
-@@ -151,6 +180,10 @@ ffs_update(struct vnode *vp, const struct timespec *acc,
+@@ -151,6 +205,10 @@ ffs_update(struct vnode *vp, const struct timespec *acc,
  		      FFS_FSBTODB(fs, ino_to_fsba(fs, ip->i_number)),
  		      (int)fs->fs_bsize, B_MODIFY, &bp);
  	if (error) {
@@ -259,7 +317,7 @@
  		return (error);
  	}
  	ip->i_flag &= ~(IN_MODIFIED | IN_ACCESSED);
-@@ -244,6 +277,24 @@ ffs_truncate(struct vnode *ovp, off_t length, int ioflag, kauth_cred_t cred)
+@@ -267,6 +325,18 @@ ffs_truncate(struct vnode *ovp, off_t length, int ioflag, kauth_cred_t cred)
  		ioflag |= IO_NORMAL;
  
  	fs = oip->i_fs;
@@ -270,21 +328,24 @@
 +	 * snapshot itself has to go in any case, that is what makes space.
 +	 */
 +	if ((oip->i_flags & SF_SNAPSHOT) == 0) {
-+		struct buf *bp;
-+
-+		error = bread(oip->i_devvp,
-+		    FFS_FSBTODB(fs, ino_to_fsba(fs, oip->i_number)),
-+		    (int)fs->fs_bsize, B_MODIFY, &bp);
-+		if (error == 0)
-+			brelse(bp, 0);
-+		else if (!ffs_unwritten(oip))
++		error = ffs_copy_inode(oip);
++		if (error && !ffs_unwritten(oip))
 +			return error;
 +	}
 +
  #define i_din2 i_din.ffs2_din
  	extblocks = 0;
  	datablocks = DIP(oip, blocks);
-@@ -491,7 +542,7 @@ ffs_truncate(struct vnode *ovp, off_t length, int ioflag, kauth_cred_t cred)
+@@ -304,7 +374,7 @@ ffs_truncate(struct vnode *ovp, off_t length, int ioflag, kauth_cred_t cred)
+ 					 */
+ 					error = UFS_WAPBL_REGISTER_DEALLOCATION_FORCE(omp,
+ 					    FFS_FSBTODB(fs, oldblks[i]), bsize,
+-					    ffs_snapshot_space(oip, bsize));
++					    ffs_snapshot_space(oip, bsize), NULL);
+ 					if (error)
+ 						return error;
+ 				} else 
+@@ -522,7 +592,7 @@ ffs_truncate(struct vnode *ovp, off_t length, int ioflag, kauth_cred_t cred)
  			    
  			error = ffs_indirtrunc(oip, indir_lbn[level],
  			    FFS_FSBTODB(fs, bn), lastiblock[level], level,
@@ -293,7 +354,7 @@
  			if (error) {
  				if (dcookie) {
  					UFS_WAPBL_UNREGISTER_DEALLOCATION(
-@@ -595,7 +646,7 @@ out:
+@@ -627,7 +697,7 @@ out:
  	 * Set length back to old size if deallocation failed. Some indirect
  	 * blocks were deallocated creating a hole, but that is okay.
  	 */
@@ -302,7 +363,7 @@
  		if (!allerror)
  			allerror = error;
  		length = osize;
-@@ -618,6 +669,133 @@ out:
+@@ -650,6 +720,133 @@ out:
  	return (allerror);
  }
  
@@ -436,7 +497,7 @@
  /*
   * Release blocks associated with the inode ip and stored in the indirect
   * block bn.  Blocks are free'd in LIFO order up to (but not including)
-@@ -625,18 +803,20 @@ out:
+@@ -657,18 +854,20 @@ out:
   * and recursive calls to indirtrunc must be used to cleanse other indirect
   * blocks.
   *
@@ -459,7 +520,7 @@
  	daddr_t nb, nlbn, last;
  	char *copy = NULL;
  	int64_t factor;
-@@ -644,6 +824,7 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
+@@ -676,6 +875,7 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
  	int error = 0, allerror = 0;
  	const int needswap = UFS_FSNEEDSWAP(fs);
  	const int wapbl = (ip->i_ump->um_mountp->mnt_wapbl != NULL);
@@ -467,7 +528,7 @@
  	void *dcookie;
  
  #define RBAP(ip, i) (((ip)->i_ump->um_fstype == UFS1) ? \
-@@ -672,35 +853,31 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
+@@ -704,35 +904,31 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
  	 * Get buffer of block pointers, zero those entries corresponding
  	 * to blocks to be free'd, and update on disk copy first.  Since
  	 * double(triple) indirect before single(double) indirect, calls
@@ -524,28 +585,31 @@
  	}
  
  	/*
-@@ -740,10 +917,16 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
+@@ -772,11 +968,18 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
  
  		if ((ip->i_ump->um_mountp->mnt_wapbl) &&
  		    ((level > SINGLE) || (ITOV(ip)->v_type != VREG))) {
 -			error = UFS_WAPBL_REGISTER_DEALLOCATION(
 -			    ip->i_ump->um_mountp,
 -			    FFS_FSBTODB(fs, nb), fs->fs_bsize,
+-			    ffs_snapshot_space(ip, fs->fs_bsize),
 -			    &dcookie);
 +			if (whole)
 +				error = UFS_WAPBL_REGISTER_DEALLOCATION_FORCE(
 +				    ip->i_ump->um_mountp,
 +				    FFS_FSBTODB(fs, nb), fs->fs_bsize,
++				    ffs_snapshot_space(ip, fs->fs_bsize),
 +				    &dcookie);
 +			else
 +				error = UFS_WAPBL_REGISTER_DEALLOCATION(
 +				    ip->i_ump->um_mountp,
 +				    FFS_FSBTODB(fs, nb), fs->fs_bsize,
++				    ffs_snapshot_space(ip, fs->fs_bsize),
 +				    &dcookie);
  			if (error)
  				goto out;
  		} else {
-@@ -752,7 +935,7 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
+@@ -785,7 +988,7 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
  			 * block of pointers.  For a scattered file that
  			 * can be another one each time.
  			 */
@@ -554,7 +618,7 @@
  				error = UFS_WAPBL_CHECK_SPACE(
  				    ip->i_ump->um_mountp, fs->fs_bsize);
  				if (error)
-@@ -764,7 +947,7 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
+@@ -797,7 +1000,7 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
  		if (level > SINGLE) {
  			error = ffs_indirtrunc(ip, nlbn, FFS_FSBTODB(fs, nb),
  					       (daddr_t)-1, level - 1, ioflag,
@@ -563,7 +627,7 @@
  			if (error) {
  				if (dcookie) {
  					UFS_WAPBL_UNREGISTER_DEALLOCATION(
-@@ -780,6 +963,7 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
+@@ -813,6 +1016,7 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
  			    ip->i_number);
  
  		BAP_ASSIGN(ip, i, 0);
@@ -571,7 +635,7 @@
  		*countp += nblocks;
  	}
  
-@@ -791,7 +975,8 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
+@@ -824,7 +1028,8 @@ ffs_indirtrunc(struct inode *ip, daddr_t lbn, daddr_t dbn, daddr_t lastbn,
  		nb = RBAP(ip, i);
  		if (nb != 0) {
  			error = ffs_indirtrunc(ip, nlbn, FFS_FSBTODB(fs, nb),
@@ -581,7 +645,7 @@
  			if (error)
  				goto out;
  		}
-@@ -806,11 +991,22 @@ out:
+@@ -839,11 +1044,22 @@ out:
   	} else if (lastbn < 0 && error == 0) {
  		/* all freed, release without writing back */
  		brelse(bp, BC_INVAL);
@@ -608,7 +672,23 @@
  	return (allerror);
 --- sys/ufs/ffs/ffs_vnops.c
 +++ sys/ufs/ffs/ffs_vnops.c
-@@ -537,6 +537,13 @@ ffs_reclaim(void *v)
+@@ -523,6 +523,15 @@ ffs_reclaim(void *v)
+ 	void *data;
+ 	int error;
+ 
++	/*
++	 * If ufs_inactive() could free only a part of the blocks, there are
++	 * buffers of the indirect blocks.  They need the vnode.
++	 */
++	if ((!LIST_EMPTY(&vp->v_dirtyblkhd) ||
++	    !LIST_EMPTY(&vp->v_cleanblkhd)) &&
++	    vinvalbuf(vp, V_SAVE, NOCRED, curlwp, 0, 0) != 0)
++		(void)vinvalbuf(vp, 0, NOCRED, curlwp, 0, 0);
++
+ 	VOP_UNLOCK(vp);
+ 
+ 	/*
+@@ -537,6 +546,13 @@ ffs_reclaim(void *v)
  	if (ip->i_nlink <= 0 && ip->i_omode != 0 &&
  	    (vp->v_mount->mnt_flag & MNT_RDONLY) == 0)
  		ffs_vfree(vp, ip->i_number, ip->i_omode);
@@ -701,6 +781,23 @@
  	}
  out:
  	if (wapbl_locked)
+--- sys/ufs/ufs/ufs_lookup.c
++++ sys/ufs/ufs/ufs_lookup.c
+@@ -1063,11 +1063,12 @@ ufs_dircompact(struct vnode *dvp, const struct ufs_lookup_results *ulr,
+ 	 */
+ 	if (error == 0 && ulr->ulr_endoff && ulr->ulr_endoff < dp->i_size) {
+ 		const kauth_cred_t cr = cnp->cn_cred;
++		/* This may fail, the directory keeps its size then. */
++		(void) UFS_TRUNCATE(dvp, (off_t)ulr->ulr_endoff, IO_SYNC, cr);
+ #ifdef UFS_DIRHASH
+-		if (dp->i_dirhash != NULL)
++		if (dp->i_dirhash != NULL && dp->i_size == ulr->ulr_endoff)
+ 			ufsdirhash_dirtrunc(dp, ulr->ulr_endoff);
+ #endif
+-		(void) UFS_TRUNCATE(dvp, (off_t)ulr->ulr_endoff, IO_SYNC, cr);
+ 	}
+ 	UFS_WAPBL_UPDATE(dvp, NULL, NULL, UPDATE_DIROP);
+ 	return error;
 --- sys/ufs/ufs/ufs_vnops.c
 +++ sys/ufs/ufs/ufs_vnops.c
 @@ -128,6 +128,7 @@ __CTASSERT(LFS_MAXNAMLEN == FFS_MAXNAMLEN);
@@ -711,7 +808,7 @@
  static int ufs_makeinode(struct vattr *, struct vnode *,
      const struct ufs_lookup_results *, struct vnode **, struct componentname *);
  
-@@ -819,6 +820,47 @@ ufs_chown(struct vnode *vp, uid_t uid, gid_t gid, kauth_cred_t cred,
+@@ -819,6 +820,48 @@ ufs_chown(struct vnode *vp, uid_t uid, gid_t gid, kauth_cred_t cred,
  	return 0;
  }
  
@@ -735,10 +832,11 @@
 +		return false;
 +
 +	/*
-+	 * Not if it is in use.  One reference is ours, the other one is that
-+	 * of the list of active snapshots, which UFS_SNAPGONE() drops.
++	 * Not if it is in use.  One reference is ours.  If it is on the list
++	 * of active snapshots, that has another one, which UFS_SNAPGONE()
++	 * drops.
 +	 */
-+	if (vrefcnt(vp) > 2)
++	if (vrefcnt(vp) > ((vp->v_vflag & VV_SYSTEM) != 0 ? 2 : 1))
 +		return false;
 +
 +	/*
@@ -759,7 +857,7 @@
  int
  ufs_remove(void *v)
  {
-@@ -864,6 +906,14 @@ ufs_remove(void *v)
+@@ -864,6 +907,14 @@ ufs_remove(void *v)
  			error = ufs_dirremove(dvp, ulr,
  					      ip, ap->a_cnp->cn_flags, 0);
  			UFS_WAPBL_END(mp);
@@ -777,25 +875,25 @@
 --- sys/ufs/ufs/ufs_wapbl.h
 +++ sys/ufs/ufs/ufs_wapbl.h
 @@ -132,11 +132,11 @@ ufs_wapbl_end(struct mount *mp)
- 		false, cookiep)						\
+ 		space, false, cookiep)					\
  	    : 0
  
--#define	UFS_WAPBL_REGISTER_DEALLOCATION_FORCE(mp, blk, len)		\
-+#define	UFS_WAPBL_REGISTER_DEALLOCATION_FORCE(mp, blk, len, cookiep)	\
+-#define	UFS_WAPBL_REGISTER_DEALLOCATION_FORCE(mp, blk, len, space)	\
++#define	UFS_WAPBL_REGISTER_DEALLOCATION_FORCE(mp, blk, len, space, cookiep) \
  	(								\
  	  (mp->mnt_wapbl)						\
  	    ? wapbl_register_deallocation(mp->mnt_wapbl, blk, len,	\
--		true, NULL)						\
-+		true, cookiep)						\
+-		space, true, NULL)					\
++		space, true, cookiep)					\
  	    : 0								\
  	)
  
-@@ -157,7 +157,7 @@ ufs_wapbl_end(struct mount *mp)
+@@ -155,7 +155,7 @@ ufs_wapbl_end(struct mount *mp)
  #define	UFS_WAPBL_REGISTER_INODE(mp, ino, mode)		do { } while (0)
  #define	UFS_WAPBL_UNREGISTER_INODE(mp, ino, mode)	do { } while (0)
- #define	UFS_WAPBL_REGISTER_DEALLOCATION(mp, blk, len, cookiep)		0
--#define	UFS_WAPBL_REGISTER_DEALLOCATION_FORCE(mp, blk, len)		0
-+#define	UFS_WAPBL_REGISTER_DEALLOCATION_FORCE(mp, blk, len, cookiep)	0
+ #define	UFS_WAPBL_REGISTER_DEALLOCATION(mp, blk, len, space, cookiep)	0
+-#define	UFS_WAPBL_REGISTER_DEALLOCATION_FORCE(mp, blk, len, space)	0
++#define	UFS_WAPBL_REGISTER_DEALLOCATION_FORCE(mp, blk, len, space, cookiep) 0
  #define	UFS_WAPBL_UNREGISTER_DEALLOCATION(mp, cookie)	do { } while (0)
- #define	UFS_WAPBL_SET_DEALLOC_SPACE(mp, space)		do { } while (0)
  #define	UFS_WAPBL_CHECK_SPACE(mp, len)			0
+ #endif

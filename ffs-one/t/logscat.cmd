@@ -1,0 +1,4 @@
+# logscat.cmd: the blocks of a file are 2 MB from each other, and 400 directories are scattered, K snapshots, 4K blocks, a log of 1 MB: rm of both
+for k in ${K:-1 2 8}; do for w in file dirs; do say "==== $w, $k snapshots"; nf -O2 -b 4096 -f 4096 -m 0 -i 32768 -s 1024m; mt -o async; mkdir /mnt/f; i=0; while dd if=/dev/zero of=/mnt/f/$i bs=4k count=500 2> /dev/null && echo x > /mnt/f/s$i; do i=$((i + 1)); done; sync; dd if=/dev/zero of=/mnt/f/rest bs=4k 2> /dev/null; sync; rm /mnt/f/s*; sync
+if [ $w = file ]; then dd if=/dev/zero of=/mnt/B bs=4k count=420 2> /dev/null; else mkdir /mnt/B; i=0; while [ $i -lt 400 ]; do mkdir /mnt/B/$i; i=$((i + 1)); done; fi; sync; i=0; while [ $i -lt 100 ]; do rm /mnt/f/$((i + 5)); i=$((i + 1)); done; sync; um; mt -o log; loc
+i=0; while [ $i -lt $k ]; do fc fss0 /mnt/s$i; i=$((i + 1)); done; sync; sync; sleep 1; : > /var/shm/klog; verb 1; rm -r /mnt/B; say "rm exit $?"; sync; sync; verb 0; big; rm -f /mnt/s?; um; fs -n -f; done; done

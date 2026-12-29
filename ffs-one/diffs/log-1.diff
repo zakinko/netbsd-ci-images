@@ -1,6 +1,8 @@
+1 of 4: genfs: do not write all pages of a file in one transaction
+
 --- sys/miscfs/genfs/genfs_io.c
 +++ sys/miscfs/genfs/genfs_io.c
-@@ -1290,6 +1290,24 @@
+@@ -1290,6 +1290,24 @@ retry:
  			 */
  			rw_exit(slock);
  			error = GOP_WRITE(vp, pgs, npages, flags);
@@ -25,4 +27,3 @@
  			/*
  			 * as we dropped the object lock, our cached pages can
  			 * be stale.
-

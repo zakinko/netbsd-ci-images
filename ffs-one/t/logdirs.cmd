@@ -1,0 +1,3 @@
+# logdirs.cmd: 200 small directories in different cylinder groups are removed with K snapshots, 4K blocks, 512 byte fragments, a log of 1 MB
+for k in ${K:-1 8 16}; do say "==== $k snapshots"; nf -O2 -b 4096 -f 512 -s 1500m; mt -o async; i=0; while [ $i -lt 200 ]; do echo /mnt/D$i; i=$((i + 1)); done > n; xargs mkdir < n; sync; um; mt -o log; loc; i=0; while [ $i -lt $k ]; do fc fss0 /mnt/s$i; i=$((i + 1)); done; sync; sync; sleep 1
+xargs touch < n; dd if=/dev/zero of=/mnt/all bs=64k count=13000 2> /dev/null; sync; rm /mnt/all; sync; sync; : > /var/shm/klog; verb 1; xargs rmdir < n; say "rmdir exit $?"; sync; sync; verb 0; big; rm -f /mnt/s*; um; fs -n -f; done

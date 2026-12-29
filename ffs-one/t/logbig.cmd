@@ -1,0 +1,3 @@
+# logbig.cmd: K snapshots of a file of 3500 MB, one block in every 16 or 32 MB of it is overwritten, then sync. The largest transaction is printed
+for bs in ${BS:-16384 8192}; do for k in ${K:-1 2 4}; do say "==== block $bs, $k snapshots"; nf -O2 -b $bs -f $((bs / 8)); mt -o log; loc; dd if=/dev/zero of=/mnt/old bs=1m count=3500 2> /dev/null; sync; i=0; while [ $i -lt $k ]; do fc fss0 /mnt/s$i; i=$((i + 1)); done; sync; sync; : > /var/shm/klog; verb 1
+for r in 1 2 3; do i=0; while [ $i -lt $((3500 * 1048576 / (bs * bs / 8))) ]; do dd if=/dev/zero of=/mnt/old bs=$bs count=1 seek=$((i * (bs / 8) + r * 7)) conv=notrunc 2> /dev/null; i=$((i + 1)); done; sync; sync; done; verb 0; big; um; fs -n -f; done; done
