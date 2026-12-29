@@ -11,7 +11,6 @@
 #include <sys/dkio.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
-#include <sys/atomic.h>
 #include <sys/wait.h>
 #include <err.h>
 #include <errno.h>
@@ -26,7 +25,7 @@
 static int done, eagain, other;
 
 static void
-onalarm(int sig)
+onalarm(int sig __unused)
 {
 	char b[128];
 	int n;
@@ -58,7 +57,7 @@ cmp(const void *a, const void *b)
 }
 
 static void
-onlate(int sig)
+onlate(int sig __unused)
 {
 	int i;
 
@@ -78,10 +77,10 @@ lat(int fd, int procs, unsigned secs)
 	static double l[1000000];
 	volatile uint64_t *cnt;
 	double t0, t, sum = 0;
-	uint64_t r0;
+	uint64_t r0, r1;
 	int again = 0, bad = 0, i, n = 0, one = 1;
 
-	cnt = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED,
+	cnt = mmap(NULL, 1000 * sizeof(*cnt), PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED,
 	    -1, 0);
 	if (cnt == MAP_FAILED)
 		err(1, "mmap");
@@ -95,7 +94,7 @@ lat(int fd, int procs, unsigned secs)
 				if (pread(fd, buf, 512,
 				    (off_t)(random() % 8192) * 4096) != 512)
 					err(1, "pread");
-				atomic_inc_64(cnt);
+				cnt[i]++;
 			}
 		default:
 			nkid++;
@@ -103,7 +102,8 @@ lat(int fd, int procs, unsigned secs)
 	sleep(5);
 	signal(SIGALRM, onlate);
 	alarm(secs + 60);
-	r0 = *cnt;
+	for (r0 = 0, i = 0; i < procs; i++)
+		r0 += cnt[i];
 	t0 = now();
 	while (n < 1000000 && now() - t0 < secs && !stopped) {
 		t = now();
@@ -117,7 +117,9 @@ lat(int fd, int procs, unsigned secs)
 		sum += l[n++];
 	}
 	t = now() - t0;
-	r0 = *cnt - r0;
+	for (r1 = 0, i = 0; i < procs; i++)
+		r1 += cnt[i];
+	r0 = r1 - r0;
 	alarm(0);
 	for (i = 0; i < nkid; i++)
 		kill(kid[i], SIGKILL);

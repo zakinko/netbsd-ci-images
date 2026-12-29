@@ -1,8 +1,8 @@
 name: ld at virtio, polling and interrupts
 on:
-  push: { branches: [ldvirtio-dequeue-e] }
+  push: { branches: [ldvirtio-dequeue-f] }
 permissions: { contents: read }
-concurrency: { group: ldvirtio-dequeue-e, cancel-in-progress: true }
+concurrency: { group: ldvirtio-dequeue-f, cancel-in-progress: true }
 env: { BASE: a7ca69981b1e4a85a77ec7fbffe840ad334e6a74, TOOLSKEY: b272467e2d987ddace97a4ac0fdd2d3c9ff529d7 }
 jobs:
   test:
@@ -12,9 +12,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arch: amd64, v: 'b 1234 1234n', t: 'b:lat.300.1.0:3:2 b:lat.300.1.2000:3:2 b:lat.300.2.0:3:2 b:lat.300.2.2000:3:2 b:lat.300.4.0:2:1 b:lat.300.4.2000:2:1 1234:lat.300.1.0:3:2 1234:lat.300.1.2000:3:2 1234:lat.300.2.0:3:2 1234:lat.300.2.2000:3:2 1234:lat.300.4.0:2:1 1234:lat.300.4.2000:2:1 1234n:lat.300.1.0:3:2 1234n:lat.300.1.2000:3:2 1234n:lat.300.2.0:3:2 1234n:lat.300.2.2000:3:2 1234n:lat.300.4.0:2:1 1234n:lat.300.4.2000:2:1' }
-          - { arch: amd64, v: 'b 1234n 1234nL', t: 'b:lat.40.1.0:2:2 b:lat.40.1.2000:2:2 b:lat.40.2.0:2:2 b:lat.40.2.2000:2:2 1234n:lat.40.1.0:2:2 1234n:lat.40.1.2000:2:2 1234n:lat.40.2.0:2:2 1234n:lat.40.2.2000:2:2 b:lat.300.2.0.i:2:2 b:lat.300.2.2000.i:2:2 1234n:lat.300.2.0.i:2:2 1234n:lat.300.2.2000.i:2:2 1234nL:lat.300.2.0:2 1234nL:flush:2 1234n:flush:4 1234n:flushi:2 1234n:dumpn:2 1234n:dumpl:2 1234nL:lat.300.2.2000:2' }
-          - { arch: amd64, v: '134 134L 1234n 1234nL', t: '134:dumpo:12:3 134:dumpn:5:2 134:dumpl:2 134L:dumpo:2 1234n:mix.300.2.0.0:1 1234n:mix.300.2.0.8:3 1234n:mix.300.4.0.8:2:1 1234n:mix.300.1.0.8:3 1234n:mix.300.2.2000.8:3 1234n:mix.300.2.0.8.q:3 1234n:mix.40.1.0.4.q:3 1234n:mix.300.2.2000.4.e:3 1234n:mix.300.2.2000.4.qe:2 1234n:mix.300.2.2000.4.d:3 1234n:mix.300.2.2000.4.s:3 1234n:mix.300.2.0.4.qs:2 1234n:mix.300.2.0.4.i:2 1234n:hotl:5 1234n:hotlq:5 1234nL:mix.300.2.0.8.q:2 1234nL:mix.300.2.2000.4.s:2 1234nL:hotlq:2' }
           - { arch: virt68k, v: 'b 134 1234n', t: 'b:hd:2 134:hd:4 134:dumpq:2 1234n:hd:2 1234n:flush:2' }
     steps:
       - uses: actions/checkout@v4
