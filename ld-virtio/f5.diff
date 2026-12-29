@@ -1,0 +1,104 @@
+--- a/sys/dev/pci/ld_virtio.c	2026-12-29 22:30:11
++++ b/sys/dev/pci/ld_virtio.c	2026-12-29 22:30:11
+@@ -39,7 +39,6 @@ __KERNEL_RCSID(0, "$NetBSD: ld_virtio.c,v 1.48 2026/05
+ #include <sys/mutex.h>
+ #include <sys/module.h>
+ #include <sys/kmem.h>
+-#include <sys/proc.h>
+ 
+ #include <dev/ldvar.h>
+ #include <dev/pci/virtioreg.h>
+@@ -179,7 +178,7 @@ struct ld_virtio_softc {
+ 	int			sc_readonly;
+ 
+ 	enum {
+-		SYNC_FREE, SYNC_BUSY, SYNC_DONE
++		SYNC_FREE, SYNC_WANT, SYNC_BUSY, SYNC_DONE
+ 	}			sc_sync_use;
+ 	kcondvar_t		sc_sync_wait;
+ 	kmutex_t		sc_sync_wait_lock;
+@@ -626,6 +625,10 @@ ld_virtio_start(struct ld_softc *ld, struct buf *bp)
+ 	if (sc->sc_readonly && !isread)
+ 		return EIO;
+ 
++	/* Leave the descriptors to ld_virtio_flush(), which starts us again. */
++	if (atomic_load_relaxed(&sc->sc_sync_use) == SYNC_WANT)
++		return EAGAIN;
++
+ 	r = virtio_enqueue_prep(vsc, vq, &slot);
+ 	if (r != 0)
+ 		return r;
+@@ -748,6 +751,12 @@ ld_virtio_vq_done1(struct ld_virtio_softc *sc, struct 
+ 	}
+ 
+ 	virtio_dequeue_commit(vsc, vq, slot);
++
++	if (atomic_load_relaxed(&sc->sc_sync_use) == SYNC_WANT) {
++		mutex_enter(&sc->sc_sync_wait_lock);
++		cv_broadcast(&sc->sc_sync_wait);
++		mutex_exit(&sc->sc_sync_wait_lock);
++	}
+ 
+ 	switch (rt) {
+ 	case VIRTIO_BLK_T_OUT:
+@@ -923,6 +932,7 @@ ld_virtio_flush(struct ld_softc *ld, bool poll)
+ 	const uint64_t features = virtio_features(vsc);
+ 	struct virtqueue *vq = &sc->sc_vq;
+ 	struct virtio_blk_req *vr;
++	bool waited = false;
+ 	int slot;
+ 	int r;
+ 
+@@ -941,7 +951,6 @@ ld_virtio_flush(struct ld_softc *ld, bool poll)
+ 		cv_wait(&sc->sc_sync_wait, &sc->sc_sync_wait_lock);
+ 	}
+ 	sc->sc_sync_use = SYNC_BUSY;
+-	mutex_exit(&sc->sc_sync_wait_lock);
+ 
+ 	for (;;) {
+ 		r = virtio_enqueue_prep(vsc, vq, &slot);
+@@ -952,12 +961,28 @@ ld_virtio_flush(struct ld_softc *ld, bool poll)
+ 			break;
+ 		KASSERT(r == EAGAIN);
+ 
+-		/* no free descriptors; wait for a request to complete */
+-		if (!poll)
+-			kpause("ldvflush", false, 1, NULL);
+-		else if (virtio_vq_is_enqueued(vsc, vq))
+-			ld_virtio_vq_done(vq);
++		/*
++		 * No free descriptors.  Have ld_virtio_start() leave us
++		 * those of the next requests that complete, or we may
++		 * wait for as long as there is something to read or
++		 * write.
++		 */
++		if (!waited) {
++			waited = true;
++			atomic_store_relaxed(&sc->sc_sync_use, SYNC_WANT);
++			continue;
++		}
++		if (poll) {
++			mutex_exit(&sc->sc_sync_wait_lock);
++			if (virtio_vq_is_enqueued(vsc, vq))
++				ld_virtio_vq_done(vq);
++			mutex_enter(&sc->sc_sync_wait_lock);
++			continue;
++		}
++		cv_wait(&sc->sc_sync_wait, &sc->sc_sync_wait_lock);
+ 	}
++	atomic_store_relaxed(&sc->sc_sync_use, SYNC_BUSY);
++	mutex_exit(&sc->sc_sync_wait_lock);
+ 
+ 	vr = &sc->sc_reqs[slot];
+ 	KASSERT(vr->vr_bp == NULL);
+@@ -984,6 +1009,10 @@ ld_virtio_flush(struct ld_softc *ld, bool poll)
+ 			 false);
+ 	virtio_enqueue_commit(vsc, vq, slot, true);
+ 
++	/* Start what ld_virtio_start() turned away meanwhile. */
++	if (waited)
++		dk_start(&ld->sc_dksc, NULL);
++
+ 	mutex_enter(&sc->sc_sync_wait_lock);
+ 	while (sc->sc_sync_use != SYNC_DONE) {
+ 		if (poll) {

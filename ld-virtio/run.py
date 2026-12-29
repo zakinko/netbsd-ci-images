@@ -6,6 +6,7 @@ flush: a disk without indirect descriptors under load, and DIOCCACHESYNC.  flush
 hoto24: like hot24, the queue interrupts on cpu 1 and halt on cpu 0.
 dump: reboot -d on an idle dump disk, then savecore in a second boot.  dumpl: under load.  dumpn: load, no indirect descriptors.
 dumpq: load, a queue of 8.  dumpo: idle, the interrupt on cpu 1 and reboot on cpu 0.  hd: halt -d with a sync, for ports that dump first.
+lat.P.C.I[.i]: P readers, C CPUs, I requests/s at most (0: no limit): the time of a DIOCCACHESYNC; without indirect descriptors unless i.
 A fourth field is the number of guests at a time."""
 import concurrent.futures as cf, collections, os, re, socket, subprocess, sys, time
 arch = sys.argv[1]
@@ -70,7 +71,7 @@ def boot(krn, cmd, log, extra=0, opt='', drv2='', d2=None, smp='2', quiet=90, on
 
 def why(log):
     x = open(log, 'rb').read().decode(errors='replace')
-    r = [re.sub(r'R -rw.* (\d+) \w+ +\d+ +[\d:]+ ', r'R \1 ', l) for l in x.split('\n') if re.match(r'R (sync|savecore: (no core|reboot|panic)|-rw.*core$)', l)]
+    r = [re.sub(r'R -rw.* (\d+) \w+ +\d+ +[\d:]+ ', r'R \1 ', l) for l in x.split('\n') if re.match(r'R (sync|lat|savecore: (no core|reboot|panic)|-rw.*core$)', l)]
     m = re.search(r'panic: (.*)|fatal (.*) in .* mode|(uvm_fault.*)|(assertion.*)', x)
     b = re.findall(r'^(\w+)\(.*\) at (netbsd:\S+)', x, re.M)
     if m: r.append(re.sub(r'0x[0-9a-f]+', 'X', m.group(0))[:110])
@@ -85,6 +86,9 @@ def one(k, scene, n):
     log = f'log/{k}-{scene}-{n}'
     if scene[:4] == 'halt': how = boot(k, WR % int(scene[4:]) + CMD['halt'], log, int(scene[4:]))
     elif scene[:4] == 'hoto': how = boot(k, WR % int(scene[4:]) + MOVE % (int(scene[4:]) + 4) + 'schedctl -A 0 ' + CMD['hot'], log, int(scene[4:]), pic='tcg')
+    elif scene[:3] == 'lat':
+        p, c, io = scene.split('.')[1:4]; opt = ',queue-size=256' + ('' if scene[-1] == 'i' else ',indirect_desc=off')
+        how = boot(k, f'sysctl -qw kern.maxproc=2000; ulimit -p 1000; (sleep 20; iostat -x -c 3 -w 5 ld2 | sed "s/^/I /") & lt lat /dev/rld2d {p} 60; halt -qnp; sleep 1000', log, opt=opt, drv2=f',throttling.iops-total={io}' if io != '0' else '', smp=c, quiet=200)
     elif scene[:3] == 'hot': how = boot(k, WR % int(scene[3:]) + CMD['hot'], log, int(scene[3:]))
     elif scene[:5] == 'flush': how = boot(k, CMD['flush'], log, opt='' if scene[5:] == 'i' else ',indirect_desc=off', drv2=',throttling.iops-total=2000')
     else:
