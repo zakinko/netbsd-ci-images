@@ -23,3 +23,4 @@ full1: expunge discard log-1 log-2 log-3 log-4 full-1
 oldlog: old-log-1 old-log-2 old-log-3 old-log-4
 oldall: discard lastblk expunge old-log-1 old-log-2 old-log-3 old-log-4 old-full
 trunknw: conf-nowapbl
+prevlog: log-1 log-2 log-3 prev-log-4

@@ -1,13 +1,18 @@
+prevlog k flushcopy IOPS=100
+prevlog n flushcopy IOPS=100
+log k flushcopy IOPS=100
+log n flushcopy IOPS=100
+trunk n flushcopy IOPS=100 GOON=1
 full k cut SEED=8 GOON=1
 full k cut SEED=11 W=new GOON=1
 full k cut SEED=12 W=new IOPS=400 GOON=1
 full n cut SEED=13 W=new GOON=1
 full k cut SEED=14 W=snap GOON=1
-log k cut SEED=8 GOON=1
 log k cut SEED=11 W=new GOON=1
 log n cut SEED=13 W=new GOON=1
 log k cut SEED=14 W=snap GOON=1
-trunk k cut SEED=11 W=new GOON=1
-trunk n cut SEED=13 W=new GOON=1
-trunknw k overcc L=nolog
-nowapbl k overcc L=nolog
+all k cut SEED=21 GOON=1
+log k atf
+full k atf
+full k expungecc
+full k fullload

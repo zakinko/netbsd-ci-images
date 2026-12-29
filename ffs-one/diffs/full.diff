@@ -83,7 +83,7 @@
  	}
  
  	wl->wl_dealloccnt++;
-@@ -2350,8 +2353,11 @@ wapbl_check_space(struct wapbl *wl, size_t len)
+@@ -2351,8 +2354,11 @@ wapbl_check_space(struct wapbl *wl, size_t len)
  	/*
  	 * Three quarters of the log is also where
  	 * wapbl_register_deallocation() stops.  Like that, have the
@@ -98,7 +98,7 @@
  		wl->wl_wantflush = true;
 --- sys/sys/wapbl.h
 +++ sys/sys/wapbl.h
-@@ -181,7 +181,8 @@ void	wapbl_unregister_deallocation(struct wapbl *, void *);
+@@ -182,7 +182,8 @@ void	wapbl_unregister_deallocation(struct wapbl *, void *);
  
  /*
   * Returns EAGAIN if a long operation that needs this many bytes more in
@@ -119,7 +119,7 @@
  			if (error)
  				panic("ffs_realloccg: dealloc registration failed");
  		} else {
-@@ -1820,6 +1820,23 @@ ffs_blkfree(struct fs *fs, struct vnode *devvp, daddr_t bno, long size,
+@@ -1830,6 +1830,23 @@ ffs_blkfree_nosnap(struct fs *fs, struct vnode *devvp, daddr_t bno, long size,
  	}
  }
  
@@ -241,15 +241,15 @@
  		}
 --- sys/ufs/ffs/ffs_extern.h
 +++ sys/ufs/ffs/ffs_extern.h
-@@ -98,6 +98,7 @@ daddr_t	ffs_blkpref_ufs2(struct inode *, daddr_t, int, int, int64_t *);
- int	ffs_blkalloc(struct inode *, daddr_t, long);
+@@ -99,6 +99,7 @@ int	ffs_blkalloc(struct inode *, daddr_t, long);
  int	ffs_blkalloc_ump(struct ufsmount *, daddr_t, long);
  void	ffs_blkfree(struct fs *, struct vnode *, daddr_t, long, ino_t);
+ void	ffs_blkfree_nosnap(struct fs *, struct vnode *, daddr_t, long, ino_t);
 +void	ffs_unalloc(struct inode *, daddr_t, int, kauth_cred_t);
  void	*ffs_discard_init(struct vnode *, struct fs *);
  void	ffs_discard_finish(void *, int);
  void	ffs_blkfree_snap(struct fs *, struct vnode *, daddr_t, long, ino_t);
-@@ -111,6 +112,7 @@ int	ffs_balloc(struct vnode *, off_t, int, kauth_cred_t, int,
+@@ -112,6 +113,7 @@ int	ffs_balloc(struct vnode *, off_t, int, kauth_cred_t, int,
      struct buf **);
  
  /* ffs_inode.c */

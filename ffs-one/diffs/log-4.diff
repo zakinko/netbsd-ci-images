@@ -64,7 +64,15 @@
  		mutex_exit(&wl->wl_mtx);
  	}
  
-@@ -2315,6 +2319,27 @@ wapbl_unregister_deallocation(struct wapbl *wl, void *cookie)
+@@ -2268,6 +2272,7 @@ wapbl_register_deallocation(struct wapbl *wl, daddr_t blk, int len,
+ 	wd->wd_blkno = blk;
+ 	wd->wd_len = len;
+ 	wd->wd_space = space;
++	wd->wd_kept = false;
+ 
+ 	mutex_enter(&wl->wl_mtx);
+ 	TAILQ_INSERT_TAIL(&wl->wl_dealloclist, wd, wd_entries);
+@@ -2315,6 +2320,27 @@ wapbl_unregister_deallocation(struct wapbl *wl, void *cookie)
  	wapbl_deallocation_free(wl, cookie, false);
  }
  
@@ -112,7 +120,15 @@
  			/*
 --- sys/sys/wapbl.h
 +++ sys/sys/wapbl.h
-@@ -185,6 +185,15 @@ void	wapbl_unregister_deallocation(struct wapbl *, void *);
+@@ -99,6 +99,7 @@ struct wapbl_dealloc {
+ 	daddr_t wd_blkno;	/* address of block */
+ 	int wd_len;		/* size of block */
+ 	size_t wd_space;	/* what freeing it may add to the log */
++	bool wd_kept;		/* the file system does not free it */
+ };
+ 
+ typedef void (*wapbl_flush_fn_t)(struct mount *, struct wapbl_dealloc *);
+@@ -185,6 +186,15 @@ void	wapbl_unregister_deallocation(struct wapbl *, void *);
   */
  int	wapbl_check_space(struct wapbl *, size_t);
  
@@ -140,6 +156,40 @@
  			/* this should never fail */
  			error = UFS_WAPBL_REGISTER_DEALLOCATION_FORCE(
  			    ip->i_ump->um_mountp, FFS_FSBTODB(fs, bprev),
+@@ -1733,6 +1732,21 @@ void
+ ffs_blkfree(struct fs *fs, struct vnode *devvp, daddr_t bno, long size,
+     ino_t inum)
+ {
++
++#ifndef FFS_NO_SNAPSHOT
++	if (ffs_snapblkfree(fs, devvp, bno, size, inum))
++		return;
++#endif
++	ffs_blkfree_nosnap(fs, devvp, bno, size, inum);
++}
++
++/*
++ * Free a block or fragment that no snapshot needs.
++ */
++void
++ffs_blkfree_nosnap(struct fs *fs, struct vnode *devvp, daddr_t bno, long size,
++    ino_t inum)
++{
+ 	struct ufsmount *ump;
+ 	int error;
+ 	dev_t dev;
+@@ -1741,11 +1755,6 @@ ffs_blkfree(struct fs *fs, struct vnode *devvp, daddr_t bno, long size,
+ 
+ 	dev = devvp->v_rdev;
+ 	ump = VFSTOUFS(spec_node_getmountedfs(devvp));
+-#ifndef FFS_NO_SNAPSHOT
+-	if (ffs_snapblkfree(fs, devvp, bno, size, inum))
+-		return;
+-#endif
+-
+ 	error = ffs_check_bad_allocation(__func__, fs, bno, size, dev, inum);
+ 	if (error)
+ 		return;
 --- sys/ufs/ffs/ffs_extern.h
 +++ sys/ufs/ffs/ffs_extern.h
 @@ -61,6 +61,7 @@ struct uio;
@@ -150,7 +200,15 @@
  
  #if defined(_KERNEL)
  
-@@ -110,6 +111,7 @@ int	ffs_balloc(struct vnode *, off_t, int, kauth_cred_t, int,
+@@ -97,6 +98,7 @@ daddr_t	ffs_blkpref_ufs2(struct inode *, daddr_t, int, int, int64_t *);
+ int	ffs_blkalloc(struct inode *, daddr_t, long);
+ int	ffs_blkalloc_ump(struct ufsmount *, daddr_t, long);
+ void	ffs_blkfree(struct fs *, struct vnode *, daddr_t, long, ino_t);
++void	ffs_blkfree_nosnap(struct fs *, struct vnode *, daddr_t, long, ino_t);
+ void	*ffs_discard_init(struct vnode *, struct fs *);
+ void	ffs_discard_finish(void *, int);
+ void	ffs_blkfree_snap(struct fs *, struct vnode *, daddr_t, long, ino_t);
+@@ -110,6 +112,7 @@ int	ffs_balloc(struct vnode *, off_t, int, kauth_cred_t, int,
      struct buf **);
  
  /* ffs_inode.c */
@@ -158,7 +216,7 @@
  int	ffs_update(struct vnode *, const struct timespec *,
      const struct timespec *, int);
  int	ffs_truncate(struct vnode *, off_t, int, kauth_cred_t);
-@@ -160,6 +162,7 @@ int	ffs_snapshot(struct mount *, struct vnode *, struct timespec *);
+@@ -160,6 +163,7 @@ int	ffs_snapshot(struct mount *, struct vnode *, struct timespec *);
  void	ffs_snapshot_mount(struct mount *);
  void	ffs_snapshot_unmount(struct mount *);
  int	ffs_snapcount(struct mount *);
@@ -494,6 +552,51 @@
  	.gop_markupdate = ufs_gop_markupdate,
  	.gop_putrange = genfs_gop_putrange,
  };
+--- sys/ufs/ffs/ffs_wapbl.c
++++ sys/ufs/ffs/ffs_wapbl.c
+@@ -179,13 +179,28 @@ ffs_wapbl_sync_metadata(struct mount *mp, struct wapbl_dealloc *fdealloc)
+ 
+ 	UFS_WAPBL_JLOCK_ASSERT(ump->um_mountp);
+ 
++#ifndef FFS_NO_SNAPSHOT
++	/*
++	 * Let the snapshots take or copy what they need before any of the
++	 * blocks is freed.  A copy is written right away, and until this
++	 * transaction is on the disk the blocks still belong to the files
++	 * there, so it must not go to one of them.
++	 */
++	for (wd = fdealloc; wd != NULL; wd = TAILQ_NEXT(wd, wd_entries)) {
++		if (!wd->wd_kept && ffs_snapblkfree(fs, ump->um_devvp,
++		    FFS_DBTOFSB(fs, wd->wd_blkno), wd->wd_len, -1))
++			wd->wd_kept = true;
++	}
++#endif
++
+ 	for (wd = fdealloc; wd != NULL; wd = TAILQ_NEXT(wd, wd_entries)) {
+ 		/*
+ 		 * blkfree errors are unreported, might silently fail
+ 		 * if it cannot read the cylinder group block
+ 		 */
+-		ffs_blkfree(fs, ump->um_devvp,
+-		    FFS_DBTOFSB(fs, wd->wd_blkno), wd->wd_len, -1);
++		if (!wd->wd_kept)
++			ffs_blkfree_nosnap(fs, ump->um_devvp,
++			    FFS_DBTOFSB(fs, wd->wd_blkno), wd->wd_len, -1);
+ 	}
+ 
+ 	mutex_enter(&ump->um_lock);
+@@ -214,8 +229,9 @@ ffs_wapbl_abort_sync_metadata(struct mount *mp, struct wapbl_dealloc *fdealloc)
+ 		 * blkfree succeeded above, then this shouldn't fail because
+ 		 * the buffer will be locked in the current transaction.
+ 		 */
+-		ffs_blkalloc_ump(ump, FFS_DBTOFSB(fs, wd->wd_blkno),
+-		    wd->wd_len);
++		if (!wd->wd_kept)
++			ffs_blkalloc_ump(ump, FFS_DBTOFSB(fs, wd->wd_blkno),
++			    wd->wd_len);
+ 	}
+ }
+ 
 --- sys/ufs/ufs/inode.h
 +++ sys/ufs/ufs/inode.h
 @@ -74,6 +74,8 @@ struct ffs_inode_ext {

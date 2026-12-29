@@ -1,0 +1,684 @@
+log-4 as it was before the blocks were given to the snapshots first
+
+--- share/man/man9/wapbl.9
++++ share/man/man9/wapbl.9
+@@ -46,6 +46,8 @@
+ .Nm wapbl_register_deallocation ,
+ .Nm wapbl_unregister_deallocation ,
+ .Nm wapbl_check_space ,
++.Nm wapbl_transaction ,
++.Nm wapbl_want_flush ,
+ .Nm wapbl_jlock_assert ,
+ .Nm wapbl_junlock_assert
+ .Nd write-ahead physical block logging for file systems
+@@ -85,6 +87,10 @@
+ .Fn wapbl_unregister_deallocation "struct wapbl *wl" "void *cookie"
+ .Ft int
+ .Fn wapbl_check_space "struct wapbl *wl" "size_t len"
++.Ft u_int
++.Fn wapbl_transaction "struct wapbl *wl"
++.Ft void
++.Fn wapbl_want_flush "struct wapbl *wl"
+ .Ft void
+ .Fn wapbl_jlock_assert "struct wapbl *wl"
+ .Ft void
+@@ -457,6 +463,14 @@ transaction with
+ and go on in a new one.
+ .Fn wapbl_begin
+ will flush the old one first.
++.It Fn wapbl_transaction wl
++Return the number of the current transaction, which is never 0.
++What a file system has done in a transaction is in the log on the disk once
++this number has changed.
++.It Fn wapbl_want_flush wl
++Have the next
++.Fn wapbl_begin
++flush the current transaction first.
+ .It Fn wapbl_jlock_assert wl
+ Assert that the current transaction is locked.
+ .Pp
+--- sys/kern/vfs_wapbl.c
++++ sys/kern/vfs_wapbl.c
+@@ -125,6 +125,7 @@ struct wapbl {
+ 
+ 	unsigned wl_lock_count;	/* m:	Count of transactions in progress */
+ 	bool wl_wantflush;	/* m:	flush at the next wapbl_begin() */
++	u_int wl_transaction;	/* m:	number of the current transaction */
+ 
+ 	size_t wl_circ_size;	/* r:	Number of bytes in buffer of log */
+ 	size_t wl_circ_off;	/* r:	Number of bytes reserved at start */
+@@ -594,6 +595,7 @@ wapbl_start(struct wapbl ** wlp, struct mount *mp, struct vnode *vp,
+ 	cv_init(&wl->wl_reclaimable_cv, "wapblrec");
+ 	TAILQ_INIT(&wl->wl_bufs);
+ 	SIMPLEQ_INIT(&wl->wl_entries);
++	wl->wl_transaction = 1;
+ 
+ 	wl->wl_logvp = vp;
+ 	wl->wl_devvp = devvp;
+@@ -2000,6 +2002,8 @@ out:
+ 	} else {
+ 		mutex_enter(&wl->wl_mtx);
+ 		wl->wl_wantflush = false;
++		if (++wl->wl_transaction == 0)
++			wl->wl_transaction = 1;
+ 		mutex_exit(&wl->wl_mtx);
+ 	}
+ 
+@@ -2315,6 +2319,27 @@ wapbl_unregister_deallocation(struct wapbl *wl, void *cookie)
+ 	wapbl_deallocation_free(wl, cookie, false);
+ }
+ 
++u_int
++wapbl_transaction(struct wapbl *wl)
++{
++	u_int n;
++
++	mutex_enter(&wl->wl_mtx);
++	n = wl->wl_transaction;
++	mutex_exit(&wl->wl_mtx);
++
++	return n;
++}
++
++void
++wapbl_want_flush(struct wapbl *wl)
++{
++
++	mutex_enter(&wl->wl_mtx);
++	wl->wl_wantflush = true;
++	mutex_exit(&wl->wl_mtx);
++}
++
+ int
+ wapbl_check_space(struct wapbl *wl, size_t len)
+ {
+--- sys/miscfs/genfs/genfs_io.c
++++ sys/miscfs/genfs/genfs_io.c
+@@ -1306,6 +1306,15 @@ retry:
+ 					flags &= ~PGO_RECLAIM;
+ 					if (!error)
+ 						error = error1;
++				} else if (error == EAGAIN) {
++					/*
++					 * the file system wants the log
++					 * flushed first, which it is now.
++					 * the pages are still dirty.
++					 */
++					nextoff -= (npages - nback) <<
++					    PAGE_SHIFT;
++					error = 0;
+ 				}
+ 			}
+ 			/*
+--- sys/sys/wapbl.h
++++ sys/sys/wapbl.h
+@@ -185,6 +185,15 @@ void	wapbl_unregister_deallocation(struct wapbl *, void *);
+  */
+ int	wapbl_check_space(struct wapbl *, size_t);
+ 
++/*
++ * The number of the current transaction, never 0.  It changes when the
++ * transaction has been written to the log.
++ */
++u_int	wapbl_transaction(struct wapbl *);
++
++/* Have the next wapbl_begin() flush the transaction first. */
++void	wapbl_want_flush(struct wapbl *);
++
+ void	wapbl_jlock_assert(struct wapbl *wl);
+ void	wapbl_junlock_assert(struct wapbl *wl);
+ 
+--- sys/ufs/ffs/ffs_alloc.c
++++ sys/ufs/ffs/ffs_alloc.c
+@@ -495,8 +495,7 @@ ffs_realloccg(struct inode *ip, daddr_t lbprev, daddr_t bprev, daddr_t bpref,
+ 		 * maximum once per write operation, when fragment is extended
+ 		 * to longer fragment, or a full block.
+ 		 */
+-		if ((ip->i_ump->um_mountp->mnt_wapbl) &&
+-		    (ITOV(ip)->v_type != VREG)) {
++		if (ffs_defer_free(ip, osize)) {
+ 			/* this should never fail */
+ 			error = UFS_WAPBL_REGISTER_DEALLOCATION_FORCE(
+ 			    ip->i_ump->um_mountp, FFS_FSBTODB(fs, bprev),
+--- sys/ufs/ffs/ffs_extern.h
++++ sys/ufs/ffs/ffs_extern.h
+@@ -61,6 +61,7 @@ struct uio;
+ struct vnode;
+ struct mbuf;
+ struct cg;
++struct vm_page;
+ 
+ #if defined(_KERNEL)
+ 
+@@ -110,6 +111,7 @@ int	ffs_balloc(struct vnode *, off_t, int, kauth_cred_t, int,
+     struct buf **);
+ 
+ /* ffs_inode.c */
++bool	ffs_defer_free(struct inode *, int);
+ int	ffs_update(struct vnode *, const struct timespec *,
+     const struct timespec *, int);
+ int	ffs_truncate(struct vnode *, off_t, int, kauth_cred_t);
+@@ -160,6 +162,7 @@ int	ffs_snapshot(struct mount *, struct vnode *, struct timespec *);
+ void	ffs_snapshot_mount(struct mount *);
+ void	ffs_snapshot_unmount(struct mount *);
+ int	ffs_snapcount(struct mount *);
++int	ffs_snapshot_gop_write(struct vnode *, struct vm_page **, int, int);
+ void	ffs_snapgone(struct vnode *);
+ int	ffs_snapshot_read(struct vnode *, struct uio *, int);
+ #ifdef FFS_NO_SNAPSHOT
+--- sys/ufs/ffs/ffs_inode.c
++++ sys/ufs/ffs/ffs_inode.c
+@@ -199,6 +199,29 @@ ffs_update(struct vnode *vp, const struct timespec *acc,
+ #define	SINGLE	0	/* index of single indirect block */
+ #define	DOUBLE	1	/* index of double indirect block */
+ #define	TRIPLE	2	/* index of triple indirect block */
++/*
++ * Must the blocks stay allocated until the log has been flushed?
++ */
++bool
++ffs_defer_free(struct inode *ip, int len)
++{
++	struct mount *mp = ip->i_ump->um_mountp;
++
++	if (mp->mnt_wapbl == NULL)
++		return false;
++	if (ITOV(ip)->v_type != VREG)
++		return true;
++#ifndef FFS_NO_SNAPSHOT
++	/*
++	 * The snapshots get copies of a fragment.  It must not be used again
++	 * before the log has the block pointers of these on the disk.
++	 */
++	return len < ip->i_fs->fs_bsize && ffs_snapcount(mp) > 0;
++#else
++	return false;
++#endif
++}
++
+ /*
+  * Truncate the inode oip to at most length size, freeing the
+  * disk blocks.
+@@ -401,8 +424,10 @@ ffs_truncate(struct vnode *ovp, off_t length, int ioflag, kauth_cred_t cred)
+ 			    round_page(eoz),
+ 			    PGO_CLEANIT | PGO_DEACTIVATE | PGO_JOURNALLOCKED |
+ 			    ((ioflag & IO_SYNC) ? PGO_SYNCIO : 0));
+-			if (error)
++			if (error) {
++				uvm_vnp_setsize(ovp, osize);
+ 				return error;
++			}
+ 		}
+ 	}
+ 
+@@ -527,8 +552,7 @@ ffs_truncate(struct vnode *ovp, off_t length, int ioflag, kauth_cred_t cred)
+ 			continue;
+ 
+ 		bsize = ffs_blksize(fs, oip, i);
+-		if ((oip->i_ump->um_mountp->mnt_wapbl) &&
+-		    (ovp->v_type != VREG)) {
++		if (ffs_defer_free(oip, bsize)) {
+ 			error = UFS_WAPBL_REGISTER_DEALLOCATION(
+ 			    oip->i_ump->um_mountp,
+ 			    FFS_FSBTODB(fs, bn), bsize,
+@@ -568,8 +592,7 @@ ffs_truncate(struct vnode *ovp, off_t length, int ioflag, kauth_cred_t cred)
+ 			 * required for the storage we're keeping.
+ 			 */
+ 			bn += ffs_numfrags(fs, newspace);
+-			if ((oip->i_ump->um_mountp->mnt_wapbl) &&
+-			    (ovp->v_type != VREG)) {
++			if (ffs_defer_free(oip, oldspace - newspace)) {
+ 				error = UFS_WAPBL_REGISTER_DEALLOCATION(
+ 				    oip->i_ump->um_mountp, FFS_FSBTODB(fs, bn),
+ 				    oldspace - newspace,
+--- sys/ufs/ffs/ffs_snapshot.c
++++ sys/ufs/ffs/ffs_snapshot.c
+@@ -63,6 +63,7 @@ __KERNEL_RCSID(0, "$NetBSD: ffs_snapshot.c,v 1.158 2026/11/21 18:27:06 hannken E
+ #include <sys/fstrans.h>
+ #include <sys/wapbl.h>
+ 
++#include <miscfs/genfs/genfs.h>
+ #include <miscfs/specfs/specdev.h>
+ 
+ #include <ufs/ufs/quota.h>
+@@ -114,9 +115,11 @@ static int mapacct(struct vnode *, void *, int, int, struct fs *,
+ static int ffs_copyonwrite(void *, struct buf *, bool);
+ static int snapblkaddr(struct vnode *, daddr_t, daddr_t *);
+ static int rwfsblk(struct vnode *, int, void *, daddr_t);
+-static int syncsnap(struct vnode *);
+ static int wrsnapblk(struct vnode *, void *, daddr_t);
+ static int blocks_in_journal(struct fs *);
++#ifdef WAPBL
++static void snapshot_keep_pages(struct vnode *, struct vm_page **, int);
++#endif
+ 
+ static inline bool is_active_snapshot(struct snap_info *, struct inode *);
+ static inline daddr_t db_get(struct inode *, int);
+@@ -1702,15 +1705,11 @@ retry:
+ 			DIP_ADD(ip, blocks, btodb(size));
+ 			ip->i_flag |= IN_CHANGE | IN_UPDATE;
+ 			UFS_WAPBL_UPDATE(vp, NULL, NULL, 0);
+-			if (ip->i_nlink > 0 && mp->mnt_wapbl)
+-				error = syncsnap(vp);
+-			else
+-				error = 0;
+ 			mutex_enter(&si->si_lock);
+ 			si->si_owner = NULL;
+ 			mutex_exit(&si->si_lock);
+ 			mutex_exit(&si->si_snaplock);
+-			return (error == 0);
++			return (1);
+ 		}
+ 		if (lbn >= UFS_NDADDR)
+ 			brelse(ibp, 0);
+@@ -1723,10 +1722,11 @@ retry:
+ #endif
+ 		/*
+ 		 * If we have already read the old block contents, then
+-		 * simply copy them to the new block. Note that we need
+-		 * to synchronously write snapshots that have not been
+-		 * unlinked, and hence will be visible after a crash,
+-		 * to ensure their integrity.
++		 * simply copy them to the new block. wrsnapblk() writes
++		 * the copy synchronously if the snapshot has not been
++		 * unlinked, and hence will be visible after a crash. The
++		 * block pointers are only written synchronously when there
++		 * is no log.
+ 		 */
+ 		mutex_exit(&si->si_lock);
+ 		if (saved_data == NULL) {
+@@ -1740,8 +1740,6 @@ retry:
+ 			}
+ 		}
+ 		error = wrsnapblk(vp, saved_data, lbn);
+-		if (error == 0 && ip->i_nlink > 0 && mp->mnt_wapbl)
+-			error = syncsnap(vp);
+ 		mutex_enter(&si->si_lock);
+ 		if (error)
+ 			break;
+@@ -2061,10 +2059,11 @@ retry:
+ #endif
+ 		/*
+ 		 * If we have already read the old block contents, then
+-		 * simply copy them to the new block. Note that we need
+-		 * to synchronously write snapshots that have not been
+-		 * unlinked, and hence will be visible after a crash,
+-		 * to ensure their integrity.
++		 * simply copy them to the new block. wrsnapblk() writes
++		 * the copy synchronously if the snapshot has not been
++		 * unlinked, and hence will be visible after a crash. The
++		 * block pointers are only written synchronously when there
++		 * is no log.
+ 		 */
+ 		mutex_exit(&si->si_lock);
+ 		if (saved_data == NULL) {
+@@ -2078,19 +2077,19 @@ retry:
+ 			}
+ 		}
+ 		error = wrsnapblk(vp, saved_data, lbn);
+-		if (error == 0 && ip->i_nlink > 0 && mp->mnt_wapbl)
+-			error = syncsnap(vp);
++#ifdef WAPBL
++		/* See ffs_snapshot_gop_write(). */
++		if (error == 0 && !data_valid && ip->i_nlink > 0 &&
++		    mp->mnt_wapbl && bp->b_vp->v_type == VREG)
++			VTOI(bp->b_vp)->i_snapcopied =
++			    wapbl_transaction(mp->mnt_wapbl);
++#endif
+ 		mutex_enter(&si->si_lock);
+ 		if (error)
+ 			break;
+ 		if (gen != si->si_gen)
+ 			goto retry;
+ 	}
+-	/*
+-	 * Note that we need to synchronously write snapshots that
+-	 * have not been unlinked, and hence will be visible after
+-	 * a crash, to ensure their integrity.
+-	 */
+ 	if (snapshot_locked) {
+ 		si->si_owner = NULL;
+ 		mutex_exit(&si->si_lock);
+@@ -2246,40 +2245,102 @@ rwfsblk(struct vnode *vp, int flags, void *data, daddr_t lbn)
+ }
+ 
+ /*
+- * Write all dirty buffers to disk and invalidate them.
++ * Write pages of a file.
++ *
++ * With a log, the snapshots copy the old blocks here, and the pages are not
++ * written before the log has the block pointers of these copies on the disk.
++ * Otherwise a snapshot would show the new data after a crash.  Until then
++ * they stay dirty and the caller gets EAGAIN.  It has to end the transaction
++ * and try again in a new one.
+  */
+-static int
+-syncsnap(struct vnode *vp)
++int
++ffs_snapshot_gop_write(struct vnode *vp, struct vm_page **pgs, int npages,
++    int flags)
+ {
+-	int error;
+-	buf_t *bp;
+-	struct fs *fs = VTOI(vp)->i_fs;
++#ifdef WAPBL
++	struct inode *ip = VTOI(vp);
++	struct fs *fs = ip->i_fs;
++	struct mount *mp = vp->v_mount;
++	const bool pagedaemon = uvm_lwp_is_pagedaemon(curlwp);
++	struct buf *bp;
++	daddr_t lbn, lastlbn, blkno;
++	int error = 0;
+ 
+-	mutex_enter(&bufcache_lock);
+-	while ((bp = LIST_FIRST(&vp->v_dirtyblkhd))) {
+-		error = bbusy(bp, false, 0, NULL);
+-		if (error == EPASSTHROUGH)
++	if (mp->mnt_wapbl == NULL || ffs_snapcount(mp) == 0)
++		return genfs_gop_write(vp, pgs, npages, flags);
++
++	bp = getiobuf(vp, !pagedaemon);
++	if (bp == NULL)
++		error = ENOMEM;
++
++	lbn = ffs_lblkno(fs, pgs[0]->offset);
++	lastlbn = ffs_lblkno(fs, pgs[npages - 1]->offset + PAGE_SIZE - 1);
++	for (; error == 0 && lbn <= lastlbn; lbn++) {
++		error = VOP_BMAP(vp, lbn, NULL, &blkno, NULL);
++		if (error || blkno == (daddr_t)-1)
+ 			continue;
+-		else if (error != 0) {
+-			mutex_exit(&bufcache_lock);
+-			return error;
+-		}
+-		KASSERT(bp->b_bcount == fs->fs_bsize);
+-		mutex_exit(&bufcache_lock);
+-		error = rwfsblk(vp, B_WRITE, bp->b_data,
+-		    ffs_fragstoblks(fs, FFS_DBTOFSB(fs, bp->b_blkno)));
+-		brelse(bp, BC_INVAL | BC_VFLUSH);
+-		if (error)
+-			return error;
+-		mutex_enter(&bufcache_lock);
++		bp->b_blkno = blkno;
++		bp->b_flags &= ~B_COWDONE;
++		error = fscow_run(bp, false);
+ 	}
+-	mutex_exit(&bufcache_lock);
++	if (bp != NULL)
++		putiobuf(bp);
+ 
+-	return 0;
++	/*
++	 * The page daemon has no transaction, and can neither copy nor wait.
++	 */
++	if (ip->i_snapcopied == wapbl_transaction(mp->mnt_wapbl)) {
++		wapbl_want_flush(mp->mnt_wapbl);
++		error = pagedaemon ? ENOMEM : EAGAIN;
++	} else if (!pagedaemon || error != ENOMEM) {
++		/* If there was an error, this will get it again. */
++		return genfs_gop_write(vp, pgs, npages, flags);
++	}
++
++	snapshot_keep_pages(vp, pgs, npages);
++	return error;
++#else
++	return genfs_gop_write(vp, pgs, npages, flags);
++#endif
+ }
+ 
++#ifdef WAPBL
++/*
++ * Give back pages that were to be written, as dirty as they were.
++ */
++static void
++snapshot_keep_pages(struct vnode *vp, struct vm_page **pgs, int npages)
++{
++	struct vm_page *pg;
++	int i, npageout = 0;
++
++	rw_enter(vp->v_uobj.vmobjlock, RW_WRITER);
++	for (i = 0; i < npages; i++) {
++		pg = pgs[i];
++		uvm_obj_page_clear_writeback(pg);
++		uvm_pagemarkdirty(pg, UVM_PAGE_STATUS_DIRTY);
++		if (pg->flags & PG_PAGEOUT)
++			npageout++;
++		pg->flags &= ~(PG_PAGEOUT | PG_RELEASED);
++		uvm_pagelock(pg);
++		uvm_pageactivate(pg);
++		uvm_pageunlock(pg);
++	}
++	uvm_page_unbusy(pgs, npages);
++	rw_exit(vp->v_uobj.vmobjlock);
++
++	if (npageout > 0)
++		uvm_pageout_done(npageout);
++}
++#endif /* WAPBL */
++
+ /*
+  * Write the specified block to a snapshot.
++ *
++ * With a log, only the data bypasses it.  The block pointers and the inode
++ * have to be in the same transaction as the allocation, or after a crash the
++ * snapshot refers to a block that is free or belongs to another file, or has
++ * a wrong block count.
+  */
+ static int
+ wrsnapblk(struct vnode *vp, void *data, daddr_t lbn)
+@@ -2293,8 +2354,13 @@ wrsnapblk(struct vnode *vp, void *data, daddr_t lbn)
+ 	    FSCRED, (ip->i_nlink > 0 ? B_SYNC : 0), &bp);
+ 	if (error)
+ 		return error;
++	UFS_WAPBL_UPDATE(vp, NULL, NULL, 0);
+ 	memcpy(bp->b_data, data, fs->fs_bsize);
+-	if (ip->i_nlink > 0)
++	if (ip->i_nlink > 0 && vp->v_mount->mnt_wapbl) {
++		error = rwfsblk(vp, B_WRITE, bp->b_data,
++		    ffs_fragstoblks(fs, FFS_DBTOFSB(fs, bp->b_blkno)));
++		brelse(bp, BC_INVAL);
++	} else if (ip->i_nlink > 0)
+ 		error = bwrite(bp);
+ 	else
+ 		bawrite(bp);
+--- sys/ufs/ffs/ffs_vfsops.c
++++ sys/ufs/ffs/ffs_vfsops.c
+@@ -178,7 +178,11 @@ struct vfsops ffs_vfsops = {
+ static const struct genfs_ops ffs_genfsops = {
+ 	.gop_size = ffs_gop_size,
+ 	.gop_alloc = ufs_gop_alloc,
++#ifdef FFS_NO_SNAPSHOT
+ 	.gop_write = genfs_gop_write,
++#else
++	.gop_write = ffs_snapshot_gop_write,
++#endif
+ 	.gop_markupdate = ufs_gop_markupdate,
+ 	.gop_putrange = genfs_gop_putrange,
+ };
+--- sys/ufs/ufs/inode.h
++++ sys/ufs/ufs/inode.h
+@@ -74,6 +74,8 @@ struct ffs_inode_ext {
+ 	/* follow two fields are used by contiguous allocation code only. */
+ 	daddr_t ffs_first_data_blk;	/* first data block on disk. */
+ 	daddr_t ffs_first_indir_blk;	/* first indirect block on disk. */
++	/* last transaction in which a snapshot copied blocks of the file */
++	u_int	ffs_snapcopied;
+ };
+ 
+ struct ext2fs_inode_ext {
+@@ -136,6 +138,7 @@ struct inode {
+ #define	i_snapblklist		inode_ext.ffs.ffs_snapblklist
+ #define	i_ffs_first_data_blk	inode_ext.ffs.ffs_first_data_blk
+ #define	i_ffs_first_indir_blk	inode_ext.ffs.ffs_first_indir_blk
++#define	i_snapcopied		inode_ext.ffs.ffs_snapcopied
+ #define	i_e2fs_last_lblk	inode_ext.e2fs.ext2fs_last_lblk
+ #define	i_e2fs_last_blk		inode_ext.e2fs.ext2fs_last_blk
+ 	/*
+--- sys/ufs/ufs/ufs_inode.c
++++ sys/ufs/ufs/ufs_inode.c
+@@ -299,6 +299,7 @@ ufs_truncate_retry(struct vnode *vp, int ioflag, uint64_t newsize,
+ {
+ 	struct inode *ip = VTOI(vp);
+ 	struct mount *mp = vp->v_mount;
++	const uint64_t osize = ip->i_size;
+ 	int error = 0;
+ 
+ 	UFS_WAPBL_JUNLOCK_ASSERT(mp);
+@@ -319,6 +320,12 @@ ufs_truncate_retry(struct vnode *vp, int ioflag, uint64_t newsize,
+ 	} while (ip->i_size != newsize);
+ 
+   out:
++	/*
++	 * If the file could not be made longer, taking back what was added
++	 * may need another transaction.
++	 */
++	if (error && newsize > osize && ip->i_size > osize)
++		(void) ufs_truncate_retry(vp, ioflag, osize, cred);
+ 	return error;
+ }
+ 
+--- sys/ufs/ufs/ufs_readwrite.c
++++ sys/ufs/ufs/ufs_readwrite.c
+@@ -51,6 +51,7 @@ __KERNEL_RCSID(1, "$NetBSD: ufs_readwrite.c,v 1.131 2026/07/22 14:44:49 hannken
+ #define ufs_lblktosize		ffs_lblktosize
+ #define ufs_blkroundup		ffs_blkroundup
+ 
++static int	ufs_write_pages(struct vnode *, off_t, off_t, int, bool *);
+ static int	ufs_post_read_update(struct vnode *, int, int);
+ static int	ufs_post_write_update(struct vnode *, struct uio *, int,
+ 		    kauth_cred_t, off_t, int, int);
+@@ -232,6 +233,37 @@ out:
+ 	return error;
+ }
+ 
++/*
++ * Write out pages within the transaction of WRITE().
++ *
++ * EAGAIN means that the log has to be flushed before old blocks are
++ * overwritten, so that a snapshot keeps them.  Continue in a new transaction
++ * then.  If that can't be had, *locked is false on return.
++ */
++static int
++ufs_write_pages(struct vnode *vp, off_t startoff, off_t endoff, int flags,
++    bool *locked)
++{
++	struct mount *mp = vp->v_mount;
++	int error;
++
++	for (;;) {
++		rw_enter(vp->v_uobj.vmobjlock, RW_WRITER);
++		error = VOP_PUTPAGES(vp, startoff, endoff,
++		    PGO_CLEANIT | PGO_JOURNALLOCKED | flags);
++		if (error != EAGAIN)
++			return error;
++
++		/* GOP_ALLOC() has updated the inode. */
++		UFS_WAPBL_END(mp);
++		error = UFS_WAPBL_BEGIN(mp);
++		if (error) {
++			*locked = false;
++			return error;
++		}
++	}
++}
++
+ /*
+  * Vnode op for writing.
+  */
+@@ -253,7 +285,7 @@ WRITE(void *v)
+ 	int blkoffset, error, flags, ioflag, resid;
+ 	int aflag;
+ 	vsize_t bytelen;
+-	bool async;
++	bool async, direct, locked = true;
+ 	struct ufsmount *ump;
+ 	const unsigned int fshift = ilog2(MAXPHYS);
+ 
+@@ -284,6 +316,12 @@ WRITE(void *v)
+ 
+ 	flags = ioflag & IO_SYNC ? B_SYNC : 0;
+ 	async = vp->v_mount->mnt_flag & MNT_ASYNC;
++	direct = ioflag & IO_DIRECT;
++#ifndef FFS_NO_SNAPSHOT
++	/* It would overwrite old blocks before the log can be flushed. */
++	if (vp->v_mount->mnt_wapbl != NULL && ffs_snapcount(vp->v_mount) > 0)
++		direct = false;
++#endif
+ 	origoff = uio->uio_offset;
+ 	resid = uio->uio_resid;
+ 	osize = ip->i_size;
+@@ -313,6 +351,11 @@ WRITE(void *v)
+ 	 * the transaction may or may not be locked on entry to the
+ 	 * page cache.
+ 	 *
++	 * Only overwriting blocks that a snapshot still needs takes more
++	 * than one, see ufs_write_pages().  These blocks have been there
++	 * before, except perhaps some of the few that are written with the
++	 * last of them.
++	 *
+ 	 * And even if we added that notion to WAPBL, it wouldn't help
+ 	 * us get rid of the tentacles in genfs_getpages/putpages
+ 	 * because we'd have to interoperate with old implementations
+@@ -345,10 +388,12 @@ WRITE(void *v)
+ 		if (error)
+ 			goto out;
+ 		if (flags & B_SYNC) {
+-			rw_enter(vp->v_uobj.vmobjlock, RW_WRITER);
+-			VOP_PUTPAGES(vp, trunc_page(osize & fs->fs_bmask),
+-			    round_page(eob),
+-			    PGO_CLEANIT | PGO_SYNCIO | PGO_JOURNALLOCKED);
++			error = ufs_write_pages(vp,
++			    trunc_page(osize & fs->fs_bmask),
++			    round_page(eob), PGO_SYNCIO, &locked);
++			if (!locked)
++				return error;
++			error = 0;
+ 		}
+ 	}
+ 
+@@ -357,7 +402,7 @@ WRITE(void *v)
+ 		bool overwrite; /* if we're overwrite a whole block */
+ 		off_t newoff;
+ 
+-		if (ioflag & IO_DIRECT) {
++		if (direct) {
+ 			genfs_directio(vp, uio, ioflag | IO_JOURNALLOCKED);
+ 		}
+ 
+@@ -437,26 +482,31 @@ WRITE(void *v)
+ 		 */
+ 
+ 		if (!async && oldoff >> fshift != uio->uio_offset >> fshift) {
+-			rw_enter(vp->v_uobj.vmobjlock, RW_WRITER);
+-			error = VOP_PUTPAGES(vp, (oldoff >> fshift) << fshift,
++			error = ufs_write_pages(vp,
++			    (oldoff >> fshift) << fshift,
+ 			    (uio->uio_offset >> fshift) << fshift,
+-			    PGO_CLEANIT | PGO_JOURNALLOCKED | PGO_LAZY);
++			    PGO_LAZY, &locked);
+ 			if (error)
+ 				break;
+ 		}
+ 	}
+ 	if (error == 0 && ioflag & IO_SYNC) {
+-		rw_enter(vp->v_uobj.vmobjlock, RW_WRITER);
+-		error = VOP_PUTPAGES(vp, trunc_page(origoff & fs->fs_bmask),
++		error = ufs_write_pages(vp, trunc_page(origoff & fs->fs_bmask),
+ 		    round_page(ufs_blkroundup(fs, uio->uio_offset)),
+-		    PGO_CLEANIT | PGO_SYNCIO | PGO_JOURNALLOCKED);
++		    PGO_SYNCIO, &locked);
+ 	}
+ 
+ out:
++	if (!locked)
++		return error;
+ 	error = ufs_post_write_update(vp, uio, ioflag, cred, osize, resid,
+ 	    error);
+ 	UFS_WAPBL_END(vp->v_mount);
+ 
++	/* UFS_TRUNCATE() may have needed another transaction. */
++	if (error && ip->i_size > osize)
++		(void) ufs_truncate_retry(vp, ioflag & IO_SYNC, osize, cred);
++
+ 	return error;
+ }
+ 
