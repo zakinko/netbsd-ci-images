@@ -54,7 +54,7 @@ mdraid_transfer(struct vnode *vp, struct buf *bp, u_int flags, uint64_t sector,
 
 	buf_init(bp);
 	bp->b_cflags = BC_BUSY;
-	bp->b_flags = (int)flags;
+	bp->b_flags = flags;
 	bp->b_data = data;
 	bp->b_bufsize = bp->b_bcount = bp->b_resid = (int)size;
 	bp->b_blkno = bp->b_rawblkno = (daddr_t)sector;

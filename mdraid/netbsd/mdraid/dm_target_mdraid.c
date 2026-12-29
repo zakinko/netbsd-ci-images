@@ -65,7 +65,10 @@ mdraid_uuid(const char *s, uint8_t *uuid)
 			return EINVAL;
 		if (i == 32)
 			return EINVAL;
-		uuid[i / 2] = (uint8_t)(uuid[i / 2] << 4 | digit);
+		if (i % 2 == 0)
+			uuid[i / 2] = (uint8_t)(digit << 4);
+		else
+			uuid[i / 2] |= (uint8_t)digit;
 		i++;
 	}
 	return i == 32 ? 0 : EINVAL;

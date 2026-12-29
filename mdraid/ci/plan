@@ -2,6 +2,29 @@
 #
 # self TREE KERNEL MODULE FIRST LAST [images]	the tests of NetBSD alone
 # round TREE KERNEL MODULE SECTOR DEBIAN SEED TESTS	Linux and NetBSD take turns
-round trunk MDTEST plain 512 trixie/13 7 ^1/2/1.2/(clean|cut_both|resync_bsd)$
-round 11 MDTEST plain 512 trixie/13 7 ^5/3/1.2/64-left-symmetric/(clean|cut_both|lost_bsd)$
+#
+# lateflush needs a dm that returns the error of a flush, so it is not here.
+host
+self 11 MDTEST plain 8000 8020 images
+self trunk MDKASAN kasan 7000 7049 images
+self trunk MDKASAN kasan 7050 7099
+self trunk MDKASAN kasan 7100 7150
+self trunk MDKASAN short 7100 7101 bad
+round trunk MDTEST plain 512 trixie/13 20 ^(1/2/1.2|1/3/1.2)/(?!.*lateflush)
+round trunk MDTEST plain 512 trixie/13 21 ^1/2/(1.0|1.1|0.90)/(?!.*lateflush)
+round trunk MDTEST plain 512 trixie/13 22 ^(5/3/1.2|0)/
+round trunk MDTEST plain 512 trixie/13 23 ^5/4/1.2/
+round trunk MDTEST plain 512 trixie/13 24 ^(5/5/1.0|5/3/1.1)/
+round trunk MDTEST plain 512 trixie/13 25 ^5/[34]/0.90/
+round 11 MDTEST plain 512 trixie/13 26 ^(1/2/1.2|1/3/1.2)/(?!.*lateflush)
+round 11 MDTEST plain 512 trixie/13 27 ^1/2/(1.0|1.1|0.90)/(?!.*lateflush)
+round 11 MDTEST plain 512 trixie/13 28 ^(5/3/1.2|0)/
+round 11 MDTEST plain 512 trixie/13 29 ^5/4/1.2/
+round 11 MDTEST plain 512 trixie/13 30 ^(5/5/1.0|5/3/1.1)/
+round 11 MDTEST plain 512 trixie/13 31 ^5/[34]/0.90/
+round trunk MDTEST plain 4096 trixie/13 40 ^1/2/(1.2|1.0|0.90)/(nowrite|clean|cut_both|resync_linux|resync_bsd|rebuild_linux|fail_bsd|fail_bsd_cut|noflush_bsd|fail_linux|away_bsd|without|dirty_missing)$
+round trunk MDTEST plain 4096 trixie/13 41 ^(5/3/1.2/64-left-symmetric|5/5/1.0/4-right-symmetric|5/4/0.90/64-left-symmetric)/(nowrite|clean|cut_both|resync_linux|resync_bsd|rebuild_linux|fail_bsd|fail_bsd_cut|noflush_bsd|fail_linux|away_bsd|without|dirty_missing)$
+round trunk MDTEST plain 512 bookworm/12 42 ^(linear/|0/|1/2/1.2/clean|5/3/1.2/64-left-symmetric/clean)
+round 11 MDTEST plain 512 bookworm/12 42 ^(linear/|0/|1/2/1.2/clean|5/3/1.2/64-left-symmetric/clean)
+round trunk MDKASAN kasan 512 trixie/13 43 ^(1/2/1.2|5/3/1.2/64-left-symmetric)/(clean|cut_both|resync_bsd|fail_bsd|fail_bsd_cut|noflush_bsd|away_bsd|nosb|lost_bsd|lost_fail_bsd|lost_much_bsd|dirty_missing)$
 round trunk MDTEST before 512 trixie/13 7 ^5/3/1.2/64-left-symmetric/lost_bsd$ bad

@@ -102,7 +102,7 @@ mdraid_io_start(struct mdraid_softc *sc, struct mdraid_io *io,
 	/* It has been used before, and nobody else knows it now. */
 	bp->b_cflags = BC_BUSY;
 	bp->b_oflags = 0;
-	bp->b_flags = (int)(B_ASYNC | flags);
+	bp->b_flags = B_ASYNC | flags;
 	bp->b_error = 0;
 	bp->b_dev = NODEV;
 	bp->b_data = data;
