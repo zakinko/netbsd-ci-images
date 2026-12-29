@@ -2,7 +2,7 @@
 
 --- sys/ufs/ffs/ffs_snapshot.c
 +++ sys/ufs/ffs/ffs_snapshot.c
-@@ -683,6 +683,12 @@ snapshot_expunge(struct mount *mp, struct vnode *vp, struct fs *copy_fs,
+@@ -685,6 +685,12 @@ snapshot_expunge(struct mount *mp, struct vnode *vp, struct fs *copy_fs,
  	    &ctx)))
  	{
  		/*
@@ -15,7 +15,7 @@
  		 * If there is a fragment, clear it here.
  		 */
  		xp = VTOI(xvp);
-@@ -693,7 +699,7 @@ snapshot_expunge(struct mount *mp, struct vnode *vp, struct fs *copy_fs,
+@@ -695,7 +701,7 @@ snapshot_expunge(struct mount *mp, struct vnode *vp, struct fs *copy_fs,
  			if (len > 0 && len < fs->fs_bsize) {
  				error = UFS_WAPBL_BEGIN(mp);
  				if (error) {
@@ -24,7 +24,7 @@
  					vfs_vnode_iterator_destroy(marker);
  					goto out;
  				}
-@@ -716,7 +722,7 @@ snapshot_expunge(struct mount *mp, struct vnode *vp, struct fs *copy_fs,
+@@ -718,7 +724,7 @@ snapshot_expunge(struct mount *mp, struct vnode *vp, struct fs *copy_fs,
  				UFS_WAPBL_END(mp);
  			}
  		}
@@ -36,6 +36,22 @@
 
 2 of 2: ffs: remove files and snapshots when there is no space for the copies
 
+--- share/man/man9/wapbl.9
++++ share/man/man9/wapbl.9
+@@ -463,6 +463,13 @@ transaction with
+ and go on in a new one.
+ .Fn wapbl_begin
+ will flush the old one first.
++.Pp
++If
++.Fa len
++is more than a quarter of the log, a new transaction may not have the room
++either, and
++.Er EFBIG
++is returned.
+ .It Fn wapbl_transaction wl
+ Return the number of the current transaction, which is never 0.
+ What a file system has done in a transaction is in the log on the disk once
 --- sys/kern/vfs_wapbl.c
 +++ sys/kern/vfs_wapbl.c
 @@ -2221,6 +2221,8 @@ int

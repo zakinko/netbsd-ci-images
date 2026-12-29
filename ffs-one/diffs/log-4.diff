@@ -240,18 +240,20 @@
  #include <miscfs/specfs/specdev.h>
  
  #include <ufs/ufs/quota.h>
-@@ -114,9 +115,9 @@ static int mapacct(struct vnode *, void *, int, int, struct fs *,
+@@ -114,9 +115,11 @@ static int mapacct(struct vnode *, void *, int, int, struct fs *,
  static int ffs_copyonwrite(void *, struct buf *, bool);
  static int snapblkaddr(struct vnode *, daddr_t, daddr_t *);
  static int rwfsblk(struct vnode *, int, void *, daddr_t);
 -static int syncsnap(struct vnode *);
  static int wrsnapblk(struct vnode *, void *, daddr_t);
  static int blocks_in_journal(struct fs *);
++#ifdef WAPBL
 +static void snapshot_keep_pages(struct vnode *, struct vm_page **, int);
++#endif
  
  static inline bool is_active_snapshot(struct snap_info *, struct inode *);
  static inline daddr_t db_get(struct inode *, int);
-@@ -1702,15 +1703,11 @@ retry:
+@@ -1702,15 +1705,11 @@ retry:
  			DIP_ADD(ip, blocks, btodb(size));
  			ip->i_flag |= IN_CHANGE | IN_UPDATE;
  			UFS_WAPBL_UPDATE(vp, NULL, NULL, 0);
@@ -268,7 +270,7 @@
  		}
  		if (lbn >= UFS_NDADDR)
  			brelse(ibp, 0);
-@@ -1723,10 +1720,11 @@ retry:
+@@ -1723,10 +1722,11 @@ retry:
  #endif
  		/*
  		 * If we have already read the old block contents, then
@@ -284,7 +286,7 @@
  		 */
  		mutex_exit(&si->si_lock);
  		if (saved_data == NULL) {
-@@ -1740,8 +1738,6 @@ retry:
+@@ -1740,8 +1740,6 @@ retry:
  			}
  		}
  		error = wrsnapblk(vp, saved_data, lbn);
@@ -293,7 +295,7 @@
  		mutex_enter(&si->si_lock);
  		if (error)
  			break;
-@@ -2061,10 +2057,11 @@ retry:
+@@ -2061,10 +2059,11 @@ retry:
  #endif
  		/*
  		 * If we have already read the old block contents, then
@@ -309,7 +311,7 @@
  		 */
  		mutex_exit(&si->si_lock);
  		if (saved_data == NULL) {
-@@ -2078,19 +2075,19 @@ retry:
+@@ -2078,19 +2077,19 @@ retry:
  			}
  		}
  		error = wrsnapblk(vp, saved_data, lbn);
@@ -336,7 +338,7 @@
  	if (snapshot_locked) {
  		si->si_owner = NULL;
  		mutex_exit(&si->si_lock);
-@@ -2246,40 +2243,100 @@ rwfsblk(struct vnode *vp, int flags, void *data, daddr_t lbn)
+@@ -2246,40 +2245,102 @@ rwfsblk(struct vnode *vp, int flags, void *data, daddr_t lbn)
  }
  
  /*
@@ -421,8 +423,9 @@
 +#else
 +	return genfs_gop_write(vp, pgs, npages, flags);
 +#endif
-+}
-+
+ }
+ 
++#ifdef WAPBL
 +/*
 + * Give back pages that were to be written, as dirty as they were.
 + */
@@ -449,8 +452,9 @@
 +
 +	if (npageout > 0)
 +		uvm_pageout_done(npageout);
- }
- 
++}
++#endif /* WAPBL */
++
  /*
   * Write the specified block to a snapshot.
 + *
@@ -461,7 +465,7 @@
   */
  static int
  wrsnapblk(struct vnode *vp, void *data, daddr_t lbn)
-@@ -2293,8 +2350,13 @@ wrsnapblk(struct vnode *vp, void *data, daddr_t lbn)
+@@ -2293,8 +2354,13 @@ wrsnapblk(struct vnode *vp, void *data, daddr_t lbn)
  	    FSCRED, (ip->i_nlink > 0 ? B_SYNC : 0), &bp);
  	if (error)
  		return error;
