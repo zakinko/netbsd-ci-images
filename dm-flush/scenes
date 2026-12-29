@@ -31,6 +31,44 @@ flush)
 	done
 	dmsetup remove t;;
 many)	sh dmscene.sh 40 >/var/run/m 2>&1; cat /var/run/m; grep -q '^result 0' /var/run/m && ! grep -q BAD /var/run/m; exit;;
+fs)	# what is on a disk that answers the flush with ENOTTY, ENODEV or EINVAL
+	for i in 0 1 2; do dd if=/dev/zero of=/root/v$i bs=1m count=0 seek=96 2>/dev/null; vndconfig -c vnd$i /root/v$i || bad=1; done
+	echo "0 196608 linear /dev/vnd0d 0" | dmsetup create t || bad=1
+	echo "ccd0 0 none /dev/vnd1d" >/etc/ccd.conf; ccdconfig -C || bad=1
+	printf 'START array\n1 1 0\nSTART disks\n/dev/vnd2d\nSTART layout\n32 1 1 0\nSTART queue\nfifo 100\n' >/etc/raid0.conf
+	raidctl -C /etc/raid0.conf raid0 && raidctl -I 1 raid0 || bad=1
+	for e in 0 25 19 22; do
+		sysctl -w hw.vndflusherror=$e
+		for d in vnd0d:rvnd0d mapper/t:mapper/rt ccd0d:rccd0d raid0d:rraid0d; do
+			b=/dev/${d%:*} r=/dev/${d#*:}
+			[ $d != vnd0d:rvnd0d ] || dmsetup remove t	# or it is busy
+			dkctl $r synccache force >/dev/null 2>&1; o="synccache $?"
+			for f in ffslog ffs lfs ext2fs msdos; do
+				case $f in
+				ffs*)	newfs -O 2 -F -s 131072 $r;;
+				lfs)	newfs_lfs -F -s 131072 $r;;
+				ext2fs)	newfs_ext2fs -F -s 131072 $r;;
+				msdos)	newfs_msdos -F 16 -s 131072 -h 64 -u 32 -S 512 $r;;
+				esac >/var/run/n 2>&1 || { o="$o, $f newfs fails"; tail -2 /var/run/n; continue; }
+				sysctl -qw hw.vndflushes=0; dmesg >/var/run/d0
+				case $f in ffslog) mount -t ffs -o log $b /mnt;; *) mount -t $f $b /mnt;; esac || { o="$o, $f mount fails"; continue; }
+				cp -R /etc /mnt/e; sync; ./fds /mnt/f 2>/dev/null; x=$?
+				mount -u -o ro $b /mnt 2>/dev/null; diff -r /etc /mnt/e >/dev/null; y=$?
+				umount /mnt || bad=1
+				dmesg >/var/run/d1; n=$(diff /var/run/d0 /var/run/d1 | grep -c '^>'); diff /var/run/d0 /var/run/d1 | grep '^>' | sort | uniq -c | head -4
+				o="$o, $f fsync $x contents $y messages $n flushes $(sysctl -n hw.vndflushes)"
+			done
+			echo "TABLE $mode errno $e ${d%:*}: $o"
+			[ $d != vnd0d:rvnd0d ] || echo "0 196608 linear /dev/vnd0d 0" | dmsetup create t
+		done
+		for d in mapper/t ccd0d raid0d; do
+			sysctl -qw hw.vndflushes=0; dmesg >/var/run/d0
+			zpool create -f -m /pool/z z /dev/$d 2>&1 | head -3; cp -R /etc /pool/z/e; ./fds /pool/z/f 2>/dev/null; x=$?; zpool sync z 2>/dev/null; sync
+			echo "TABLE $mode errno $e zfs on $d: fsync $x, contents $(diff -r /etc /pool/z/e >/dev/null; echo $?), $(zpool status z | grep -E 'state:|errors:' | tr -s ' \n' ' ') $(zpool status z | awk '/ONLINE|DEGRADED|FAULTED/ && NF == 5 {print $1, $2, $3, $4, $5}' | tr '\n' ';')  flushes $(sysctl -n hw.vndflushes)"
+			dmesg >/var/run/d1; diff /var/run/d0 /var/run/d1 | grep '^>' | sort | uniq -c | head -6
+			zpool destroy z || bad=1
+		done
+	done;;
 rump)	for v in 0 1; do
 		for d in dev/dm dev/md dev/raidframe dev/cgd; do
 			(cd /usr/tests/$d; LD_LIBRARY_PATH=/root/rump.$v atf-run 2>/dev/null) | atf-report -o ticker:- 2>/dev/null | sed 's/ *\[[0-9.]*s\]//; s/[0-9.]*s)*\.*$//'

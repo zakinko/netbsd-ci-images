@@ -1,6 +1,8 @@
 #!/bin/sh
 # main 0: build; 1: dm and md as they are; 2: the change of dm alone; 3: both;
 # 4: both, with KASAN; 5: the tests of the tree, with rump as it is and with both.
+# 6 and 7: file systems over a disk that does not know the flush, dm as it is and
+# with the change, beside ccd(4) and raid(4) (knob.diff is only for this).
 # In all of them dm has done.diff and end.diff, or it does not survive the rest.
 set -u
 sets=https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/20261228101225Z/amd64/binary/sets
@@ -22,7 +24,7 @@ build()
 	A=sys/arch/amd64/conf
 	printf 'include "arch/amd64/conf/GENERIC"\noptions DIAGNOSTIC\noptions DEBUG\noptions LOCKDEBUG\nmakeoptions COPY_SYMTAB=1\n' >$A/MDTEST
 	(cat $A/MDTEST; printf 'makeoptions KASAN=1\noptions KASAN\noptions KASAN_PANIC\nno options SVS\n') >$A/MDKASAN
-	for p in done end; do patch -f -s -p0 <$here/$p.diff || die $p; done
+	for p in done end knob; do patch -f -s -p0 <$here/$p.diff || die $p; done
 	D="-DDIAGNOSTIC -DLOCKDEBUG"
 	kernel MDTEST OLD; module "$D" old; warn 0; rumplibs 0
 	patch -f -s -p0 <$here/dm.diff || die dm.diff
@@ -81,8 +83,8 @@ module()	# flags name
 root()
 {
 	sudo apt-get -q update >/dev/null; sudo apt-get -qy install qemu-system-x86 e2fsprogs >/dev/null; sudo chmod 666 /dev/kvm
-	mkdir root; for s in base etc tests; do get $sets/$s.tar.xz | sudo tar -xJpf - -C root || die sets; done
-	sudo mkdir -p root/kern root/proc root/root; sudo cp $here/rc root/etc/rc; sudo cp -R $here/scenes $here/dmscene.sh $SHARE/dm.* $SHARE/rump.* $SHARE/fds root/root/
+	mkdir root; for s in base etc tests modules; do get $sets/$s.tar.xz | sudo tar -xJpf - -C root || die sets; done
+	sudo mkdir -p root/kern root/proc root/root; sudo cp $here/rc root/etc/rc; sudo mkdir root/pool; sudo cp -R $here/scenes $here/dmscene.sh $SHARE/dm.* $SHARE/rump.* $SHARE/fds root/root/
 	truncate -s 3g root.raw; sudo mke2fs -q -t ext2 -O none,filetype,sparse_super -I 128 -b 4096 -d root -F root.raw; sudo chmod 666 root.raw
 	python3 $here/disks.py $PWD/d.sock $PWD/d.ctl 5 12 >$OUT/disks.log 2>&1 &
 	cat $SHARE/rev
@@ -112,7 +114,7 @@ for i in 0 1 2 3 4; do
 	disks="$disks -device scsi-hd,drive=n$i,bus=s0.0,scsi-id=$i,serial=mdt$i,werror=report,rerror=report"
 done
 c=flush
-case $n in 1) k=OLD m=old e=old;; 2) k=OLD m=new e=half;; 3) k=NEW m=new e=new c='flush many';; 4) k=KASAN m=kasan e=new c='flush many';; 5) k=NEW m=new e=new c=rump;; esac
+case $n in 1) k=OLD m=old e=old;; 2) k=OLD m=new e=half;; 3) k=NEW m=new e=new c='flush many';; 4) k=KASAN m=kasan e=new c='flush many';; 5) k=NEW m=new e=new c=rump;; 6) k=OLD m=old e=old c=fs;; 7) k=NEW m=new e=new c=fs;; esac
 ok=1
 for i in $c; do
 	ctl count

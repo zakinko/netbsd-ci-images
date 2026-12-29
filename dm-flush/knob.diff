@@ -1,0 +1,42 @@
+--- sys/dev/vnd.c
++++ sys/dev/vnd.c
+@@ -122,6 +122,7 @@ __KERNEL_RCSID(0, "$NetBSD: vnd.c,v 1.292 2026/05/03 1
+ #include <sys/module.h>
+ #include <sys/compat_stub.h>
+ #include <sys/atomic.h>
++#include <sys/sysctl.h>
+ 
+ #include <uvm/uvm.h>
+ 
+@@ -1143,6 +1144,21 @@ vndioctl_get(struct lwp *l, void *data, int unit, stru
+ }
+ 
+ /* ARGSUSED */
++/* For the test only: what a disk that does not know the ioctl returns. */
++static int vnd_flush_error;
++static u_int vnd_flushes;
++
++SYSCTL_SETUP(sysctl_hw_vndflush_setup, "sysctl for the test")
++{
++
++	sysctl_createv(clog, 0, NULL, NULL,
++	    CTLFLAG_PERMANENT | CTLFLAG_READWRITE, CTLTYPE_INT, "vndflusherror",
++	    NULL, NULL, 0, &vnd_flush_error, 0, CTL_HW, CTL_CREATE, CTL_EOL);
++	sysctl_createv(clog, 0, NULL, NULL,
++	    CTLFLAG_PERMANENT | CTLFLAG_READWRITE, CTLTYPE_INT, "vndflushes",
++	    NULL, NULL, 0, &vnd_flushes, 0, CTL_HW, CTL_CREATE, CTL_EOL);
++}
++
+ static int
+ vndioctl(dev_t dev, u_long cmd, void *data, int flag, struct lwp *l)
+ {
+@@ -1669,6 +1685,9 @@ unlock_and_exit:
+ 		break;
+ 	    }
+ 	case DIOCCACHESYNC:
++		atomic_inc_uint(&vnd_flushes);
++		if (vnd_flush_error != 0)
++			return vnd_flush_error;
+ 		vn_lock(vnd->sc_vp, LK_EXCLUSIVE | LK_RETRY);
+ 		error = VOP_FSYNC(vnd->sc_vp, vnd->sc_cred,
+ 		    FSYNC_WAIT | FSYNC_DATAONLY | FSYNC_CACHE, 0, 0);

@@ -2,7 +2,7 @@
 PATH=/sbin:/bin:/usr/sbin:/usr/bin; export PATH HOME=/
 mount -t ext2fs -u -o rw /dev/ld0d /
 mount -t tmpfs tmpfs /var/run; mkdir -p /mnt
-(cd /dev && sh MAKEDEV ld1 sd0 sd1 sd2 sd3 sd4 md0 dm) >/dev/null 2>&1
+(cd /dev && sh MAKEDEV ld1 sd0 sd1 sd2 sd3 sd4 md0 vnd0 vnd1 vnd2 ccd0 raid0 dm) >/dev/null 2>&1
 sysctl -qw ddb.onpanic=0
 set -- $(dd if=/dev/rld1d bs=512 count=1 2>/dev/null | tr -d '\000')
 cd /root; echo "SCENE $2 with $1"; uname -v; cksum $1
