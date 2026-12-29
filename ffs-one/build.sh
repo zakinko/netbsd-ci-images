@@ -31,6 +31,8 @@ if [ -n "$files" ]; then
 	kern PRTEST; cp $O/sys/arch/amd64/compile/PRTEST/netbsd out/netbsd.n; strict $HOME/w.new; norm $HOME/w.new > $HOME/w.new.n
 	{ $T/bin/x86_64--netbsd-gcc --version | head -1; echo "diffs: $*"; echo "files:" $files; echo "the kernel builds with -Werror"; echo "flags: $X"; echo "and: -fanalyzer"
 	echo "warnings in these files before: $(awk '{n += $1} END {print n + 0}' $HOME/w.old.n), after: $(awk '{n += $1} END {print n + 0}' $HOME/w.new.n)"; echo "difference:"; LC_ALL=C diff $HOME/w.old.n $HOME/w.new.n || :; } | tee out/warnings
+else
+	kern PRTEST; cp $O/sys/arch/amd64/compile/PRTEST/netbsd out/netbsd.n
 fi
 kern PRTESTK '-V NOGCCERROR=yes'; cp $O/sys/arch/amd64/compile/PRTESTK/netbsd out/netbsd.k
 [ -z "$more" ] || { kern PRTESTG '-V NOGCCERROR=yes'; cp $O/sys/arch/amd64/compile/PRTESTG/netbsd out/netbsd.g; }

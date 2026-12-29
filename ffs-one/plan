@@ -1,2 +1,12 @@
+trunk n bigwrite SIZE=1001m
+trunk n snaprm SIZE=1001m
+trunk n loghuge SIZE=4000m T=over QUIET=1200
+trunk n logbig SIZE=4000m QUIET=1200
+trunk n logscat SIZE=1025m QUIET=1200
+trunk n logdirs SIZE=1501m QUIET=1200
 trunk n snapgone
 log n snapgone
+trunk n flushcopy IOPS=100 GOON=1
+trunk n cut SEED=13 W=new GOON=1
+trunknw k overcc L=nolog
+nowapbl k overcc L=nolog
