@@ -26,7 +26,7 @@
  
  		bscale = bsize >> DEV_BSHIFT;
  
-@@ -1173,6 +1179,13 @@ out:		/* XXX What if the caller held an exclusive lock
+@@ -1173,6 +1179,14 @@ out:		/* XXX What if the caller held an exclusive lock
  			if (error)
  				break;
  			n = uimin(n, bsize - bp->b_resid);
@@ -36,7 +36,8 @@
 +			 * buffer is what was in that memory before.
 +			 */
 +			if (size > 0)
-+				n = MIN(n, MAX(size - uio->uio_offset, 0));
++				n = (int)MIN(n,
++				    MAX(size - uio->uio_offset, 0));
  			error = uiomove((char *)bp->b_data + on, n, uio);
  			brelse(bp, 0);
  		} while (error == 0 && uio->uio_resid > 0 && n != 0);
