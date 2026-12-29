@@ -57,7 +57,7 @@ rumplib()	# the copy of spec_read() in rump
 	d=sys/rump/librump/rumpvfs
 	(cd $d; rm -rf $O/$d; mkdir -p $O/$d
 	$T/bin/nbmake-amd64 MKCTF=no MKMAN=no NOGCCERROR=yes dependall) >$HOME/h.log 2>&1 || die "rump $1" $HOME/h.log
-	mkdir -p $SHARE/rump.$1; f=$(find $O/$d $d -name 'librumpvfs.so.*.*' -type f | head -1)
+	mkdir -p $SHARE/rump.$1; f=$(find $O/$d $d -name 'librumpvfs.so.*.*[0-9]' -type f | head -1)
 	cp $f $SHARE/rump.$1/ || die "no rump $1" $HOME/h.log
 	(cd $SHARE/rump.$1; f=$(ls); ln -s $f ${f%.*}; cksum $f)
 }

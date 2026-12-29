@@ -44,12 +44,14 @@ use)
 mmap)	./ends /dev/vnd1d 103424 /dev/vnd0d m;;
 atf)	# librumpvfs has spec_read() too
 	for v in 0 1; do
+		# in the place of the one of the system, so that no test can miss it
+		l=$(cd /root/rump.$v; ls | grep '[0-9][.][0-9]') && [ -f /usr/lib/$l ] && rm /usr/lib/$l && cp /root/rump.$v/$l /usr/lib/ || { echo "no library $v"; exit 2; }
+		echo "library $v: $(cksum <$(ldd /usr/tests/fs/vfs/t_io | sed -n 's/.*rumpvfs.0 => //p')) $l"
 		for d in dev/md dev/cgd dev/raidframe fs/ffs fs/vfs fs/cd9660 fs/msdosfs rump/rumpvfs; do
 			[ -d /usr/tests/$d ] || { echo "no $d"; continue; }
-			(cd /usr/tests/$d; LD_LIBRARY_PATH=/root/rump.$v atf-run 2>/dev/null) | atf-report -o ticker:- 2>/dev/null | sed 's/ *\[[0-9.]*s\]//; s/[0-9.]*s)*\.*$//'
+			(cd /usr/tests/$d; atf-run 2>/dev/null) | atf-report -o ticker:- 2>/dev/null | sed 's/ *\[[0-9.]*s\]//; s/[0-9.]*s)*\.*$//'
 		done >/var/run/atf.$v
 	done
-	LD_LIBRARY_PATH=/root/rump.1 ldd /usr/tests/fs/vfs/t_io | grep rumpvfs.so
 	grep -hE 'assed|ailed|xpected' /var/run/atf.1 | grep -E '^ +[0-9]+ ' ; grep -c Passed /var/run/atf.1
 	grep -E 'Failed|failed test' /var/run/atf.1 | head -40
 	echo "== differences"; diff /var/run/atf.0 /var/run/atf.1 && echo none || bad=1;;
