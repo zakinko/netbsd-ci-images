@@ -1,13 +1,18 @@
-trunk k cut SEED=1 GOON=1
-trunk k cut SEED=2 IOPS=400 GOON=1
-log k cut SEED=5
-log k cut SEED=6 IOPS=400
-full k cut SEED=8
-full k cut SEED=9 IOPS=400
-nowapbl k full L=nolog
-nosnap k expungecc
-log1 k overcc
-log2 k snaprm SIZE=1100m
-log3 k snaprm SIZE=1100m
-full1 k fullload
-full1 k expungecc
+trunk n bigwrite SIZE=1001m
+trunk n snaprm SIZE=1001m
+trunk n loghuge SIZE=4000m T=over QUIET=1200
+oldlog n bigwrite SIZE=1001m
+oldlog n snaprm SIZE=1001m
+oldlog n loghuge SIZE=4000m T=over QUIET=1200
+log n bigwrite SIZE=1001m
+log n snaprm SIZE=1001m
+log n loghuge SIZE=4000m T=over QUIET=1200
+trunk n logbig SIZE=4000m QUIET=1200
+trunk n logscat SIZE=1025m QUIET=1200
+trunk n logdirs SIZE=1501m QUIET=1200
+log n logbig SIZE=4000m QUIET=1200
+log n logscat SIZE=1025m QUIET=1200
+log n logdirs SIZE=1501m QUIET=1200
+lastblk n fullbig SIZE=501m QUIET=1200
+oldall n fullbig SIZE=501m QUIET=1200
+all n fullbig SIZE=501m QUIET=1200
