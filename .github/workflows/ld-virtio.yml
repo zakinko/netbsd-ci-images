@@ -1,8 +1,8 @@
 name: ld at virtio, polling and interrupts
 on:
-  push: { branches: [ldvirtio-dequeue-g] }
+  push: { branches: [ldvirtio-dequeue-h] }
 permissions: { contents: read }
-concurrency: { group: ldvirtio-dequeue-g, cancel-in-progress: true }
+concurrency: { group: ldvirtio-dequeue-h, cancel-in-progress: true }
 env: { BASE: a7ca69981b1e4a85a77ec7fbffe840ad334e6a74, TOOLSKEY: b272467e2d987ddace97a4ac0fdd2d3c9ff529d7 }
 jobs:
   test:
@@ -12,8 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arch: amd64, v: 'b 1234 1234n', t: 'b:lat.300.1.2000:3 b:lat.300.2.2000:3 b:lat.300.4.2000:2:1 b:lat.300.1.0:2 b:lat.300.2.0:2 1234:lat.300.1.2000:3 1234:lat.300.2.2000:3 1234:lat.300.4.2000:2:1 1234:lat.300.1.0:2 1234:lat.300.2.0:2 1234n:lat.300.1.2000:3 1234n:lat.300.2.2000:3 1234n:lat.300.4.2000:2:1 1234n:lat.300.1.0:2 1234n:lat.300.2.0:2' }
-          - { arch: amd64, v: 'b 1234n 1234nL', t: 'b:lat.40.1.2000:2 b:lat.40.2.2000:2 b:lat.40.2.0:2 b:lat.300.2.2000.i:2 b:lat.300.2.0.i:2 b:mix.300.1.0.0:3 b:mix.300.2.0.0:2 1234n:lat.40.1.2000:2 1234n:lat.40.2.2000:2 1234n:lat.40.2.0:2 1234n:lat.300.2.2000.i:2 1234n:lat.300.2.0.i:2 1234n:mix.300.1.0.0:3 1234n:mix.300.2.0.0:2 1234nL:lat.300.2.2000:2' }
+          - { arch: i386, v: 'b 1234n', t: 'b:lat.300.2.2000:2 1234n:lat.300.2.2000:2 1234n:lat.300.1.2000:2 1234n:flush:2 1234n:mix.300.2.2000.8.q:2 1234n:hotl:2 1234n:hd:2' }
     steps:
       - uses: actions/checkout@v4
       - run: |
