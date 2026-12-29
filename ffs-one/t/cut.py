@@ -8,7 +8,7 @@ L = os.environ.get('L', 'log')
 OLD = 'old() { yes "old $1" | head -c $(($1 * $1 * 3000 + 700)); }; '
 DO = OLD + r'''nf -O%d -s 128m; mt -o ''' + L + r'''; mkdir /mnt/k; for i in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do old $i > /mnt/k/$i; done; sync; fc fss0 /mnt/s0; sync; (sleep %.2f; echo KILLME) &
 awk -v s=%d -v w=''' + os.environ.get('W', 'all') + r''' 'BEGIN {srand(s); for (z = 0; z < 4000; z++) {o = int(rand() * 9); if (w == "snap" && o >= 3 && o <= 6) o = 8; if (w == "new" && (o < 3 || o == 7)) o = 4; f = int(rand() * 16); n = 1 + int(rand() * 12); p = int(rand() * f * f * 3000 / 8192);
-if (o < 3) print "dd if=/dev/zero of=/mnt/k/" f " bs=8k seek=" p " count=" n " conv=notrunc" (o ? "" : ",fsync"); else if (o == 3) print "rm -f /mnt/k/" f; else if (o == 4) print "dd if=/dev/zero of=/mnt/n" f " bs=" (n * 700) " count=" n;
+if (o < 3) print "dd if=/dev/zero of=/mnt/k/" f " bs=8k seek=" p " count=" n " conv=notrunc" (o ? "" : " oflag=sync"); else if (o == 3) print "rm -f /mnt/k/" f; else if (o == 4) print "dd if=/dev/zero of=/mnt/n" f " bs=" (n * 700) " count=" n;
 else if (o == 5) print "mkdir /mnt/d" f "; echo x > /mnt/d" f "/a"; else if (o == 6) print "rm -rf /mnt/d" f " /mnt/n" p %% 16; else if (o == 7) print "sync"; else print "[ $((++z %% 6)) != 0 ] || { rm -f /mnt/s1; fssconfig -c fss1 /mnt /mnt/s1; fssconfig -u fss1; }"}}' > ops
 while read l; do eval "$l"; done < ops > /dev/null 2>&1; sleep 30'''
 CK = OLD + r'''mt -o ''' + L + r'''; um; fs -n -f && say "after the replay: clean" || say "after the replay: DAMAGE"

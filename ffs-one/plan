@@ -1,27 +1,26 @@
-prevlog n flushcopy IOPS=100
-log n flushcopy IOPS=100
-log k flushcopy IOPS=100
+log k snapcut
+all k snapcut SY=oflag=sync
 trunk n snapgone
 log n snapgone
-log n bigwrite SIZE=1001m
-log n loghuge SIZE=4000m T=over QUIET=1200
-log n logscat SIZE=1025m QUIET=1200
-log n logbig SIZE=4000m QUIET=1200
-log n logdirs SIZE=1501m QUIET=1200
-log k snapcut
-full k snapcut SY=fsync
-log k cut SEED=11 W=new GOON=1
-log n cut SEED=13 W=new GOON=1
-log k cut SEED=14 W=snap GOON=1
-full k cut SEED=8 GOON=1
-full k cut SEED=11 W=new GOON=1
-full k cut SEED=12 W=new IOPS=400 GOON=1
-full k cut SEED=14 W=snap GOON=1
-all k cut SEED=21 GOON=1
-log k atf
-full k atf
-full k fullload
-full k fullwr
-full n fullbig SIZE=501m QUIET=1200
-trunknw k overcc L=nolog
-nowapbl k overcc L=nolog
+log k cut SEED=31 GOON=1
+log n cut SEED=32 IOPS=400 GOON=1
+all k cut SEED=33 GOON=1
+all n cut SEED=34 IOPS=400 GOON=1
+all k cut SEED=35 W=snap GOON=1
+trunk k cut SEED=31 GOON=1
+log k atf DIRS=fs/ffs,fs/vfs,sbin/fsck_ffs
+full k atf DIRS=fs/ffs,fs/vfs,sbin/fsck_ffs
+all k fullwr
+all k fullwr SY=oflag=sync
+all n fullbig SIZE=501m QUIET=1200
+all k full
+all k fullroll
+all k fullnew
+all k fullino S=1
+all k fullapp
+all k expungecc
+all k overcc
+log k overcc
+log n snaprm SIZE=1001m
+trunk n flushcopy IOPS=100 GOON=1
+all n flushcopy IOPS=100 GOON=1
