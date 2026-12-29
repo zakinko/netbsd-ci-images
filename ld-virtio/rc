@@ -1,0 +1,7 @@
+#!/bin/sh
+export PATH=/sbin:/usr/sbin:/bin:/usr/bin:/t HOME=/ TERM=vt100
+mount -u -o rw / 2>&1; sysctl -qw ddb.fromconsole=1 ddb.onpanic=${ONPANIC:-1} ddb.lines=0; mount -t tmpfs tmpfs /mnt
+(cd /dev && sh MAKEDEV $(seq -f ld%g 1 27) dk0 dk1) > /dev/null 2>&1
+dd if=/dev/rld1d bs=64k count=1 2>/dev/null | tr -d '\000' > /mnt/cmd
+echo "R kernel $(uname -v | cut -c1-70) cpus $(sysctl -n hw.ncpuonline)"
+cd /mnt; . /mnt/cmd; echo "R done"; halt -p

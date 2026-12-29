@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""run.py <arch> <kernel>:<scene>:<count>...: boot guests and count how they end.
+
+halt3, halt24: n virtio disks, a small write to each, then halt -p.  hot24: the same with halt -qp.
+flush: a disk without indirect descriptors under load, and DIOCCACHESYNC.  flushi: with them.
+dump: reboot -d on an idle dump disk, then savecore in a second boot.  dumpl: under load.  dumpn: load, no indirect descriptors."""
+import concurrent.futures as cf, collections, os, re, socket, subprocess, sys, time
+arch = sys.argv[1]
+os.makedirs('log', exist_ok=True)
+Q = {'amd64': ['qemu-system-x86_64', '-M', 'q35', '-accel', 'kvm', '-cpu', 'host'], 'i386': ['qemu-system-i386', '-M', 'q35', '-accel', 'kvm', '-cpu', 'host'],
+     'virt68k': ['qemu-system-m68k', '-M', 'virt', '-cpu', 'm68040']}[arch]
+X86 = arch != 'virt68k'
+SWAP = 'dkctl ld2 addwedge sw 64 900000 swap; swapctl -D /dev/dk0; '
+CMD = {'halt': 'sync; halt -p; sleep 1000', 'hot': 'halt -qp; sleep 1000',
+       'flush': 'lt load /dev/rld2d 140 & sleep 3; lt sync /dev/rld2d 200; halt -qnp; sleep 1000',
+       'dump': SWAP + 'sleep 1; reboot -qnd; sleep 1000',
+       'save': SWAP + 'dd if=/dev/rld3d of=netbsd bs=64k 2>/dev/null; savecore -v -N /mnt/netbsd /mnt 2>&1 | sed "s/^/R /"; ls -l | sed "s/^/R /"; halt -qnp; sleep 1000'}
+CMD['dumpl'] = SWAP + 'ulimit -p 1000; lt load /dev/rld2d 270 & sleep 2; lt sync /dev/rld2d 1000000 & sleep 3; reboot -qnd; sleep 1000'
+WR = 'for i in $(jot %d 4); do dd if=/dev/zero of=/dev/rld${i}d bs=64k count=4 2>/dev/null & done; wait; '
+
+def boot(krn, cmd, log, extra=0, opt='', drv2='', d2=None, smp='2', quiet=90, onpanic=1):
+    t = log.replace('log/', 'tmp-').replace('/', '-'); os.makedirs(t, exist_ok=True)
+    def img(n, size, data=b''):
+        with open(f'{t}/{n}', 'wb') as f: f.write(data); f.truncate(size)
+        return f'{t}/{n}'
+    a = Q + ['-smp', smp if X86 else '1', '-m', '256', '-display', 'none', '-no-reboot', '-kernel', f'out/{krn}/netbsd', '-append', 'root=ld0d console=com rw' if X86 else 'root=ld0d']
+    if X86: a.append('-nodefaults')
+    disks = [('root.raw', ',snapshot=on', ''), (img('c', 65536, (f'sysctl -qw ddb.onpanic={onpanic}\n' + cmd + '\n').encode()), '', ''),
+             (d2 or img('d', 512 << 20), drv2, opt), (f'out/{krn}/netbsd', ',readonly=on', '')] + [(img(f'x{i}', 8 << 20), '', '') for i in range(extra)]
+    for i, (f, d, o) in enumerate(disks):
+        a += ['-drive', f'if=none,id=k{i},format=raw,file={f}{d}', '-device', (f'virtio-blk-pci,addr={i + 3:#x},' if X86 else 'virtio-blk-device,') + f'drive=k{i}{o}']
+    a += ['-chardev', f'socket,id=s0,path={t}/con,server=on,wait=on', '-serial', 'chardev:s0', '-monitor', 'none']
+    out = open(log, 'ab'); q = subprocess.Popen(a, stdin=subprocess.DEVNULL, stderr=out); s = socket.socket(socket.AF_UNIX)
+    for _ in range(100):
+        try: s.connect(f'{t}/con'); break
+        except OSError: time.sleep(.1)
+    s.settimeout(1); buf, last, how = b'', time.time(), 'ended'
+    while True:
+        try: d = s.recv(65536)
+        except socket.timeout: d = None
+        except OSError: break
+        if d == b'': break
+        if d: out.write(d.replace(b'\r', b'')); out.flush(); buf = (buf + d)[-4000:]; last = time.time()
+        if re.search(rb'db(\{\d+\})?> $', buf):
+            how = 'ddb'
+            for c in (b'bt\r', b'show registers\r'):
+                s.sendall(c); e = time.time() + 5; b2 = b''
+                while time.time() < e and not re.search(rb'db(\{\d+\})?> $', b2):
+                    try: b2 += s.recv(65536)
+                    except socket.timeout: pass
+                    except OSError: break
+                out.write(b2.replace(b'\r', b''))
+            break
+        if time.time() - last > quiet: how = 'silent'; break
+    q.kill(); q.wait(); out.write(f'\n=== {how}\n'.encode()); out.close()
+    if d2 is None: subprocess.run(['rm', '-rf', t])
+    return how
+
+def why(log):
+    x = open(log, 'rb').read().decode(errors='replace')
+    r = [l for l in x.split('\n') if re.match(r'R (sync|savecore|.*netbsd\.)', l)]
+    m = re.search(r'panic: (.*)|fatal (.*) in .* mode|(uvm_fault.*)|(assertion.*)', x)
+    b = re.findall(r'^(\w+)\(.*\) at (netbsd:\S+)', x, re.M)
+    if m: r.append(re.sub(r'0x[0-9a-f]+', 'X', m.group(0))[:110])
+    if b: r.append(' < '.join(y for _, y in b if not re.search(r'trap|breakpoint|panic', y))[:150])
+    d = re.findall(r'(succeeded|aborted from console|i/o error|device bad|^error \d+|error 35)', x, re.M)
+    if d: r.append('dump ' + d[0])
+    return ' | '.join(r)
+
+def one(k, scene, n):
+    log = f'log/{k}-{scene}-{n}'
+    if scene[:4] == 'halt': how = boot(k, WR % int(scene[4:]) + CMD['halt'], log, int(scene[4:]))
+    elif scene[:3] == 'hot': how = boot(k, WR % int(scene[3:]) + CMD['hot'], log, int(scene[3:]))
+    elif scene[:5] == 'flush': how = boot(k, CMD['flush'], log, opt='' if scene[5:] == 'i' else ',indirect_desc=off')
+    else:
+        d2 = f'd2-{k}-{scene}-{n}'; subprocess.run(['truncate', '-s', '512m', d2], check=True)
+        load = scene[4:]; o = ',indirect_desc=off' if load == 'n' else ''
+        how = boot(k, CMD['dumpl' if load else 'dump'], log, opt=o, drv2=',throttling.iops-total=300' if load else '', d2=d2)
+        how += '+' + boot(k, CMD['save'], log, d2=d2); subprocess.run(['rm', '-f', d2])
+    return scene, how, why(log), log
+
+rc = 0
+for a in sys.argv[2:]:
+    k, scene, cnt = a.split(':'); c = collections.Counter(); first = {}; t0 = time.time()
+    with cf.ThreadPoolExecutor(2) as ex:
+        for _, how, w, log in ex.map(lambda i: one(k, scene, i), range(int(cnt))): c[(how, w)] += 1; first.setdefault((how, w), log)
+    print(f'######## {k} {scene}, {cnt} guests, {time.time() - t0:.0f} s')
+    for (how, w), n in c.most_common(12): print(f'{n:4d} {how}: {w}   [{first[(how, w)]}]')
+    sys.stdout.flush()

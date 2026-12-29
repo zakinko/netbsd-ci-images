@@ -1,0 +1,36 @@
+name: ld at virtio, polling and interrupts
+on:
+  push: { branches: [ldvirtio-dequeue] }
+permissions: { contents: read }
+concurrency: { group: ldvirtio-dequeue, cancel-in-progress: true }
+env: { BASE: a7ca69981b1e4a85a77ec7fbffe840ad334e6a74, TOOLSKEY: b272467e2d987ddace97a4ac0fdd2d3c9ff529d7 }
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, v: 'b bd 1 1d 1234 bi 12i 1234L',
+              t: 'b:halt3:10 bd:halt3:10 1d:halt3:10 b:hot24:10 1:hot24:10 b:flush:2 b:flushi:2 1234:flush:2 bi:hot3:1 12i:hot3:1 b:dump:6 b:dumpl:3 b:dumpn:3 1234:dump:6 1234:dumpl:3 1234:dumpn:3 1234L:halt3:2' }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get -q update > /dev/null; sudo apt-get -qy install zlib1g-dev ccache qemu-system-x86 qemu-system-misc > /dev/null; sudo chmod 666 /dev/kvm
+          git init -q $HOME/src; cd $HOME/src; git fetch -q --depth=1 https://github.com/NetBSD/src $BASE; git checkout -q FETCH_HEAD
+      - uses: actions/cache@v4
+        id: tools
+        with: { path: ~/tools, key: 'netbsd-tools-gcc-${{ matrix.arch }}-ck-${{ env.TOOLSKEY }}' }
+      - if: steps.tools.outputs.cache-hit != 'true'
+        run: cd $HOME/src && ./build.sh -U -u -m ${{ matrix.arch }} -j5 -O $HOME/obj -T $HOME/tools -V MKGCC=yes tools > $HOME/tools.log 2>&1 || { tail -50 $HOME/tools.log; exit 1; }
+      - uses: actions/cache@v4
+        with: { path: ~/.cache/ccache, key: 'ldvirtio-ccache-${{ matrix.arch }}-${{ github.run_id }}', restore-keys: 'ldvirtio-ccache-${{ matrix.arch }}-' }
+      - run: |
+          sh ld-virtio/prep.sh ${{ matrix.arch }}
+          for c in $HOME/tools/bin/*--netbsd*-gcc; do [ -f $c.real ] || { mv $c $c.real; printf '#!/bin/sh\nexec ccache %s.real "$@"\n' $c > $c; chmod 755 $c; }; done
+          sh ld-virtio/build.sh ${{ matrix.arch }} ${{ matrix.v }} 2>&1 | tee log/build; [ -f root.raw ]
+      - run: python3 ld-virtio/run.py ${{ matrix.arch }} ${{ matrix.t }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'log ${{ matrix.arch }}', path: log, retention-days: 7 }

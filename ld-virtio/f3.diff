@@ -1,0 +1,58 @@
+diff --git a/sys/dev/pci/ld_virtio.c b/sys/dev/pci/ld_virtio.c
+index ddc6ca6..3c47630 100644
+--- a/sys/dev/pci/ld_virtio.c
++++ b/sys/dev/pci/ld_virtio.c
+@@ -791,29 +791,27 @@ ld_virtio_dump(struct ld_softc *ld, void *data, daddr_t blkno, int blkcnt)
+ 	if (sc->sc_readonly)
+ 		return EIO;
+ 
++again:
+ 	r = virtio_enqueue_prep(vsc, vq, &slot);
+-	if (r != 0) {
+-		if (r == EAGAIN) { /* no free slot; dequeue first */
+-			while (!virtio_vq_is_enqueued(vsc, vq))
+-				delay(100);
+-			ld_virtio_vq_done(vq);
+-			r = virtio_enqueue_prep(vsc, vq, &slot);
+-			if (r != 0)
+-				return r;
+-		}
++	if (r == EAGAIN)
++		goto full;
++	if (r != 0)
+ 		return r;
+-	}
+ 	vr = &sc->sc_reqs[slot];
+ 	r = bus_dmamap_load(virtio_dmat(vsc), vr->vr_payload,
+ 			    data, blkcnt*ld->sc_secsize, NULL,
+ 			    BUS_DMA_WRITE|BUS_DMA_NOWAIT);
+-	if (r != 0)
++	if (r != 0) {
++		virtio_enqueue_abort(vsc, vq, slot);
+ 		return r;
++	}
+ 
+ 	r = virtio_enqueue_reserve(vsc, vq, slot, vr->vr_payload->dm_nsegs +
+ 	    VIRTIO_BLK_CTRL_SEGMENTS);
+ 	if (r != 0) {
+ 		bus_dmamap_unload(virtio_dmat(vsc), vr->vr_payload);
++		if (r == EAGAIN)
++			goto full;
+ 		return r;
+ 	}
+ 
+@@ -877,6 +875,14 @@ ld_virtio_dump(struct ld_softc *ld, void *data, daddr_t blkno, int blkcnt)
+ 	virtio_dequeue_commit(vsc, vq, slot);
+ 
+ 	return r;
++
++full:
++	/* no free descriptors; dequeue first */
++	if (virtio_vq_is_enqueued(vsc, vq))
++		ld_virtio_vq_done(vq);
++	else
++		delay(100);
++	goto again;
+ }
+ 
+ static int
