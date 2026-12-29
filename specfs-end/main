@@ -101,13 +101,14 @@ disks="$b=$PWD/odd1.raw $b=$PWD/even1.raw -device virtio-scsi-pci,id=s0
 $s,id=a,file=$PWD/odd2.raw $h,drive=a,scsi-id=0
 $s,id=b,file=$PWD/odd4k.raw $h,drive=b,scsi-id=1,logical_block_size=4096,physical_block_size=4096
 $s,id=c,file=$PWD/even2.raw $h,drive=c,scsi-id=2"
-c='ends use'
+c='ends use mmap'
 case $n in 1) k=MDTEST m=2;; 2) k=FIXED m=2;; 3) k=MDKASAN m=2k;; 4) k=FIXED m=2 c=atf;; esac
 ok=1
 for i in $c; do
 	boot $k $m $i; grep -v '^FIT' $l
 	[ $i != ends ] || echo "the lines of the devices where the blocks fit: $(grep -c '^FIT' $l), $(grep '^FIT' $l | cksum)"
 	want=0; [ $n$i != 1ends ] || want=1	# as it is, it has to fail
+	[ $i != mmap ] || continue	# to see only
 	grep -q "SCENE END $want" $l && ! grep -aqE "$bad" $l || ok=0
 done
 echo "== $n: ok $ok"; [ $ok = 1 ]

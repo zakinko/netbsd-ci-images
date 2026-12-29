@@ -1,4 +1,4 @@
-/* ends device size other: what the block device gives at its end */
+/* ends device size other [m]: what the block device gives at its end */
 #include <sys/types.h>
 #include <sys/mman.h>
 #include <err.h>
@@ -62,6 +62,8 @@ main(int argc, char **argv)
 	int fd;
 
 	setvbuf(stdout, NULL, _IOLBF, 0);
+	if (argc == 5)
+		goto map;
 	for (i = 0; i < sizeof(off) / sizeof(off[0]); i++)
 		for (j = 0; j < sizeof(len) / sizeof(len[0]); j++) {
 			spoil(argv[3]);
@@ -76,7 +78,9 @@ main(int argc, char **argv)
 			}
 			close(fd);
 		}
-	/* the last page through mmap */
+	printf("%s: %d bad\n", argv[1], bad);
+	return bad != 0;
+map:	/* the last page through mmap */
 	spoil(argv[3]);
 	fd = open(argv[1], O_RDONLY);
 	p = mmap(NULL, 4096, PROT_READ, MAP_SHARED, fd, size & ~4095);
@@ -90,6 +94,5 @@ main(int argc, char **argv)
 		printf("mmap beyond the end: 0 %u, Q %u, other %u\n", zero, q,
 		    other);
 	}
-	printf("%s: %d bad\n", argv[1], bad);
-	return bad != 0;
+	return 0;
 }
