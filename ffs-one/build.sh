@@ -18,21 +18,22 @@ strict() {	# file: the objects of the changed files with more warnings, and with
 	esac
 	for c in "$X" -fanalyzer; do sleep 1; touch $HOME/src/$f; (cd $dir; $M NOGCCERROR=yes COPTS="$c" $o) >> $1 2>&1 || { tail -5 $1; exit 1; }; done; done
 }
+WE=; case $v in *nw|nowapbl) WE='-V NOGCCERROR=yes';; esac	# trunk without WAPBL does not build with -Werror either
 base() { (cd $HOME/src; git checkout -q -f .; cp $W/ffs-one/PRTEST sys/arch/amd64/conf/
 	(cat $W/ffs-one/PRTEST; echo 'no options DIAGNOSTIC') > sys/arch/amd64/conf/PRTESTG
 	(cat $W/ffs-one/PRTEST; printf 'options DIAGNOSTIC\noptions LOCKDEBUG\nmakeoptions KASAN=1\noptions KASAN\noptions KASAN_PANIC\nno options SVS\n') > sys/arch/amd64/conf/PRTESTK); }
 # inj-*: failures put in for a test, not to be sent
 case "$*" in *inj-*) files=;; *) files=$(for d; do sed -n 's,^+++ [b/]*,,p' ffs-one/diffs/$d.diff; done | sed 's/[[:space:]].*//' | sort -u);; esac
-base; [ -z "$files" ] || { kern PRTEST; strict $HOME/w.old; norm $HOME/w.old > $HOME/w.old.n; sleep 1; }
+base; [ -z "$files" ] || { kern PRTEST "$WE"; strict $HOME/w.old; norm $HOME/w.old > $HOME/w.old.n; sleep 1; }
 cd $HOME/src; for d; do patch -p$(grep -q '^+++ b/' $W/ffs-one/diffs/$d.diff && echo 1 || echo 0) < $W/ffs-one/diffs/$d.diff; done; git diff --stat; git diff > $W/out/diff
 for d in ufs ffs lfs; do cp -f sys/ufs/$d/*.h $D/usr/include/ufs/$d/; done
 cp -f sys/sys/wapbl*.h $D/usr/include/sys/; cd $W
 if [ -n "$files" ]; then
-	kern PRTEST; cp $O/sys/arch/amd64/compile/PRTEST/netbsd out/netbsd.n; strict $HOME/w.new; norm $HOME/w.new > $HOME/w.new.n
+	kern PRTEST "$WE"; cp $O/sys/arch/amd64/compile/PRTEST/netbsd out/netbsd.n; strict $HOME/w.new; norm $HOME/w.new > $HOME/w.new.n
 	{ $T/bin/x86_64--netbsd-gcc --version | head -1; echo "diffs: $*"; echo "files:" $files; echo "the kernel builds with -Werror"; echo "flags: $X"; echo "and: -fanalyzer"
 	echo "warnings in these files before: $(awk '{n += $1} END {print n + 0}' $HOME/w.old.n), after: $(awk '{n += $1} END {print n + 0}' $HOME/w.new.n)"; echo "difference:"; LC_ALL=C diff $HOME/w.old.n $HOME/w.new.n || :; } | tee out/warnings
 else
-	kern PRTEST; cp $O/sys/arch/amd64/compile/PRTEST/netbsd out/netbsd.n
+	kern PRTEST "$WE"; cp $O/sys/arch/amd64/compile/PRTEST/netbsd out/netbsd.n
 fi
 kern PRTESTK '-V NOGCCERROR=yes'; cp $O/sys/arch/amd64/compile/PRTESTK/netbsd out/netbsd.k
 [ -z "$more" ] || { kern PRTESTG '-V NOGCCERROR=yes'; cp $O/sys/arch/amd64/compile/PRTESTG/netbsd out/netbsd.g; }

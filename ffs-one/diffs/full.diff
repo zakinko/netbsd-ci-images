@@ -2,7 +2,7 @@
 
 --- sys/ufs/ffs/ffs_snapshot.c
 +++ sys/ufs/ffs/ffs_snapshot.c
-@@ -685,6 +685,12 @@ snapshot_expunge(struct mount *mp, struct vnode *vp, struct fs *copy_fs,
+@@ -686,6 +686,12 @@ snapshot_expunge(struct mount *mp, struct vnode *vp, struct fs *copy_fs,
  	    &ctx)))
  	{
  		/*
@@ -15,7 +15,7 @@
  		 * If there is a fragment, clear it here.
  		 */
  		xp = VTOI(xvp);
-@@ -695,7 +701,7 @@ snapshot_expunge(struct mount *mp, struct vnode *vp, struct fs *copy_fs,
+@@ -696,7 +702,7 @@ snapshot_expunge(struct mount *mp, struct vnode *vp, struct fs *copy_fs,
  			if (len > 0 && len < fs->fs_bsize) {
  				error = UFS_WAPBL_BEGIN(mp);
  				if (error) {
@@ -24,7 +24,7 @@
  					vfs_vnode_iterator_destroy(marker);
  					goto out;
  				}
-@@ -718,7 +724,7 @@ snapshot_expunge(struct mount *mp, struct vnode *vp, struct fs *copy_fs,
+@@ -719,7 +725,7 @@ snapshot_expunge(struct mount *mp, struct vnode *vp, struct fs *copy_fs,
  				UFS_WAPBL_END(mp);
  			}
  		}

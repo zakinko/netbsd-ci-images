@@ -216,9 +216,12 @@
  int	ffs_update(struct vnode *, const struct timespec *,
      const struct timespec *, int);
  int	ffs_truncate(struct vnode *, off_t, int, kauth_cred_t);
-@@ -160,6 +163,7 @@ int	ffs_snapshot(struct mount *, struct vnode *, struct timespec *);
+@@ -159,7 +162,10 @@ void	ffs_snapremove(struct vnode *);
+ int	ffs_snapshot(struct mount *, struct vnode *, struct timespec *);
  void	ffs_snapshot_mount(struct mount *);
  void	ffs_snapshot_unmount(struct mount *);
++/* Copy this much of a file before the log is flushed for the copies. */
++#define	FFS_SNAPSHOT_AHEAD	(1024 * 1024)
  int	ffs_snapcount(struct mount *);
 +int	ffs_snapshot_gop_write(struct vnode *, struct vm_page **, int, int);
  void	ffs_snapgone(struct vnode *);
@@ -298,7 +301,7 @@
  #include <miscfs/specfs/specdev.h>
  
  #include <ufs/ufs/quota.h>
-@@ -114,9 +115,11 @@ static int mapacct(struct vnode *, void *, int, int, struct fs *,
+@@ -114,9 +115,12 @@ static int mapacct(struct vnode *, void *, int, int, struct fs *,
  static int ffs_copyonwrite(void *, struct buf *, bool);
  static int snapblkaddr(struct vnode *, daddr_t, daddr_t *);
  static int rwfsblk(struct vnode *, int, void *, daddr_t);
@@ -306,12 +309,13 @@
  static int wrsnapblk(struct vnode *, void *, daddr_t);
  static int blocks_in_journal(struct fs *);
 +#ifdef WAPBL
++static void snapshot_copy_ahead(struct vnode *, struct buf *, daddr_t);
 +static void snapshot_keep_pages(struct vnode *, struct vm_page **, int);
 +#endif
  
  static inline bool is_active_snapshot(struct snap_info *, struct inode *);
  static inline daddr_t db_get(struct inode *, int);
-@@ -1702,15 +1705,11 @@ retry:
+@@ -1702,15 +1706,11 @@ retry:
  			DIP_ADD(ip, blocks, btodb(size));
  			ip->i_flag |= IN_CHANGE | IN_UPDATE;
  			UFS_WAPBL_UPDATE(vp, NULL, NULL, 0);
@@ -328,7 +332,7 @@
  		}
  		if (lbn >= UFS_NDADDR)
  			brelse(ibp, 0);
-@@ -1723,10 +1722,11 @@ retry:
+@@ -1723,10 +1723,11 @@ retry:
  #endif
  		/*
  		 * If we have already read the old block contents, then
@@ -344,7 +348,7 @@
  		 */
  		mutex_exit(&si->si_lock);
  		if (saved_data == NULL) {
-@@ -1740,8 +1740,6 @@ retry:
+@@ -1740,8 +1741,6 @@ retry:
  			}
  		}
  		error = wrsnapblk(vp, saved_data, lbn);
@@ -353,7 +357,7 @@
  		mutex_enter(&si->si_lock);
  		if (error)
  			break;
-@@ -2061,10 +2059,11 @@ retry:
+@@ -2061,10 +2060,11 @@ retry:
  #endif
  		/*
  		 * If we have already read the old block contents, then
@@ -369,7 +373,7 @@
  		 */
  		mutex_exit(&si->si_lock);
  		if (saved_data == NULL) {
-@@ -2078,19 +2077,19 @@ retry:
+@@ -2078,19 +2078,19 @@ retry:
  			}
  		}
  		error = wrsnapblk(vp, saved_data, lbn);
@@ -396,7 +400,7 @@
  	if (snapshot_locked) {
  		si->si_owner = NULL;
  		mutex_exit(&si->si_lock);
-@@ -2246,40 +2245,102 @@ rwfsblk(struct vnode *vp, int flags, void *data, daddr_t lbn)
+@@ -2246,40 +2246,151 @@ rwfsblk(struct vnode *vp, int flags, void *data, daddr_t lbn)
  }
  
  /*
@@ -447,24 +451,21 @@
 -		else if (error != 0) {
 -			mutex_exit(&bufcache_lock);
 -			return error;
--		}
--		KASSERT(bp->b_bcount == fs->fs_bsize);
--		mutex_exit(&bufcache_lock);
--		error = rwfsblk(vp, B_WRITE, bp->b_data,
--		    ffs_fragstoblks(fs, FFS_DBTOFSB(fs, bp->b_blkno)));
--		brelse(bp, BC_INVAL | BC_VFLUSH);
--		if (error)
--			return error;
--		mutex_enter(&bufcache_lock);
 +		bp->b_blkno = blkno;
 +		bp->b_flags &= ~B_COWDONE;
 +		error = fscow_run(bp, false);
- 	}
--	mutex_exit(&bufcache_lock);
++	}
++
++	/*
++	 * If the log has to be flushed, have it done once for the copies of
++	 * all that will be written next.
++	 */
++	if (error == 0 && !pagedaemon &&
++	    ip->i_snapcopied == wapbl_transaction(mp->mnt_wapbl))
++		snapshot_copy_ahead(vp, bp, lbn);
 +	if (bp != NULL)
 +		putiobuf(bp);
- 
--	return 0;
++
 +	/*
 +	 * The page daemon has no transaction, and can neither copy nor wait.
 +	 */
@@ -481,9 +482,60 @@
 +#else
 +	return genfs_gop_write(vp, pgs, npages, flags);
 +#endif
- }
- 
++}
++
 +#ifdef WAPBL
++/*
++ * Copy the old blocks of the dirty pages from lbn on, as long as there is
++ * space in the log.  Each copy can change a block of pointers and a cylinder
++ * group for each snapshot.  An error is not lost, whoever writes the page
++ * will get it again.
++ */
++static void
++snapshot_copy_ahead(struct vnode *vp, struct buf *bp, daddr_t lbn)
++{
++	struct mount *mp = vp->v_mount;
++	struct fs *fs = VTOI(vp)->i_fs;
++	const size_t space = 2 * ffs_snapcount(mp) * fs->fs_bsize;
++	const daddr_t endlbn = lbn + ffs_lblkno(fs, FFS_SNAPSHOT_AHEAD);
++	struct vm_page *pg;
++	daddr_t blkno;
++	voff_t off;
++	bool dirty;
++
++	for (; lbn < endlbn; lbn++) {
++		dirty = false;
++		rw_enter(vp->v_uobj.vmobjlock, RW_READER);
++		for (off = trunc_page(ffs_lblktosize(fs, lbn));
++		    !dirty && off < ffs_lblktosize(fs, lbn + 1);
++		    off += PAGE_SIZE) {
++			pg = uvm_pagelookup(&vp->v_uobj, off);
++			dirty = pg != NULL &&
++			    uvm_pagegetdirty(pg) != UVM_PAGE_STATUS_CLEAN;
+ 		}
+-		KASSERT(bp->b_bcount == fs->fs_bsize);
+-		mutex_exit(&bufcache_lock);
+-		error = rwfsblk(vp, B_WRITE, bp->b_data,
+-		    ffs_fragstoblks(fs, FFS_DBTOFSB(fs, bp->b_blkno)));
+-		brelse(bp, BC_INVAL | BC_VFLUSH);
+-		if (error)
+-			return error;
+-		mutex_enter(&bufcache_lock);
++		rw_exit(vp->v_uobj.vmobjlock);
++		if (!dirty ||
++		    VOP_BMAP(vp, lbn, NULL, &blkno, NULL) != 0 ||
++		    blkno == (daddr_t)-1 ||
++		    UFS_WAPBL_CHECK_SPACE(mp, space) != 0)
++			return;
++		bp->b_blkno = blkno;
++		bp->b_flags &= ~B_COWDONE;
++		if (fscow_run(bp, false) != 0)
++			return;
+ 	}
+-	mutex_exit(&bufcache_lock);
++}
+ 
+-	return 0;
 +/*
 + * Give back pages that were to be written, as dirty as they were.
 + */
@@ -510,9 +562,9 @@
 +
 +	if (npageout > 0)
 +		uvm_pageout_done(npageout);
-+}
+ }
 +#endif /* WAPBL */
-+
+ 
  /*
   * Write the specified block to a snapshot.
 + *
@@ -523,7 +575,7 @@
   */
  static int
  wrsnapblk(struct vnode *vp, void *data, daddr_t lbn)
-@@ -2293,8 +2354,13 @@ wrsnapblk(struct vnode *vp, void *data, daddr_t lbn)
+@@ -2293,8 +2404,13 @@ wrsnapblk(struct vnode *vp, void *data, daddr_t lbn)
  	    FSCRED, (ip->i_nlink > 0 ? B_SYNC : 0), &bp);
  	if (error)
  		return error;
@@ -687,29 +739,39 @@
  /*
   * Vnode op for writing.
   */
-@@ -253,7 +285,7 @@ WRITE(void *v)
+@@ -253,9 +285,9 @@ WRITE(void *v)
  	int blkoffset, error, flags, ioflag, resid;
  	int aflag;
  	vsize_t bytelen;
 -	bool async;
 +	bool async, direct, locked = true;
  	struct ufsmount *ump;
- 	const unsigned int fshift = ilog2(MAXPHYS);
+-	const unsigned int fshift = ilog2(MAXPHYS);
++	unsigned int fshift = ilog2(MAXPHYS);
  
-@@ -284,6 +316,12 @@ WRITE(void *v)
+ 	cred = ap->a_cred;
+ 	ioflag = ap->a_ioflag;
+@@ -284,6 +316,19 @@ WRITE(void *v)
  
  	flags = ioflag & IO_SYNC ? B_SYNC : 0;
  	async = vp->v_mount->mnt_flag & MNT_ASYNC;
 +	direct = ioflag & IO_DIRECT;
 +#ifndef FFS_NO_SNAPSHOT
-+	/* It would overwrite old blocks before the log can be flushed. */
-+	if (vp->v_mount->mnt_wapbl != NULL && ffs_snapcount(vp->v_mount) > 0)
++	/*
++	 * Direct I/O would overwrite old blocks before the log can be
++	 * flushed.  Write more at a time, so that it is not flushed for
++	 * every few blocks.
++	 */
++	if (vp->v_mount->mnt_wapbl != NULL &&
++	    ffs_snapcount(vp->v_mount) > 0) {
 +		direct = false;
++		fshift = ilog2(FFS_SNAPSHOT_AHEAD);
++	}
 +#endif
  	origoff = uio->uio_offset;
  	resid = uio->uio_resid;
  	osize = ip->i_size;
-@@ -313,6 +351,11 @@ WRITE(void *v)
+@@ -313,6 +358,11 @@ WRITE(void *v)
  	 * the transaction may or may not be locked on entry to the
  	 * page cache.
  	 *
@@ -721,7 +783,7 @@
  	 * And even if we added that notion to WAPBL, it wouldn't help
  	 * us get rid of the tentacles in genfs_getpages/putpages
  	 * because we'd have to interoperate with old implementations
-@@ -345,10 +388,12 @@ WRITE(void *v)
+@@ -345,10 +395,12 @@ WRITE(void *v)
  		if (error)
  			goto out;
  		if (flags & B_SYNC) {
@@ -738,7 +800,7 @@
  		}
  	}
  
-@@ -357,7 +402,7 @@ WRITE(void *v)
+@@ -357,7 +409,7 @@ WRITE(void *v)
  		bool overwrite; /* if we're overwrite a whole block */
  		off_t newoff;
  
@@ -747,7 +809,7 @@
  			genfs_directio(vp, uio, ioflag | IO_JOURNALLOCKED);
  		}
  
-@@ -437,26 +482,31 @@ WRITE(void *v)
+@@ -437,26 +489,31 @@ WRITE(void *v)
  		 */
  
  		if (!async && oldoff >> fshift != uio->uio_offset >> fshift) {
