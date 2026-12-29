@@ -102,6 +102,7 @@ def one(k, scene, n):
         end = 'drvctl -d ld2 && echo "R drvctl -d at the end: gone"; ' if 'd' in o else ''
         how = boot(k, f'sysctl -qw kern.maxproc=2000; ulimit -p 1000; {bg}lt mix /dev/rld2d {p} {ns} 40; {end}halt -qp; sleep 1000', log, opt=opt,
                    drv2=(f',throttling.iops-total={io}' if io != '0' else ''), smp=c, quiet=150, flushfail='e' in o)
+    elif scene[:3] == 'lat':
         p, c, io = scene.split('.')[1:4]; opt = ',queue-size=256' + ('' if scene[-1] == 'i' else ',indirect_desc=off')
         how = boot(k, f'sysctl -qw kern.maxproc=2000; ulimit -p 1000; (sleep 20; iostat -x -c 3 -w 5 ld2 | sed "s/^/I /") & lt lat /dev/rld2d {p} 60; halt -qnp; sleep 1000', log, opt=opt, drv2=f',throttling.iops-total={io}' if io != '0' else '', smp=c, quiet=200)
     elif scene[:3] == 'hot': how = boot(k, WR % int(scene[3:]) + CMD['hot'], log, int(scene[3:]))
