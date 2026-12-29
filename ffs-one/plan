@@ -1,23 +1,13 @@
-trunk k cut SEED=1
-log k cut SEED=1
-log k cut SEED=2 IOPS=400
-all k cut SEED=3
-all k cut SEED=4 IOPS=400
-log k overcc
-all k overcc
-all k expungecc
-full k full C=1
-full g full C=1
-full k full BIG=1 C=1
-full k fullboot L=log
-full k fullboot L=nolog
-full k fullino
-full k fullnew C=1
-full k fullnew BIG=1
-full k fullwr SY=oflag=sync
-all k fullload
-all k fullnew
-all k discard
-all k lastblk
-log k atf DIRS=fs/ffs,fs/vfs,sbin/fsck_ffs
-full k atf DIRS=fs/ffs,fs/vfs,sbin/fsck_ffs
+trunk k cut SEED=1 GOON=1
+trunk k cut SEED=2 IOPS=400 GOON=1
+log k cut SEED=5
+log k cut SEED=6 IOPS=400
+full k cut SEED=8
+full k cut SEED=9 IOPS=400
+nowapbl k full L=nolog
+nosnap k expungecc
+log1 k overcc
+log2 k snaprm SIZE=1100m
+log3 k snaprm SIZE=1100m
+full1 k fullload
+full1 k expungecc

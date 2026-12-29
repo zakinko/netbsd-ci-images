@@ -1,0 +1,13 @@
+the kernel configuration of this variant
+
+--- sys/arch/amd64/conf/GENERIC
++++ sys/arch/amd64/conf/GENERIC
+@@ -213,7 +213,7 @@
+ options 	UFS_ACL		# UFS Access Control Lists
+ options 	UFS_DIRHASH	# UFS Large Directory Hashing
+ options 	UFS_EXTATTR	# Extended attribute support for UFS1
+-options 	WAPBL		# File system journaling support
++#options 	WAPBL		# File system journaling support
+ # lfs
+ options 	LFS_DIRHASH	# LFS version of UFS_DIRHASH
+ # ext2fs

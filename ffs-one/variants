@@ -14,3 +14,9 @@ log: log-1 log-2 log-3 log-4
 prefull: expunge discard log-1 log-2 log-3 log-4
 full+: expunge discard log-1 log-2 log-3 log-4 full
 all+: discard lastblk expunge log-1 log-2 log-3 log-4 full
+nowapbl: expunge discard log-1 log-2 log-3 log-4 full conf-nowapbl
+nosnap: expunge discard log-1 log-2 log-3 log-4 full conf-nosnap
+log1: log-1
+log2: log-1 log-2
+log3: log-1 log-2 log-3
+full1: expunge discard log-1 log-2 log-3 log-4 full-1
