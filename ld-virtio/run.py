@@ -36,7 +36,7 @@ def boot(krn, cmd, log, extra=0, opt='', drv2='', d2=None, smp='2', quiet=90, on
         return f'{t}/{n}'
     a = Q + ['-smp', smp if X86 else '1', '-m', '256', '-display', 'none', '-no-reboot', '-kernel', f'out/{krn}/netbsd', '-append', 'root=ld0d console=com rw' if X86 else 'root=ld0c']
     if X86: a.append('-nodefaults')
-    if pic: a[2] += ',kernel-irqchip=off'   # QEMU 8.2 fails an assertion when a guest moves an MSI-X vector that KVM routes
+    if pic: a[4:7] = ['tcg,thread=multi', '-cpu', 'max']   # QEMU 8.2 with KVM fails an assertion when a guest moves an MSI-X vector
     disks = [('root.raw', ',snapshot=on', ''), (img('c', 65536, (f'sysctl -qw ddb.onpanic={onpanic}\n' + cmd + '\n').encode()), '', ''),
              (d2 or img('d', 512 << 20), drv2, opt), (f'out/{krn}/netbsd', ',readonly=on', '')] + [(img(f'x{i}', 8 << 20), '', '') for i in range(extra)]
     for i, (f, d, o) in enumerate(disks):
@@ -84,13 +84,13 @@ def why(log):
 def one(k, scene, n):
     log = f'log/{k}-{scene}-{n}'
     if scene[:4] == 'halt': how = boot(k, WR % int(scene[4:]) + CMD['halt'], log, int(scene[4:]))
-    elif scene[:4] == 'hoto': how = boot(k, WR % int(scene[4:]) + MOVE % (int(scene[4:]) + 4) + 'schedctl -A 0 ' + CMD['hot'], log, int(scene[4:]), pic='off')
+    elif scene[:4] == 'hoto': how = boot(k, WR % int(scene[4:]) + MOVE % (int(scene[4:]) + 4) + 'schedctl -A 0 ' + CMD['hot'], log, int(scene[4:]), pic='tcg')
     elif scene[:3] == 'hot': how = boot(k, WR % int(scene[3:]) + CMD['hot'], log, int(scene[3:]))
     elif scene[:5] == 'flush': how = boot(k, CMD['flush'], log, opt='' if scene[5:] == 'i' else ',indirect_desc=off', drv2=',throttling.iops-total=2000')
     else:
         d2 = f'd2-{k}-{scene}-{n}'; subprocess.run(['truncate', '-s', '512m', d2], check=True)
         load = scene[4:].replace('o', ''); o = {'n': ',indirect_desc=off', 'q': ',queue-size=8'}.get(load, '')
-        how = boot(k, CMD[scene if scene in CMD else 'dumpl'], log, opt=o, drv2=',throttling.iops-total=300' if load else '', d2=d2, pic='off' if scene == 'dumpo' else '')
+        how = boot(k, CMD[scene if scene in CMD else 'dumpl'], log, opt=o, drv2=',throttling.iops-total=300' if load else '', d2=d2, pic='tcg' if scene == 'dumpo' else '')
         how += '+' + boot(k, CMD['save'], log, d2=d2); subprocess.run(['rm', '-f', d2])
     return scene, how, why(log), log
 

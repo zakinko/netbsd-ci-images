@@ -1,8 +1,8 @@
 name: ld at virtio, polling and interrupts
 on:
-  push: { branches: [ldvirtio-dequeue-c] }
+  push: { branches: [ldvirtio-dequeue-d] }
 permissions: { contents: read }
-concurrency: { group: ldvirtio-dequeue-c, cancel-in-progress: true }
+concurrency: { group: ldvirtio-dequeue-d, cancel-in-progress: true }
 env: { BASE: a7ca69981b1e4a85a77ec7fbffe840ad334e6a74, TOOLSKEY: b272467e2d987ddace97a4ac0fdd2d3c9ff529d7 }
 jobs:
   test:
@@ -12,9 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arch: amd64, v: 'b', t: 'b:halt3:150:3' }
-          - { arch: amd64, v: '1', t: '1:halt3:150:3' }
-          - { arch: amd64, v: '1234', t: '1234:halt3:60:3 1234:flush:2 1234:dumpq:2' }
+          - { arch: amd64, v: 'b 1 123 1234 1234L', t: 'b:dumpo:10:3 1:dumpo:10:3 123:dumpo:10:3 1234:dumpo:20:3 b:hoto24:20:3 1234:hoto24:20:3 1234L:dumpo:2 1234L:hoto24:2 1234L:flush:2' }
     steps:
       - uses: actions/checkout@v4
       - run: |
@@ -32,8 +30,7 @@ jobs:
           for c in $HOME/tools/bin/*--netbsd*-gcc; do [ -f $c.real ] || { mv $c $c.real; printf '#!/bin/sh\nexec ccache %s.real "$@"\n' $c > $c; chmod 755 $c; }; done
           set -o pipefail
           sh ld-virtio/build.sh ${{ matrix.arch }} ${{ matrix.v }} 2>&1 | tee log/build; [ -f root.raw ]
-      - env: { TCG: 1 }
-        run: python3 ld-virtio/run.py ${{ matrix.arch }} ${{ matrix.t }}
+      - run: python3 ld-virtio/run.py ${{ matrix.arch }} ${{ matrix.t }}
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: 'log ${{ matrix.arch }} ${{ matrix.v }}', path: log, retention-days: 7 }
