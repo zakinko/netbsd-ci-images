@@ -1,0 +1,12 @@
+--- sys/dev/md.c
++++ sys/dev/md.c
+@@ -485,6 +485,9 @@ mdioctl(dev_t dev, u_long cmd, void *data, int flag, s
+ 		if (error != EPASSTHROUGH) {
+ 			return error;
+ 		}
++		/* There is no cache to be flushed. */
++		if (cmd == DIOCCACHESYNC)
++			return 0;
+ 	}
+ 
+ 	/* If this is not the raw partition, punt! */

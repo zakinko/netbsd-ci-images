@@ -1,0 +1,71 @@
+--- sys/dev/dm/device-mapper.c
++++ sys/dev/dm/device-mapper.c
+@@ -526,6 +526,7 @@ disk_ioctl_switch(dev_t dev, unsigned long cmd, void *
+ 	{
+ 		dm_table_entry_t *table_en;
+ 		dm_table_t *tbl;
++		int error, ret;
+ 
+ 		if ((dmv = dm_dev_lookup(NULL, NULL, minor(dev))) == NULL)
+ 			return ENODEV;
+@@ -538,13 +539,19 @@ disk_ioctl_switch(dev_t dev, unsigned long cmd, void *
+ 		/*
+ 		 * Call sync target routine for all table entries. Target sync
+ 		 * routine basically call DIOCCACHESYNC on underlying devices.
++		 * Ask all of them, and report the first error.
+ 		 */
+-		SLIST_FOREACH(table_en, tbl, next)
+-			if (table_en->target->sync)
+-				table_en->target->sync(table_en);
++		ret = 0;
++		SLIST_FOREACH(table_en, tbl, next) {
++			if (table_en->target->sync == NULL)
++				continue;
++			error = table_en->target->sync(table_en);
++			if (error != 0 && ret == 0)
++				ret = error;
++		}
+ 		dm_table_release(&dmv->table_head, DM_TABLE_ACTIVE);
+ 		dm_dev_unbusy(dmv);
+-		break;
++		return ret;
+ 	}
+ 	case DIOCGSECTORSIZE:
+ 	{
+--- sys/dev/dm/dm_target_stripe.c
++++ sys/dev/dm/dm_target_stripe.c
+@@ -309,26 +309,27 @@ dm_target_stripe_strategy(dm_table_entry_t *table_en, 
+ 	return 0;
+ }
+ 
+-/* Sync underlying disk caches. */
++/* Sync underlying disk caches, all of them, and report the first error. */
+ int
+ dm_target_stripe_sync(dm_table_entry_t *table_en)
+ {
+-	int cmd, err;
++	int cmd, err, ret;
+ 	dm_target_stripe_config_t *tsc;
+ 	dm_target_linear_config_t *tlc;
+ 
+ 	tsc = table_en->target_config;
+ 
+-	err = 0;
++	ret = 0;
+ 	cmd = 1;
+ 
+ 	TAILQ_FOREACH(tlc, &tsc->stripe_devs, entries) {
+-		if ((err = VOP_IOCTL(tlc->pdev->pdev_vnode, DIOCCACHESYNC,
+-			    &cmd, FREAD|FWRITE, kauth_cred_get())) != 0)
+-			return err;
++		err = VOP_IOCTL(tlc->pdev->pdev_vnode, DIOCCACHESYNC,
++		    &cmd, FREAD|FWRITE, kauth_cred_get());
++		if (err != 0 && ret == 0)
++			ret = err;
+ 	}
+ 
+-	return err;
++	return ret;
+ 
+ }
+ 

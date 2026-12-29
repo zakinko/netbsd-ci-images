@@ -1,0 +1,126 @@
+#!/bin/sh
+# main 0: build; 1: dm and md as they are; 2: the change of dm alone; 3: both;
+# 4: both, with KASAN; 5: the tests of the tree, with rump as it is and with both.
+# In all of them dm has done.diff and end.diff, or it does not survive the rest.
+set -u
+sets=https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/20261228101225Z/amd64/binary/sets
+here=$(cd "$(dirname "$0")" && pwd)
+K='-DKASAN -fsanitize=kernel-address --param asan-globals=0 --param asan-stack=1 --param asan-instrument-allocas=1 -fsanitize-address-use-after-scope -fasan-shadow-offset=0xDFFF900000000000'
+
+die() { echo "FAILED: $1"; [ -z "${2:-}" ] || { grep -a error "$2" | head -20; tail -40 "$2"; }; exit 1; }
+get() { curl --retry 8 --retry-all-errors --retry-delay 20 -fsSL "$@"; }
+
+build()
+{
+	S=$HOME/src T=$HOME/tools O=$HOME/obj
+	sudo apt-get -q update >/dev/null; sudo apt-get -qy install zlib1g-dev >/dev/null
+	mkdir $S; cd $S; git init -q; git remote add origin https://github.com/NetBSD/src.git
+	git fetch -q --depth=1 origin a7ca69981b1e4a85a77ec7fbffe840ad334e6a74 && git checkout -q FETCH_HEAD || die fetch
+	git log -1 --format='trunk %H %ci' | tee $SHARE/rev; grep -h '\$NetBSD' sys/dev/dm/device-mapper.c sys/dev/dm/dm_target_stripe.c sys/dev/md.c | tee -a $SHARE/rev
+	mkdir $HOME/dest; for s in base comp; do get $sets/$s.tar.xz | tar -xJf - -C $HOME/dest 2>/dev/null; done
+	[ -x $T/bin/nbmake-amd64 ] || ./build.sh -U -u -m amd64 -j4 -O $O -T $T -D $HOME/dest tools >$HOME/t.log 2>&1 || die tools $HOME/t.log
+	A=sys/arch/amd64/conf
+	printf 'include "arch/amd64/conf/GENERIC"\noptions DIAGNOSTIC\noptions DEBUG\noptions LOCKDEBUG\nmakeoptions COPY_SYMTAB=1\n' >$A/MDTEST
+	(cat $A/MDTEST; printf 'makeoptions KASAN=1\noptions KASAN\noptions KASAN_PANIC\nno options SVS\n') >$A/MDKASAN
+	for p in done end; do patch -f -s -p0 <$here/$p.diff || die $p; done
+	D="-DDIAGNOSTIC -DLOCKDEBUG"
+	kernel MDTEST OLD; module "$D" old; warn 0; rumplibs 0
+	patch -f -s -p0 <$here/dm.diff || die dm.diff
+	module "$D" new
+	patch -f -s -p0 <$here/md.diff || die md.diff
+	git diff --stat; find sys -name '*.orig' -o -name '*.rej'
+	kernel MDTEST NEW; module "$D" new; warn 1; rumplibs 1
+	kernel MDKASAN KASAN; module "$D $K" kasan
+	{ echo "$(wc -l <$HOME/w.0) warnings before, $(wc -l <$HOME/w.1) after; differences:"; diff $HOME/w.0 $HOME/w.1; } >$SHARE/warnings.log
+	$T/bin/x86_64--netbsd-gcc --sysroot=$HOME/dest -static -O1 -Wall -Wextra -o $SHARE/fds $here/fds.c || die fds
+}
+
+kernel()	# config name
+{
+	./build.sh -U -u -V BUILDID= -V NOGCCERROR=yes -m amd64 -j4 -O $O -T $T -D $HOME/dest kernel=$1 >$HOME/k.log 2>&1 || die $1 $HOME/k.log
+	cp $O/sys/arch/amd64/compile/$1/netbsd $SHARE/netbsd.$2; echo "$2 $(date) $(cksum <$SHARE/netbsd.$2)"
+}
+
+warn()	# the strict compiler, on the kernel's own command for md.c
+{
+	X='-Wconversion -Wsign-conversion -Wsign-compare -Wformat=2 -Wundef -Wnull-dereference -Wduplicated-cond -Wlogical-op -Wno-error'
+	c=$O/sys/arch/amd64/compile/MDTEST
+	rm -f $c/md.o; (cd $c && $T/bin/nbmake-amd64 -n md.o) >$HOME/m1 2>&1
+	cmd=$(grep -aE 'gcc .*md\.c' $HOME/m1 | tail -1 | sed 's,[^ ]*/md\.c, ,g; s, -o *[^ ]*, ,g; s,&&.*,,'); [ -n "$cmd" ] || die "no command" $HOME/m1
+	: >$HOME/w
+	for f in dev/dm/device-mapper dev/dm/dm_target_stripe dev/md; do for a in "" -fanalyzer; do
+		(cd $c && eval "$cmd" $X $a $S/sys/$f.c -o $HOME/w.o) >$HOME/w1 2>&1 || die "warn $f" $HOME/w1
+		cat $HOME/w1 >>$HOME/w
+	done; done
+	(cd $c && $T/bin/nbmake-amd64 md.o) >/dev/null 2>&1
+	grep -a 'warning:' $HOME/w | sed "s,$S/,,; s/:[0-9]*:[0-9]*:/:/" | sort >$HOME/w.$1
+	[ -s $HOME/w.$1 ] || die "no warnings at all" $HOME/w
+}
+
+rumplibs()	# the copies in rump
+{
+	mkdir -p $SHARE/rump.$1
+	for l in dm md; do
+		d=sys/rump/dev/lib/lib$l
+		(cd $d; rm -rf $O/$d; mkdir -p $O/$d
+		$T/bin/nbmake-amd64 MKCTF=no MKMAN=no NOGCCERROR=yes dependall) >$HOME/h.log 2>&1 || die "rump $l $1" $HOME/h.log
+		f=$(find $O/$d $d -name "librumpdev_$l.so.*.*" -type f | head -1)
+		cp $f $SHARE/rump.$1/ || die "no rump $l $1" $HOME/h.log
+		(cd $SHARE/rump.$1; f=$(basename $f); ln -s $f ${f%.*}; cksum $f)
+	done
+}
+
+module()	# flags name
+{
+	(cd sys/modules/dm; rm -rf $O/sys/modules/dm; rm -f *.o *.d .depend dm.kmod ioconf.[ch]
+	export CPPFLAGS="$1"
+	$T/bin/nbmake-amd64 MKCTF=no NOGCCERROR=yes NETBSDSRCDIR=$S S=$S/sys dependall) >$HOME/m.log 2>&1 || die "module $2" $HOME/m.log
+	cp $(find $O/sys/modules/dm sys/modules/dm -name dm.kmod 2>/dev/null | head -1) $SHARE/dm.$2 || die "no module $2" $HOME/m.log
+}
+
+root()
+{
+	sudo apt-get -q update >/dev/null; sudo apt-get -qy install qemu-system-x86 e2fsprogs >/dev/null; sudo chmod 666 /dev/kvm
+	mkdir root; for s in base etc tests; do get $sets/$s.tar.xz | sudo tar -xJpf - -C root || die sets; done
+	sudo mkdir -p root/kern root/proc root/root; sudo cp $here/rc root/etc/rc; sudo cp -R $here/scenes $here/dmscene.sh $SHARE/dm.* $SHARE/rump.* $SHARE/fds root/root/
+	truncate -s 3g root.raw; sudo mke2fs -q -t ext2 -O none,filetype,sparse_super -I 128 -b 4096 -d root -F root.raw; sudo chmod 666 root.raw
+	python3 $here/disks.py $PWD/d.sock $PWD/d.ctl 5 12 >$OUT/disks.log 2>&1 &
+	cat $SHARE/rev
+}
+
+ctl() { python3 -c "import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect('d.ctl'); s.sendall((' '.join(sys.argv[1:])+chr(10)).encode()); print(s.recv(4096).decode())" "$@"; }
+
+boot()	# kernel module scene mode: leaves the console in $l
+{
+	l=$OUT/$3-$4-$1.log; truncate -s 0 x.raw; truncate -s 1M x.raw; echo "dm.$2 $3 $4" | dd of=x.raw conv=notrunc 2>/dev/null
+	timeout 4500 qemu-system-x86_64 -M q35 -enable-kvm -cpu host -smp 2 -m 3072 -kernel $SHARE/netbsd.$1 -append 'console=com root=ld0d rw' \
+	    -drive if=virtio,format=raw,file=root.raw,snapshot=on -drive if=virtio,format=raw,file=x.raw $disks -display none -monitor none -no-reboot \
+	    -device virtio-rng-pci -serial file:c.log >$OUT/qemu.log 2>&1; r=$?
+	{ echo "kernel $1, dm.$2, scene $3 $4, qemu ended with $r"; tr -d '\r' <c.log | sed -n '/^SCENE/,$p'; } >$l
+	grep -q '^SCENE' $l || { cat $OUT/qemu.log; tr -d '\r' <c.log | tail -60; } >>$l
+}
+
+n=$1
+mkdir -p $OUT $SHARE
+[ $n != 0 ] || { build; exit; }
+bad='panic|ASan: |lock error|assertion'
+root
+sleep 3; ctl noflush 0
+disks='-device virtio-scsi-pci,id=s0'
+for i in 0 1 2 3 4; do
+	disks="$disks -blockdev driver=raw,node-name=n$i,file.driver=nbd,file.server.type=unix,file.server.path=$PWD/d.sock,file.export=$i"
+	disks="$disks -device scsi-hd,drive=n$i,bus=s0.0,scsi-id=$i,serial=mdt$i,werror=report,rerror=report"
+done
+c=flush
+case $n in 1) k=OLD m=old e=old;; 2) k=OLD m=new e=half;; 3) k=NEW m=new e=new c='flush many';; 4) k=KASAN m=kasan e=new c='flush many';; 5) k=NEW m=new e=new c=rump;; esac
+ok=1
+for i in $c; do
+	ctl count
+	if [ $i = flush ]; then	# what the disks had until the stripe is done
+		(while ! grep -aq '^COUNT' c.log 2>/dev/null; do sleep 0.3; done; echo "after the stripe, writes/flushes of the disks: $(ctl count)") >$OUT/count.log & p=$!
+	fi
+	rm -f c.log; boot $k $m $i $e; cat $l
+	[ $i != flush ] || { kill $p 2>/dev/null; cat $OUT/count.log; }
+	grep -q "SCENE END 0" $l && ! grep -aqE "$bad" $l || ok=0
+done
+echo "== $n: ok $ok"; [ $ok = 1 ]

@@ -1,0 +1,42 @@
+# scenes flush|many|rump MODE: MODE is old, half (dm without md) or new.
+# sd0 fails flushes, and nothing else (disks.py)
+PATH=/sbin:/bin:/usr/sbin:/usr/bin; export PATH; bad=0; mode=$2
+is () { if [ "$2" = "$3" ]; then echo "ok   $1: $2"; else echo "BAD  $1: $2, not $3"; bad=1; fi; }
+fl () { dkctl $1 synccache force; echo $? >/var/run/r; r=$(cat /var/run/r); }
+case $1 in
+flush)
+	case $mode in old) e=0 m=1 f=0;; half) e=1 m=1 f=1;; new) e=1 m=0 f=0;; esac
+	fl /dev/rsd0d; is "the disk that fails flushes" $r 1
+	echo "0 2048 linear /dev/sd0d 0" | dmsetup create t; fl /dev/mapper/rt; is "linear on it" $r $e; dmsetup remove t
+	echo "0 2048 striped 2 64 /dev/sd0d 0 /dev/sd1d 0" | dmsetup create t; dd if=/dev/zero of=/dev/mapper/rt bs=64k count=2 2>/dev/null
+	fl /dev/mapper/rt; is "stripe with it" $r $e; dmsetup remove t; echo "COUNT"; sleep 3
+	(echo "0 1024 linear /dev/sd0d 0"; echo "1024 1024 linear /dev/sd2d 0") | dmsetup create t; dd if=/dev/zero of=/dev/mapper/rt bs=64k count=16 2>/dev/null
+	fl /dev/mapper/rt; is "two targets, the first fails" $r $e; dmsetup remove t
+	(echo "0 1024 linear /dev/sd2d 0"; echo "1024 1024 linear /dev/sd0d 0") | dmsetup create t
+	fl /dev/mapper/rt; is "two targets, the second fails" $r $e; dmsetup remove t
+	(echo "0 1024 linear /dev/sd2d 0"; echo "1024 1024 error"; echo "2048 1024 zero") | dmsetup create t
+	fl /dev/mapper/rt; is "targets without a disk" $r 0; dmsetup remove t
+	echo "0 2048 linear /dev/sd1d 0" | dmsetup create t; fl /dev/mapper/rt; is "a good disk" $r 0; dmsetup remove t
+	echo "== md(4)"
+	fl /dev/rmd0d; is "md0 without memory" $r 1
+	mdconfig /dev/md0d 8192 & sleep 2
+	fl /dev/rmd0d; is "md0d" $r $m
+	fl /dev/rmd0a; is "md0a" $r $m
+	echo "0 8192 linear /dev/md0d 0" | dmsetup create t; fl /dev/mapper/rt; is "linear on md0d" $r $f
+	# the maximum of what can go wrong here is an fsync that says it has failed
+	for t in ext2fs msdos; do
+		case $t in ext2fs) newfs_ext2fs -F -s 8192 /dev/mapper/rt >/dev/null 2>&1;; msdos) newfs_msdos -F 16 -s 8192 -h 16 -u 32 -S 512 /dev/mapper/rt >/dev/null 2>&1 || newfs_msdos -s 8192 -h 16 -u 32 -S 512 /dev/mapper/rt;; esac
+		mount -t $t /dev/mapper/t /mnt || { bad=1; continue; }
+		./fds /mnt/f; is "fsync_range with FDISKSYNC on $t on dm on md" $? $f; umount /mnt
+	done
+	dmsetup remove t;;
+many)	sh dmscene.sh 40 >/var/run/m 2>&1; cat /var/run/m; grep -q '^result 0' /var/run/m && ! grep -q BAD /var/run/m; exit;;
+rump)	for v in 0 1; do
+		for d in dev/dm dev/md dev/raidframe dev/cgd; do
+			(cd /usr/tests/$d; LD_LIBRARY_PATH=/root/rump.$v atf-run 2>/dev/null) | atf-report -o ticker:- 2>/dev/null | sed 's/ *\[[0-9.]*s\]//; s/[0-9.]*s)*\.*$//'
+		done >/var/run/atf.$v; done
+	LD_LIBRARY_PATH=/root/rump.1 ldd /usr/tests/dev/dm/h_dm | grep dev_dm
+	cat /var/run/atf.1; echo "== differences"; diff /var/run/atf.0 /var/run/atf.1 && echo none || bad=1
+	LD_LIBRARY_PATH=/root/rump.1 /usr/tests/dev/dm/h_dm; is h_dm $? 0;;
+esac
+exit $bad
