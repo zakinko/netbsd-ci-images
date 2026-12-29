@@ -8,7 +8,7 @@ dump: reboot -d on an idle dump disk, then savecore in a second boot.  dumpl: un
 dumpq: load, a queue of 8.  dumpo: idle, the interrupt on cpu 1 and reboot on cpu 0.  hd: halt -d with a sync, for ports that dump first.
 lat.P.C.I[.i]: P readers, C CPUs, I requests/s at most (0: no limit): the time of a DIOCCACHESYNC; without indirect descriptors unless i.
 mix.P.C.I.S.opts: P processes that read and write next to S that sync.  i: indirect, q: a queue of 8, e: every flush fails,
-d: drvctl -d meanwhile, s: drvctl -S and -R meanwhile.  hotl[iq]: halt -qp, which flushes by polling, with 300 processes at work, 4 of them flushing.
+d: drvctl -d meanwhile, s: drvctl -S and -R meanwhile.  hotl[iqs1]: halt -qp, which flushes by polling, with 300 (s: 40) processes at work and 4 that flush; 1: one CPU.
 A fourth field is the number of guests at a time."""
 import concurrent.futures as cf, collections, os, re, socket, subprocess, sys, time
 arch = sys.argv[1]
@@ -92,8 +92,8 @@ def one(k, scene, n):
     if scene[:4] == 'halt': how = boot(k, WR % int(scene[4:]) + CMD['halt'], log, int(scene[4:]))
     elif scene[:4] == 'hoto': how = boot(k, WR % int(scene[4:]) + MOVE % (int(scene[4:]) + 4) + 'schedctl -A 0 ' + CMD['hot'], log, int(scene[4:]), pic='tcg')
     elif scene[:4] == 'hotl':
-        how = boot(k, 'sysctl -qw kern.maxproc=2000; ulimit -p 1000; lt mix /dev/rld2d 300 4 1000 & sleep 8; echo "R sync halt now"; halt -qp; sleep 1000', log,
-                   opt=('' if 'i' in scene[4:] else ',indirect_desc=off') + (',queue-size=8' if 'q' in scene[4:] else ''), drv2=',throttling.iops-total=2000')
+        how = boot(k, 'sysctl -qw kern.maxproc=2000; ulimit -p 1000; ' + ('lt mix /dev/rld2d 40 4 1000' if 's' in scene[4:] else 'lt mix /dev/rld2d 300 4 1000') + ' & sleep 8; echo "R sync halt now"; halt -qp; sleep 1000', log,
+                   opt=('' if 'i' in scene[4:] else ',indirect_desc=off') + (',queue-size=8' if 'q' in scene[4:] else ''), drv2=',throttling.iops-total=2000', smp='1' if '1' in scene[4:] else '2')
     elif scene[:3] == 'mix':
         p, c, io, ns, o = (scene + '.').split('.')[1:6]; opt = (',queue-size=8' if 'q' in o else ',queue-size=256') + ('' if 'i' in o else ',indirect_desc=off')
         bg = ''
