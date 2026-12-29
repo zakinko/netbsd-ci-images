@@ -1,8 +1,8 @@
 diff --git a/sys/dev/pci/ld_virtio.c b/sys/dev/pci/ld_virtio.c
-index 0aab11e..bad0595 100644
+index 87b070d..80b9a38 100644
 --- a/sys/dev/pci/ld_virtio.c
 +++ b/sys/dev/pci/ld_virtio.c
-@@ -781,29 +781,27 @@ ld_virtio_dump(struct ld_softc *ld, void *data, daddr_t blkno, int blkcnt)
+@@ -782,29 +782,27 @@ ld_virtio_dump(struct ld_softc *ld, void *data, daddr_t blkno, int blkcnt)
  	if (sc->sc_readonly)
  		return EIO;
  
@@ -41,7 +41,7 @@ index 0aab11e..bad0595 100644
  		return r;
  	}
  
-@@ -867,6 +865,14 @@ ld_virtio_dump(struct ld_softc *ld, void *data, daddr_t blkno, int blkcnt)
+@@ -868,6 +866,14 @@ ld_virtio_dump(struct ld_softc *ld, void *data, daddr_t blkno, int blkcnt)
  	virtio_dequeue_commit(vsc, vq, slot);
  
  	return r;

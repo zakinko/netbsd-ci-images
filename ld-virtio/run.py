@@ -10,6 +10,8 @@ A fourth field is the number of guests at a time."""
 import concurrent.futures as cf, collections, os, re, socket, subprocess, sys, time
 arch = sys.argv[1]
 os.makedirs('log', exist_ok=True)
+for a in sys.argv[2:]:
+    if not os.path.exists('out/%s/netbsd' % a.split(':')[0]): sys.exit('no kernel ' + a)
 Q = {'amd64': ['qemu-system-x86_64', '-M', 'q35', '-accel', 'kvm', '-cpu', 'host'], 'i386': ['qemu-system-i386', '-M', 'q35', '-accel', 'kvm', '-cpu', 'host'],
      'virt68k': ['qemu-system-m68k', '-M', 'virt', '-cpu', 'm68040']}[arch]
 X86 = arch != 'virt68k'
@@ -26,13 +28,14 @@ if not X86: CMD = {k: re.sub(r'(rld\w)d', r'\1c', v) for k, v in CMD.items()}
 WR = 'for i in $(jot %d 4); do dd if=/dev/zero of=/dev/rld${i}d bs=64k count=4 2>/dev/null & done; wait; '
 if not X86: WR = WR.replace('}d', '}c')
 
-def boot(krn, cmd, log, extra=0, opt='', drv2='', d2=None, smp='2', quiet=90, onpanic=1):
+def boot(krn, cmd, log, extra=0, opt='', drv2='', d2=None, smp='2', quiet=90, onpanic=1, pic=''):
     t = log.replace('log/', 'tmp-').replace('/', '-'); os.makedirs(t, exist_ok=True)
     def img(n, size, data=b''):
         with open(f'{t}/{n}', 'wb') as f: f.write(data); f.truncate(size)
         return f'{t}/{n}'
     a = Q + ['-smp', smp if X86 else '1', '-m', '256', '-display', 'none', '-no-reboot', '-kernel', f'out/{krn}/netbsd', '-append', 'root=ld0d console=com rw' if X86 else 'root=ld0c']
     if X86: a.append('-nodefaults')
+    if pic: a[2] += ',kernel-irqchip=off'   # QEMU 8.2 fails an assertion when a guest moves an MSI-X vector that KVM routes
     disks = [('root.raw', ',snapshot=on', ''), (img('c', 65536, (f'sysctl -qw ddb.onpanic={onpanic}\n' + cmd + '\n').encode()), '', ''),
              (d2 or img('d', 512 << 20), drv2, opt), (f'out/{krn}/netbsd', ',readonly=on', '')] + [(img(f'x{i}', 8 << 20), '', '') for i in range(extra)]
     for i, (f, d, o) in enumerate(disks):
@@ -70,6 +73,8 @@ def why(log):
     m = re.search(r'panic: (.*)|fatal (.*) in .* mode|(uvm_fault.*)|(assertion.*)', x)
     b = re.findall(r'^(\w+)\(.*\) at (netbsd:\S+)', x, re.M)
     if m: r.append(re.sub(r'0x[0-9a-f]+', 'X', m.group(0))[:110])
+    if 'Assertion `' in x: r.append('QEMU assertion')
+    if '\nR kernel' not in x: r.append('NOT BOOTED')
     if b: r.append(' < '.join(y for _, y in b if not re.search(r'trap|breakpoint|panic', y))[:150])
     d = re.findall(r'(succeeded|aborted from console|i/o error|device bad|^error \d+|error 35)', x, re.M)
     if d: r.append('dump ' + d[0])
@@ -78,13 +83,13 @@ def why(log):
 def one(k, scene, n):
     log = f'log/{k}-{scene}-{n}'
     if scene[:4] == 'halt': how = boot(k, WR % int(scene[4:]) + CMD['halt'], log, int(scene[4:]))
-    elif scene[:4] == 'hoto': how = boot(k, WR % int(scene[4:]) + MOVE % (int(scene[4:]) + 4) + 'schedctl -A 0 ' + CMD['hot'], log, int(scene[4:]))
+    elif scene[:4] == 'hoto': how = boot(k, WR % int(scene[4:]) + MOVE % (int(scene[4:]) + 4) + 'schedctl -A 0 ' + CMD['hot'], log, int(scene[4:]), pic='off')
     elif scene[:3] == 'hot': how = boot(k, WR % int(scene[3:]) + CMD['hot'], log, int(scene[3:]))
     elif scene[:5] == 'flush': how = boot(k, CMD['flush'], log, opt='' if scene[5:] == 'i' else ',indirect_desc=off', drv2=',throttling.iops-total=2000')
     else:
         d2 = f'd2-{k}-{scene}-{n}'; subprocess.run(['truncate', '-s', '512m', d2], check=True)
         load = scene[4:].replace('o', ''); o = {'n': ',indirect_desc=off', 'q': ',queue-size=8'}.get(load, '')
-        how = boot(k, CMD[scene if scene in CMD else 'dumpl'], log, opt=o, drv2=',throttling.iops-total=300' if load else '', d2=d2)
+        how = boot(k, CMD[scene if scene in CMD else 'dumpl'], log, opt=o, drv2=',throttling.iops-total=300' if load else '', d2=d2, pic='off' if scene == 'dumpo' else '')
         how += '+' + boot(k, CMD['save'], log, d2=d2); subprocess.run(['rm', '-f', d2])
     return scene, how, why(log), log
 

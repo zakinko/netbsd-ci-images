@@ -1,8 +1,16 @@
 diff --git a/sys/dev/pci/ld_virtio.c b/sys/dev/pci/ld_virtio.c
-index f7f9c9f..0aab11e 100644
+index f7f9c9f..87b070d 100644
 --- a/sys/dev/pci/ld_virtio.c
 +++ b/sys/dev/pci/ld_virtio.c
-@@ -489,7 +489,6 @@ ld_virtio_info(struct ld_softc *ld, bool poll)
+@@ -39,6 +39,7 @@ __KERNEL_RCSID(0, "$NetBSD: ld_virtio.c,v 1.48 2026/05/22 14:38:51 riastradh Exp
+ #include <sys/mutex.h>
+ #include <sys/module.h>
+ #include <sys/kmem.h>
++#include <sys/proc.h>
+ 
+ #include <dev/ldvar.h>
+ #include <dev/pci/virtioreg.h>
+@@ -489,7 +490,6 @@ ld_virtio_info(struct ld_softc *ld, bool poll)
  	int slot;
  	uint8_t *id_data; /* virtio v1.2 5.2.6 */
  	size_t id_len = 20;
@@ -10,7 +18,7 @@ index f7f9c9f..0aab11e 100644
  
  	if (sc->sc_typename != NULL) {
  		kmem_strfree(sc->sc_typename);
-@@ -514,7 +513,7 @@ ld_virtio_info(struct ld_softc *ld, bool poll)
+@@ -514,7 +514,7 @@ ld_virtio_info(struct ld_softc *ld, bool poll)
  
  	r = virtio_enqueue_prep(vsc, vq, &slot);
  	if (r != 0)
@@ -19,7 +27,7 @@ index f7f9c9f..0aab11e 100644
  
  	vr = &sc->sc_reqs[slot];
  	KASSERT(vr->vr_bp == NULL);
-@@ -526,16 +525,15 @@ ld_virtio_info(struct ld_softc *ld, bool poll)
+@@ -526,16 +526,15 @@ ld_virtio_info(struct ld_softc *ld, bool poll)
  		aprint_error_dev(sc->sc_dev,
  		    "payload dmamap failed, error code %d\n", r);
  		virtio_enqueue_abort(vsc, vq, slot);
@@ -38,7 +46,7 @@ index f7f9c9f..0aab11e 100644
  	}
  
  	vr->vr_bp = DUMMY_VR_BP;
-@@ -564,7 +562,6 @@ ld_virtio_info(struct ld_softc *ld, bool poll)
+@@ -564,7 +563,6 @@ ld_virtio_info(struct ld_softc *ld, bool poll)
  	                 false);
  	virtio_enqueue_commit(vsc, vq, slot, true);
  
@@ -46,7 +54,7 @@ index f7f9c9f..0aab11e 100644
  	mutex_enter(&sc->sc_sync_wait_lock);
  	while (sc->sc_sync_use != SYNC_DONE) {
  		if (poll) {
-@@ -586,11 +583,9 @@ done:
+@@ -586,11 +584,9 @@ done:
  	cv_broadcast(&sc->sc_sync_wait);
  	mutex_exit(&sc->sc_sync_wait_lock);
  
@@ -61,7 +69,7 @@ index f7f9c9f..0aab11e 100644
  
  	if (r == 0) {
  		if (id_data[0] == '\0')
-@@ -601,6 +596,16 @@ done:
+@@ -601,6 +597,16 @@ done:
  
  	kmem_free(id_data, id_len);
  
@@ -78,7 +86,7 @@ index f7f9c9f..0aab11e 100644
  	return r;
  }
  
-@@ -930,19 +935,25 @@ ld_virtio_flush(struct ld_softc *ld, bool poll)
+@@ -930,19 +936,25 @@ ld_virtio_flush(struct ld_softc *ld, bool poll)
  	sc->sc_sync_use = SYNC_BUSY;
  	mutex_exit(&sc->sc_sync_wait_lock);
  
