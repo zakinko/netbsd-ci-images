@@ -19,7 +19,10 @@ up()	# ssh arguments: wait for a guest
 	until ssh $O "$@" true; do
 		n=$((n + 1))
 		if [ $n -ge 60 ]; then
-			tail -40 vm/*.log vm/*.out
+			for f in vm/*.log vm/*.out; do
+				echo "== $f"
+				tail -n 40 "$f"
+			done
 			exit 1
 		fi
 		sleep 3
@@ -77,7 +80,9 @@ if [ -n "${LINUX:-}" ]; then
 	    "$(cat vm/guestkey.pub)" >vm/user-data
 	(cd vm && genisoimage -quiet -output l.iso -volid cidata -joliet -rock \
 	    user-data meta-data)
-	$q -m 1024 $disks -drive if=virtio,file=vm/l.qcow2 \
+	# The BIOS looks at one disk only, by itself at the first of the array.
+	$q -m 1024 $disks -drive if=none,id=l,file=vm/l.qcow2 \
+	    -device virtio-blk-pci,drive=l,bootindex=1 \
 	    -drive if=virtio,format=raw,readonly=on,file=vm/l.iso \
 	    -serial file:vm/l.log \
 	    -netdev user,id=n,hostfwd=tcp:127.0.0.1:22941-:22 >vm/l.out 2>&1 &
