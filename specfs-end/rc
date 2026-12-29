@@ -1,0 +1,11 @@
+#!/bin/sh
+PATH=/sbin:/bin:/usr/sbin:/usr/bin; export PATH HOME=/
+mount -t ext2fs -u -o rw /dev/ld0d /
+mount -t tmpfs tmpfs /var/run; mkdir -p /mnt
+(cd /dev && sh MAKEDEV ld1 ld2 ld3 sd0 sd1 sd2 wedges vnd0 vnd1 vnd2 vnd3 vnd4 dm) >/dev/null 2>&1
+sysctl -qw ddb.onpanic=0
+set -- $(dd if=/dev/rld1d bs=512 count=1 2>/dev/null | tr -d '\000')
+cd /root; echo "SCENE $2 with $1"; uname -v; cksum $1
+cp $1 dm.kmod; modload ./dm.kmod || { echo "modload failed"; sync; halt -p; }; modstat | grep device
+sh scenes $2; echo "SCENE END $?"
+sync; sleep 2; halt -p
