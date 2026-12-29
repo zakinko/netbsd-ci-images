@@ -53,7 +53,8 @@ warn()	# the strict compiler, on the kernel's own command for md.c
 	echo "$cmd" | cut -c1-200
 	: >$HOME/w
 	for f in dev/dm/device-mapper dev/dm/dm_target_stripe dev/md; do for a in "" -fanalyzer; do
-		(cd $c && eval "$cmd" $X $a $S/sys/$f.c -o $HOME/w.o) >$HOME/w1 2>&1 || die "warn $f" $HOME/w1
+		m=; case $f in dev/dm/*) m="-D_MODULE -iquote $O/sys/modules/dm -iquote $S/sys/modules/dm";; esac
+		(cd $c && eval "$cmd" $X $a $m $S/sys/$f.c -o $HOME/w.o) >$HOME/w1 2>&1 || die "warn $f" $HOME/w1
 		cat $HOME/w1 >>$HOME/w
 	done; done
 	(cd $c && $T/bin/nbmake-amd64 md.o) >/dev/null 2>&1
